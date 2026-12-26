@@ -273,6 +273,7 @@ pub trait InvoiceRepository: Send + Sync + std::fmt::Debug {
         &'a self,
         _tx: &'a mut dyn TransactionHandle,
         _customer_id: CustomerId,
+        _status: Option<&'a str>,
         _order_no: Option<&'a str>,
         _page: i64,
         _page_size: i64,
@@ -622,16 +623,18 @@ impl InvoiceFacade {
         self.repo.lock_application_by_no(tx, application_no).await
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub async fn list_applications_customer(
         &self,
         tx: &mut dyn TransactionHandle,
         customer_id: CustomerId,
+        status: Option<&str>,
         order_no: Option<&str>,
         page: i64,
         page_size: i64,
     ) -> Result<(Vec<InvoiceApplicationRecord>, i64), AppError> {
         self.repo
-            .list_applications_customer(tx, customer_id, order_no, page, page_size)
+            .list_applications_customer(tx, customer_id, status, order_no, page, page_size)
             .await
     }
 

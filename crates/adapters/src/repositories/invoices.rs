@@ -345,6 +345,7 @@ impl InvoiceRepository for PgInvoices {
         &'a self,
         tx: &'a mut dyn TransactionHandle,
         customer_id: CustomerId,
+        status: Option<&'a str>,
         order_no: Option<&'a str>,
         page: i64,
         page_size: i64,
@@ -355,20 +356,24 @@ impl InvoiceRepository for PgInvoices {
                 "SELECT count(*) FROM invoice_applications a
                    JOIN orders o ON o.id = a.order_id
                   WHERE a.customer_id = $1
-                    AND ($2::text IS NULL OR o.order_no = $2)",
+                    AND ($2::text IS NULL OR a.status = $2)
+                    AND ($3::text IS NULL OR o.order_no = $3)",
             )
             .bind(customer_id.get())
+            .bind(status)
             .bind(order_no)
             .fetch_one(&mut **tx)
             .await
             .map_err(map_sqlx_error)?;
             let sql = format!(
                 "{APPLICATION_SELECT} WHERE a.customer_id = $1
-                   AND ($2::text IS NULL OR o.order_no = $2)
-                 ORDER BY a.id DESC LIMIT $3 OFFSET $4"
+                   AND ($2::text IS NULL OR a.status = $2)
+                   AND ($3::text IS NULL OR o.order_no = $3)
+                 ORDER BY a.id DESC LIMIT $4 OFFSET $5"
             );
             let rows = sqlx::query(&sql)
                 .bind(customer_id.get())
+                .bind(status)
                 .bind(order_no)
                 .bind(page_size)
                 .bind(b2b_core::pagination::page_offset(page, page_size))

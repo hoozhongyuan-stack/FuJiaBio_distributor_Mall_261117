@@ -465,6 +465,7 @@ impl InvoiceWorkflow {
         let now = self.clock.now();
         let (page, page_size) = normalize_page(request.page, request.page_size);
         let order_no = normalize_order_no(request.order_no.as_deref())?;
+        let status = normalize_application_status(request.status.as_deref())?;
         let mut tx = self.uow.begin().await?;
         let result = async {
             let customer_id = self.customer_id(&mut *tx, session).await?;
@@ -473,6 +474,7 @@ impl InvoiceWorkflow {
                 .list_applications_customer(
                     &mut *tx,
                     customer_id,
+                    status.as_deref(),
                     order_no.as_deref(),
                     page,
                     page_size,
@@ -1830,6 +1832,20 @@ fn validate_idempotency_key(key: &str, action: &str) -> Result<(), AppError> {
 fn parse_date(raw: &str, field: &str) -> Result<NaiveDate, AppError> {
     NaiveDate::parse_from_str(raw.trim(), "%Y-%m-%d")
         .map_err(|_| AppError::Validation(vec![FieldError::new(field, "日期格式须为 YYYY-MM-DD")]))
+}
+
+/// 发票申请状态闭集（B-05：`status` 参数必须下推过滤，非法值 422）。
+fn normalize_application_status(raw: Option<&str>) -> Result<Option<String>, AppError> {
+    let Some(trimmed) = raw.map(str::trim).filter(|value| !value.is_empty()) else {
+        return Ok(None);
+    };
+    if !matches!(trimmed, "submitted" | "accepted" | "rejected" | "issued") {
+        return Err(AppError::Validation(vec![FieldError::new(
+            "status",
+            "status 只支持 submitted / accepted / rejected / issued",
+        )]));
+    }
+    Ok(Some(trimmed.to_owned()))
 }
 
 /// 我的发票按订单筛选：空串忽略；超长/控制字符 422（参数化查询，不落 SQL 拼接）。

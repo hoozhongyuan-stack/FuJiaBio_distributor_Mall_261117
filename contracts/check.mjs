@@ -2304,6 +2304,77 @@ for (const path of M5_05_PATHS) {
   for (const path of MP_B3_PATHS) {
     check(raw.includes(`\n  ${path}:\n`), `缺少 MP-B3 端点 ${path}（R10 契约先行）`)
   }
+  const sorted = (iter) => [...iter].sort()
+  const sameSet = (a, b) => JSON.stringify(sorted(a)) === JSON.stringify(sorted(b))
+  const typeOf = (schema) => {
+    if (!schema) return null
+    return Array.isArray(schema.type) ? sorted(schema.type) : schema.type ?? null
+  }
+  const expectTypes = (schema, expected, label) => {
+    check(Boolean(schema), `MP-B3 ${label} 缺失`)
+    if (!schema) return
+    const actual = typeOf(schema)
+    const want = Array.isArray(expected) ? sorted(expected) : expected
+    check(
+      JSON.stringify(actual) === JSON.stringify(want),
+      `MP-B3 ${label} 类型必须为 ${JSON.stringify(want)}，实际 ${JSON.stringify(actual)}`,
+    )
+  }
+  const expectExactProps = (name, fields) => {
+    check(
+      sameSet(schemaProperties(name), fields),
+      `MP-B3 schema ${name} 字段集合必须精确为 ${sorted(fields).join(',')}`,
+    )
+  }
+  const expectExactRequired = (schema, fields, label) => {
+    const required = Array.isArray(schema?.required) ? schema.required : []
+    check(
+      sameSet(required, fields),
+      `MP-B3 ${label}.required 必须精确为 ${sorted(fields).join(',')}（实际 ${sorted(required).join(',')}）`,
+    )
+  }
+  const collectPropertyNames = (node, out = new Set(), seen = new Set()) => {
+    if (!node || typeof node !== 'object' || seen.has(node)) return out
+    seen.add(node)
+    if (Array.isArray(node)) {
+      node.forEach((item) => collectPropertyNames(item, out, seen))
+      return out
+    }
+    if (node.properties && typeof node.properties === 'object') {
+      for (const [key, value] of Object.entries(node.properties)) {
+        out.add(key)
+        collectPropertyNames(value, out, seen)
+      }
+    }
+    for (const key of ['items', 'additionalProperties']) {
+      if (node[key] && typeof node[key] === 'object') collectPropertyNames(node[key], out, seen)
+    }
+    for (const key of ['allOf', 'anyOf', 'oneOf']) {
+      if (Array.isArray(node[key])) collectPropertyNames(node[key], out, seen)
+    }
+    return out
+  }
+  const forbiddenCostFields = [
+    'estimated_delivery_fee_cent',
+    'cost_price_cent',
+    'delivery_fee_cent',
+    'line_delivery_fee_cent',
+    'unit_cost',
+    'cost_amount',
+    'gross_profit',
+    'gross_profit_cent',
+    'margin',
+    'margin_cent',
+    'cost_visible',
+    'cost_value',
+  ]
+  const assertNoCostFields = (schema, label) => {
+    const names = collectPropertyNames(schema)
+    for (const field of forbiddenCostFields) {
+      check(!names.has(field), `MP-B3 ${label} 不得出现成本/配送费字段 ${field}`)
+    }
+  }
+
   const b3SchemaFields = {
     ClaimableCoupon: [
       'coupon_id',
@@ -2315,6 +2386,8 @@ for (const path of M5_05_PATHS) {
       'issued_qty',
       'remaining_qty',
       'per_user_limit',
+      'claim_start_at',
+      'claim_end_at',
       'valid_from',
       'valid_to',
       'claimed_count',
@@ -2334,6 +2407,7 @@ for (const path of M5_05_PATHS) {
     CourierCashCollections: ['outstanding_cent', 'items'],
     PoolTaskDetail: [
       'task_no',
+      'order_no',
       'status',
       'warehouse_name',
       'customer_company',
@@ -2343,6 +2417,7 @@ for (const path of M5_05_PATHS) {
       'delivery_area',
       'expected_slot',
       'box_count',
+      'estimated_weight_kg',
       'receivable_cent',
       'courier_fee_cent',
       'allowed_actions',
@@ -2362,107 +2437,280 @@ for (const path of M5_05_PATHS) {
     ],
   }
   for (const [name, fields] of Object.entries(b3SchemaFields)) {
-    for (const field of fields) {
-      check(
-        schemaProperties(name).has(field),
-        `MP-B3 契约 schema ${name} 缺少字段 ${field}`,
-      )
-    }
-  }
-  // 公开店铺信息不得包含敏感字段。
-  for (const secret of ['wechat_mch_id', 'notify_url', 'wechatpay_api_v3_key', 'app_secret']) {
-    check(
-      !schemaProperties('PublicShopInfo').has(secret),
-      `MP-B3 PublicShopInfo 不得暴露敏感字段 ${secret}`,
+    expectExactProps(name, fields)
+    const optional = new Set(
+      name === 'ClaimableCoupon'
+        ? ['claim_start_at', 'claim_end_at', 'unavailable_reason']
+        : [],
+    )
+    expectExactRequired(
+      doc?.components?.schemas?.[name],
+      fields.filter((field) => !optional.has(field)),
+      name,
     )
   }
+  // 类型断言（防止把 integer 改成 string/未声明等漂移）。
+  const claimable = doc?.components?.schemas?.ClaimableCoupon?.properties ?? {}
+  expectTypes(claimable.coupon_id, 'integer', 'ClaimableCoupon.coupon_id')
+  expectTypes(claimable.face_cent, 'integer', 'ClaimableCoupon.face_cent')
+  expectTypes(claimable.claimed_count, 'integer', 'ClaimableCoupon.claimed_count')
+  expectTypes(claimable.can_claim, 'boolean', 'ClaimableCoupon.can_claim')
+  expectTypes(claimable.name, 'string', 'ClaimableCoupon.name')
+  const perf = doc?.components?.schemas?.SalespersonPerformance?.properties ?? {}
+  expectTypes(perf.today_sales_cent, 'integer', 'SalespersonPerformance.today_sales_cent')
+  expectTypes(perf.month_order_count, 'integer', 'SalespersonPerformance.month_order_count')
+  expectTypes(perf.as_of, 'string', 'SalespersonPerformance.as_of')
+
+  // PublicShopInfo：精确闭集 + 真实字段名/变体负向 + 匿名。
+  check(
+    doc?.components?.schemas?.PublicShopInfo?.additionalProperties === false,
+    'MP-B3 PublicShopInfo 必须声明 additionalProperties: false',
+  )
+  for (const secret of [
+    'wechat_mch_id',
+    'notify_url',
+    'wechatpay_api_v3_key',
+    'wechatpay_api_v3_key_masked',
+    'app_secret',
+    'app_secret_masked',
+    'miniprogram_app_id',
+    'app_id',
+    'mch_id',
+    'callback_url',
+    'service_phone_masked',
+  ]) {
+    check(
+      !schemaProperties('PublicShopInfo').has(secret),
+      `MP-B3 PublicShopInfo 不得暴露敏感字段或变体 ${secret}`,
+    )
+  }
+  const shopProps = doc?.components?.schemas?.PublicShopInfo?.properties ?? {}
+  expectTypes(shopProps.shop_name, 'string', 'PublicShopInfo.shop_name')
+  expectTypes(shopProps.min_order_cent, 'integer', 'PublicShopInfo.min_order_cent')
+  expectTypes(shopProps.cod_enabled, 'boolean', 'PublicShopInfo.cod_enabled')
+  expectTypes(shopProps.online_pay_enabled, 'boolean', 'PublicShopInfo.online_pay_enabled')
   check(
     Array.isArray(doc?.paths?.['/shop-info']?.get?.security) &&
       doc.paths['/shop-info'].get.security.length === 0,
     'MP-B3 GET /shop-info 必须匿名可读（security: []）',
   )
-  // 池内详情脱敏字段必须声明为 null。
+
+  // PoolTaskDetail：白名单闭合、脱敏 null、无配送员/成本字段。
+  const poolSchema = doc?.components?.schemas?.PoolTaskDetail
+  check(
+    poolSchema?.additionalProperties === false,
+    'MP-B3 PoolTaskDetail 必须声明 additionalProperties: false',
+  )
   for (const field of ['customer_company', 'receiver', 'receiver_phone', 'receiver_address']) {
-    const schema =
-      doc?.components?.schemas?.PoolTaskDetail?.properties?.[field]
+    const schema = poolSchema?.properties?.[field]
     check(
       schema?.type === 'null' ||
         (Array.isArray(schema?.type) && schema.type.length === 1 && schema.type[0] === 'null'),
       `MP-B3 PoolTaskDetail.${field} 必须声明为 null（领取前脱敏）`,
     )
   }
+  for (const leaked of ['courier_id', 'courier_name', 'courier_phone', 'abnormal_reason']) {
+    check(
+      !schemaProperties('PoolTaskDetail').has(leaked),
+      `MP-B3 PoolTaskDetail 不得输出配送员字段 ${leaked}`,
+    )
+  }
+  assertNoCostFields(poolSchema, 'PoolTaskDetail')
+
+  const poolItems = poolSchema?.properties?.items?.items
+  check(
+    poolItems?.additionalProperties === false,
+    'MP-B3 PoolTaskDetail.items[] 必须声明 additionalProperties: false',
+  )
+  expectExactRequired(
+    poolItems,
+    ['order_item_id', 'product_name', 'spec_text', 'unit_name', 'qty', 'image_key'],
+    'PoolTaskDetail.items[]',
+  )
+  check(
+    sameSet(Object.keys(poolItems?.properties ?? {}), [
+      'order_item_id',
+      'product_name',
+      'spec_text',
+      'unit_name',
+      'qty',
+      'image_key',
+    ]),
+    'MP-B3 PoolTaskDetail.items[] 必须精确含 image_key 等展示字段且不含费用字段',
+  )
+
   // B-04：OrderSummary 必须带商品明细行。
-  check(
-    schemaProperties('OrderSummary').has('items'),
-    'MP-B3 OrderSummary 缺少 items（B-04 订单列表商品明细行）',
-  )
-  // B-05：Order 必须带发票申请摘要。
-  check(
-    schemaProperties('Order').has('invoice'),
-    'MP-B3 Order 缺少 invoice 摘要字段（B-05）',
-  )
+  const summaryItems = doc?.components?.schemas?.OrderSummary?.properties?.items
+  check(Boolean(summaryItems), 'MP-B3 OrderSummary 缺少 items（B-04 订单列表商品明细行）')
+  if (summaryItems) {
+    for (const field of [
+      'order_item_id',
+      'product_name',
+      'spec_text',
+      'unit_name',
+      'qty',
+      'unit_price_cent',
+      'line_amount_cent',
+    ]) {
+      check(
+        Boolean(summaryItems.items?.properties?.[field]),
+        `MP-B3 OrderSummary.items[] 缺少字段 ${field}`,
+      )
+    }
+  }
+  // B-05：Order 必须带发票申请摘要，且 invoice_no 等子字段存在（防嵌套子字段删除）。
+  const orderInvoice = doc?.components?.schemas?.Order?.properties?.invoice
+  check(Boolean(orderInvoice), 'MP-B3 Order 缺少 invoice 摘要字段（B-05）')
+  if (orderInvoice) {
+    for (const field of [
+      'application_no',
+      'status',
+      'title_type',
+      'title_name',
+      'tax_no',
+      'amount_requested_cent',
+      'reject_reason',
+      'reviewed_at',
+      'invoice_no',
+      'invoice_status',
+      'invoice_file_id',
+    ]) {
+      check(
+        Boolean(orderInvoice.properties?.[field]),
+        `MP-B3 Order.invoice 缺少字段 ${field}（防嵌套子字段删除）`,
+      )
+    }
+    expectTypes(
+      orderInvoice.properties?.invoice_no,
+      ['string', 'null'],
+      'Order.invoice.invoice_no',
+    )
+    check(
+      String(orderInvoice.description ?? '').includes('invoice.manage'),
+      'MP-B3 Order.invoice 说明必须写明非客户本人需 invoice.manage',
+    )
+  }
   // B-13：购物车行必须带封面键。
   const cartItemProps =
     doc?.components?.schemas?.Cart?.properties?.items?.items?.properties
-  check(
-    Boolean(cartItemProps?.cover_key),
-    'MP-B3 Cart.items[] 缺少 cover_key 缩略图字段（B-13）',
-  )
-  // B-15：GET /orders 必须有 customer_id 查询参数。
+  check(Boolean(cartItemProps?.cover_key), 'MP-B3 Cart.items[] 缺少 cover_key 缩略图字段（B-13）')
+  expectTypes(cartItemProps?.cover_key, ['string', 'null'], 'Cart.items[].cover_key')
+
+  // B-15：GET /orders 必须有 customer_id 查询参数 + 404 声明 + 范围口径标记。
+  const ordersGet = doc?.paths?.['/orders']?.get
   const ordersGetParams = new Set(
-    (doc?.paths?.['/orders']?.get?.parameters ?? []).map((item) => item?.name).filter(Boolean),
+    (ordersGet?.parameters ?? []).map((item) => item?.name).filter(Boolean),
+  )
+  check(ordersGetParams.has('customer_id'), 'MP-B3 GET /orders 缺少 customer_id 查询参数（B-15）')
+  check(
+    Boolean(ordersGet?.responses?.['404']),
+    'MP-B3 GET /orders 未声明 404（客户不存在/越范围统一 404）',
   )
   check(
-    ordersGetParams.has('customer_id'),
-    'MP-B3 GET /orders 缺少 customer_id 查询参数（B-15）',
+    String(ordersGet?.description ?? '').includes('salesperson_scope') &&
+      String(ordersGet?.description ?? '').includes('access.denied') &&
+      String(ordersGet?.description ?? '').includes('404'),
+    'MP-B3 GET /orders 说明缺少 salesperson_scope/404/access.denied 口径',
   )
-  // B-05：我的发票申请必须支持 order_no 查询参数。
+  check(
+    String(doc?.paths?.['/admin/orders']?.get?.description ?? '').includes('salesperson_scope'),
+    'MP-B3 /admin/orders 说明缺少 salesperson_scope 共用范围影响面',
+  )
+  // B-05：我的发票申请必须支持 order_no/status 查询参数。
   const myInvoiceParams = new Set(
     (doc?.paths?.['/customers/me/invoice-applications']?.get?.parameters ?? [])
       .map((item) => item?.name)
       .filter(Boolean),
   )
-  check(
-    myInvoiceParams.has('order_no'),
-    'MP-B3 GET /customers/me/invoice-applications 缺少 order_no 查询参数（B-05）',
-  )
-  // B-08：我的配送费响应必须具备结算状态与待签收预估字段。
-  const feesProps =
-    doc?.paths?.['/couriers/me/delivery-fees']?.get?.responses?.['200']?.content?.['application/json']?.schema?.properties
-  for (const field of [
-    'settled_cent',
-    'pending_settle_cent',
-    'pending_sign_cent',
-    'pending_sign_count',
-    'pending_items',
-  ]) {
+  for (const param of ['order_no', 'status']) {
     check(
-      Boolean(feesProps?.[field]),
-      `MP-B3 GET /couriers/me/delivery-fees 缺少字段 ${field}（B-08）`,
+      myInvoiceParams.has(param),
+      `MP-B3 GET /customers/me/invoice-applications 缺少 ${param} 查询参数（B-05）`,
     )
   }
+  const invoiceStatusParam = (
+    doc?.paths?.['/customers/me/invoice-applications']?.get?.parameters ?? []
+  ).find((item) => item?.name === 'status')
+  check(
+    Array.isArray(invoiceStatusParam?.schema?.enum) &&
+      sameSet(invoiceStatusParam.schema.enum, ['submitted', 'accepted', 'rejected', 'issued']),
+    'MP-B3 我的发票 status 参数必须为 submitted/accepted/rejected/issued 闭集',
+  )
+  const invoiceAppsDesc = String(
+    doc?.paths?.['/customers/me/invoice-applications']?.get?.description ?? '',
+  )
+  check(
+    invoiceAppsDesc.includes('SQL 下推过滤') && invoiceAppsDesc.includes('422'),
+    'MP-B3 我的发票 status 说明必须写明 SQL 下推过滤与 422',
+  )
+
+  // B-08：我的配送费响应必须具备结算状态与待签收预估字段（精确 required + 类型）。
+  const feesSchema =
+    doc?.paths?.['/couriers/me/delivery-fees']?.get?.responses?.['200']?.content?.['application/json']?.schema
+  expectExactRequired(
+    feesSchema,
+    [
+      'month',
+      'total_cent',
+      'settled_cent',
+      'pending_settle_cent',
+      'pending_sign_cent',
+      'pending_sign_count',
+      'items',
+      'pending_items',
+    ],
+    'GET /couriers/me/delivery-fees response',
+  )
+  const feesProps = feesSchema?.properties ?? {}
+  expectTypes(feesProps.pending_sign_count, 'integer', 'delivery-fees.pending_sign_count')
+  expectTypes(feesProps.pending_sign_cent, 'integer', 'delivery-fees.pending_sign_cent')
+  expectTypes(feesProps.pending_settle_cent, 'integer', 'delivery-fees.pending_settle_cent')
   for (const field of ['settled', 'customer_company', 'warehouse_name']) {
     check(
       Boolean(feesProps?.items?.items?.properties?.[field]),
       `MP-B3 GET /couriers/me/delivery-fees items[] 缺少字段 ${field}（B-08）`,
     )
   }
-  // B-16：配送任务详情 items[] 逐行费用 + history 状态历史。
-  for (const field of ['image_key', 'delivery_fee_cent', 'line_delivery_fee_cent']) {
+  expectTypes(
+    feesProps?.items?.items?.properties?.settled,
+    'boolean',
+    'delivery-fees.items[].settled',
+  )
+  assertNoCostFields(feesProps?.items, 'delivery-fees.items[]')
+
+  // B-16：任务详情 items[] 只含展示字段（不含行级费用/成本）+ history。
+  const courierDetail = doc?.components?.schemas?.CourierTaskDetail
+  const courierItems = courierDetail?.properties?.items
+  check(Boolean(courierItems), 'MP-B3 CourierTaskDetail 缺少 items（B-16）')
+  if (courierItems) {
     check(
-      schemaProperties('CourierTaskDetail').has('items') &&
-        Boolean(
-          doc?.components?.schemas?.CourierTaskDetail?.properties?.items?.items?.properties?.[
-            field
-          ],
-        ),
-      `MP-B3 CourierTaskDetail.items[] 缺少字段 ${field}（B-16）`,
+      courierItems.items?.additionalProperties === false,
+      'MP-B3 CourierTaskDetail.items[] 必须声明 additionalProperties: false',
+    )
+    expectExactRequired(
+      courierItems.items,
+      ['order_item_id', 'product_name', 'spec_text', 'unit_name', 'qty', 'image_key'],
+      'CourierTaskDetail.items[]',
+    )
+    check(
+      sameSet(Object.keys(courierItems.items?.properties ?? {}), [
+        'order_item_id',
+        'product_name',
+        'spec_text',
+        'unit_name',
+        'qty',
+        'image_key',
+      ]),
+      'MP-B3 CourierTaskDetail.items[] 必须只含展示字段（删除成本/配送费字段）',
     )
   }
   check(
     schemaProperties('CourierTaskDetail').has('history'),
     'MP-B3 CourierTaskDetail 缺少 history 状态变更历史（B-16）',
   )
+  assertNoCostFields(courierDetail, 'CourierTaskDetail')
+  assertNoCostFields(poolSchema?.properties?.items, 'PoolTaskDetail.items[]')
+
   for (const marker of [
     'B-01',
     'B-02',
@@ -2479,6 +2727,10 @@ for (const path of M5_05_PATHS) {
     'access.denied',
     'cost.view',
     'can_view_cost',
+    '成本红线',
+    '精确闭集',
+    'invoice.manage',
+    'salesperson_scope',
   ]) {
     check(raw.includes(marker), `MP-B3 契约缺少口径标记 ${marker}`)
   }

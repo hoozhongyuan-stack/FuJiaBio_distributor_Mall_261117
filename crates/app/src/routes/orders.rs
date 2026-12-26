@@ -8,7 +8,8 @@
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
-use b2b_core::{AppError, FieldError, QuoteId};
+use b2b_core::{AppError, CustomerId, FieldError, QuoteId};
+use b2b_modules::{AccessEntry, CustomerScope, IdentityKind, SalespersonScope};
 use b2b_workflows::{
     CancelOrderRequest, CancellationItemInput, CreateCancellationRequest, OrderListRequest,
     SubmitOrderRequest, WithdrawCancellationRequest,
@@ -18,11 +19,10 @@ use serde_json::Value;
 
 use crate::error::ApiError;
 use crate::request_id;
-use crate::routes::admin::{customer_target, require_permission_with_entry};
+use crate::routes::admin::{customer_target, deny_customer_scope, require_permission_with_entry};
 use crate::routes::extract::{ActingCustomer, AuthedSession};
 use crate::routes::platform::parse_idempotency_key;
 use crate::state::AppState;
-use b2b_modules::{AccessEntry, IdentityKind};
 
 /// 提交订单请求体（契约 `/orders` POST）。
 #[derive(Debug, Deserialize)]
@@ -42,7 +42,8 @@ pub struct OrderListQuery {
     pub date_to: Option<String>,
     pub keyword: Option<String>,
     /// 按客户筛选（B-15）：业务员/员工查归属客户订单；客户身份只可填本人。
-    pub customer_id: Option<i64>,
+    /// 以字符串接收后手工解析，保证非法值返回统一 JSON 422 信封（不是 axum 默认 400 文本）。
+    pub customer_id: Option<String>,
     pub page: Option<i64>,
     pub page_size: Option<i64>,
 }
@@ -116,23 +117,43 @@ pub async fn list(
     ActingCustomer(acting): ActingCustomer,
     Query(query): Query<OrderListQuery>,
 ) -> Result<Json<Value>, ApiError> {
-    // B-15：业务员/员工按客户筛选走既有 `order.view` 授权；拒绝写 `access.denied`。
-    if query.customer_id.is_some() && view.session.identity_kind != IdentityKind::Customer {
-        require_permission_with_entry(
-            &state,
-            &view,
-            "order.view",
-            &customer_target(&view),
-            AccessEntry::List,
-        )
-        .await?;
+    let customer_id = parse_customer_id(query.customer_id.as_deref())?;
+    // B-15：业务员/员工按客户筛选走既有 `order.view` 授权；不存在/越范围统一 404 并写 `access.denied`。
+    if let Some(cid) = customer_id {
+        if view.session.identity_kind != IdentityKind::Customer {
+            require_permission_with_entry(
+                &state,
+                &view,
+                "order.view",
+                &customer_target(&view),
+                AccessEntry::List,
+            )
+            .await?;
+            let profile = state
+                .customer_admin_workflow()
+                .profile(CustomerId::new(cid))
+                .await
+                .map_err(ApiError)?;
+            let Some(profile) = profile else {
+                return Err(deny_customer_scope(&state, &view, "order.view", cid).await);
+            };
+            let data = &view.group.data;
+            let empty_warehouses = matches!(data.visible_warehouses(), Some(ids) if ids.is_empty());
+            let owner_restricted = data.customer_scope == CustomerScope::Own
+                || data.salesperson_scope != SalespersonScope::All;
+            if empty_warehouses
+                || (owner_restricted && profile.salesperson_id != Some(view.session.identity_id))
+            {
+                return Err(deny_customer_scope(&state, &view, "order.view", cid).await);
+            }
+        }
     }
     let request = OrderListRequest {
         customer_status: query.customer_status,
         date_from: query.date_from,
         date_to: query.date_to,
         keyword: query.keyword,
-        customer_id: query.customer_id,
+        customer_id,
         page: query.page.unwrap_or(1),
         page_size: query.page_size.unwrap_or(20),
     };
@@ -188,6 +209,26 @@ pub async fn cancel(
 
     // 契约：取消成功统一 200（幂等重放也是 200，响应体为首次那次）。
     Ok((StatusCode::OK, Json(result.response)))
+}
+
+/// 解析 `customer_id` 查询参数：空串忽略；非整数/非正整数统一 422 JSON 信封。
+fn parse_customer_id(raw: Option<&str>) -> Result<Option<i64>, ApiError> {
+    let Some(trimmed) = raw.map(str::trim).filter(|value| !value.is_empty()) else {
+        return Ok(None);
+    };
+    let parsed = trimmed.parse::<i64>().map_err(|_| {
+        ApiError(AppError::Validation(vec![FieldError::new(
+            "customer_id",
+            "customer_id 必须为正整数",
+        )]))
+    })?;
+    if parsed <= 0 {
+        return Err(ApiError(AppError::Validation(vec![FieldError::new(
+            "customer_id",
+            "customer_id 必须为正整数",
+        )])));
+    }
+    Ok(Some(parsed))
 }
 
 /// `POST /api/v1/orders/{order_no}/cancellations`（出库后取消，M3-09）

@@ -455,6 +455,56 @@ impl OrderRepository for PgOrders {
         })
     }
 
+    fn find_delivery_history<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        order_id: OrderId,
+    ) -> BoxFuture<'a, Result<Vec<OrderTimelineEntry>, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let rows = sqlx::query(
+                r#"
+                SELECT l.created_at, l.event, l.to_status,
+                       COALESCE(
+                         (SELECT CASE
+                                   WHEN position(':' in a.actor_identity) > 0
+                                   THEN substring(a.actor_identity from position(':' in a.actor_identity) + 1)
+                                   ELSE a.actor_identity
+                                 END
+                            FROM audit_logs a
+                           WHERE a.request_id = l.request_id
+                             AND a.request_id IS NOT NULL
+                             AND a.actor_identity IS NOT NULL
+                           ORDER BY a.id
+                           LIMIT 1),
+                         (SELECT CASE WHEN count(*) = 1 THEN min(i.code) END
+                            FROM identities i
+                           WHERE i.user_id = l.operator_id)
+                       ) AS operator
+                  FROM order_status_logs l
+                 WHERE l.order_id = $1
+                   AND l.event IN ('grab_published', 'grab_withdrawn', 'delivery_assigned',
+                                   'delivery_started', 'signed', 'rejected')
+                 ORDER BY l.created_at DESC, l.id DESC
+                "#,
+            )
+            .bind(order_id.get())
+            .fetch_all(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            rows.iter()
+                .map(|row| {
+                    Ok(OrderTimelineEntry {
+                        at: row.try_get("created_at").map_err(map_sqlx_error)?,
+                        event: row.try_get("event").map_err(map_sqlx_error)?,
+                        operator: row.try_get("operator").map_err(map_sqlx_error)?,
+                        result: row.try_get("to_status").map_err(map_sqlx_error)?,
+                    })
+                })
+                .collect()
+        })
+    }
+
     fn lock_order_by_no<'a>(
         &'a self,
         tx: &'a mut dyn TransactionHandle,
@@ -1187,6 +1237,11 @@ fn push_customer_order_filters(
     if let Some(owner) = filter.scope_owner_salesperson {
         builder.push(" AND c.salesperson_id = ").push_bind(owner);
     }
+    if let Some(order_owner) = filter.scope_order_salesperson {
+        builder
+            .push(" AND o.salesperson_id = ")
+            .push_bind(order_owner);
+    }
     if let Some(placed_after) = filter.scope_placed_after {
         builder.push(" AND o.placed_at >= ").push_bind(placed_after);
     }
@@ -1369,6 +1424,11 @@ fn push_admin_filters(builder: &mut QueryBuilder<'_, Postgres>, filter: &AdminOr
         builder
             .push(" AND c.salesperson_id = ")
             .push_bind(owner.get());
+    }
+    if let Some(order_owner) = filter.scope.order_salesperson {
+        builder
+            .push(" AND o.salesperson_id = ")
+            .push_bind(order_owner.get());
     }
     if let Some(months) = filter.scope.months_limit {
         builder

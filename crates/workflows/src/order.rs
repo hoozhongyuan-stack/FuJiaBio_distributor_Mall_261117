@@ -157,6 +157,7 @@ impl OrderWorkflow {
             let session = session.ok_or(AppError::AuthRequired)?;
             let mut scope_warehouse_ids = None;
             let mut scope_owner_salesperson = None;
+            let mut scope_order_salesperson = None;
             let mut scope_placed_after = None;
             let customer_id = if session.session.identity_kind == IdentityKind::Customer {
                 let viewer = self
@@ -194,11 +195,13 @@ impl OrderWorkflow {
                 let scope = scope_of(session)?;
                 if let Some(owner) = scope.owner_salesperson {
                     if profile.salesperson_id != Some(owner) {
-                        return Err(AppError::Forbidden);
+                        // 与不存在统一为 404（路由层同口径并写 access.denied）。
+                        return Err(AppError::NotFound);
                     }
                 }
                 scope_warehouse_ids = scope.warehouse_ids;
                 scope_owner_salesperson = scope.owner_salesperson.map(b2b_core::IdentityId::get);
+                scope_order_salesperson = scope.order_salesperson.map(b2b_core::IdentityId::get);
                 scope_placed_after = match scope.months_limit {
                     Some(months) => {
                         let limit = u32::try_from(months).unwrap_or(u32::MAX);
@@ -222,6 +225,7 @@ impl OrderWorkflow {
                 cod_overdue_before,
                 scope_warehouse_ids,
                 scope_owner_salesperson,
+                scope_order_salesperson,
                 scope_placed_after,
                 page: request.page.max(1),
                 page_size: clamp_page_size(request.page_size),
@@ -297,8 +301,8 @@ impl OrderWorkflow {
                 .await?
                 .ok_or(AppError::NotFound)?;
 
-            match viewer.customer_id() {
-                Some(customer_id) if customer_id == detail.customer_id => {}
+            let include_invoice = match viewer.customer_id() {
+                Some(customer_id) if customer_id == detail.customer_id => true,
                 Some(_) => return Err(AppError::Forbidden),
                 None => {
                     ensure_staff_scope(
@@ -309,9 +313,13 @@ impl OrderWorkflow {
                         detail.placed_at,
                         self.clock.now(),
                     )?;
+                    // 非客户本人路径：发票摘要（含税号/抬头/金额/发票号/附件）需 `invoice.manage`。
+                    session.group.has_permission("invoice.manage")
                 }
-            }
-            let extra = self.load_detail_extra(&mut *tx, &detail.order_no).await?;
+            };
+            let extra = self
+                .load_detail_extra(&mut *tx, &detail.order_no, include_invoice)
+                .await?;
             Ok(order_detail_json(&detail, &extra))
         }
         .await;
@@ -323,6 +331,7 @@ impl OrderWorkflow {
         &self,
         tx: &mut dyn TransactionHandle,
         order_no: &str,
+        include_invoice: bool,
     ) -> Result<OrderDetailExtra, AppError> {
         let task = self.delivery.find_task_by_order(&mut *tx, order_no).await?;
         let note = self
@@ -394,31 +403,35 @@ impl OrderWorkflow {
                     .collect::<std::collections::HashMap<_, _>>()
             })
             .unwrap_or_default();
-        // B-05：订单详情发票申请摘要（最新一张申请 + 已开发票信息；无申请为 null）。
-        let invoice = match self
-            .invoices
-            .find_latest_application_by_order(&mut *tx, order_no)
-            .await?
-        {
-            None => Value::Null,
-            Some(application) => {
-                let issued = self
-                    .invoices
-                    .find_latest_invoice_by_application(&mut *tx, application.application_id)
-                    .await?;
-                json!({
-                    "application_no": application.application_no,
-                    "status": application.status,
-                    "title_type": application.title_type,
-                    "title_name": application.title_name,
-                    "tax_no": application.tax_no,
-                    "amount_requested_cent": application.amount_requested_cent,
-                    "reject_reason": application.reject_reason,
-                    "reviewed_at": application.reviewed_at,
-                    "invoice_no": issued.as_ref().map(|record| record.invoice_no.as_str()),
-                    "invoice_status": issued.as_ref().map(|record| record.status.as_str()),
-                    "invoice_file_id": issued.as_ref().map(|record| record.file_id),
-                })
+        // B-05：订单详情发票申请摘要（最新一张申请 + 已开发票信息；无申请/无权限为 null）。
+        let invoice = if !include_invoice {
+            Value::Null
+        } else {
+            match self
+                .invoices
+                .find_latest_application_by_order(&mut *tx, order_no)
+                .await?
+            {
+                None => Value::Null,
+                Some(application) => {
+                    let issued = self
+                        .invoices
+                        .find_latest_invoice_by_application(&mut *tx, application.application_id)
+                        .await?;
+                    json!({
+                        "application_no": application.application_no,
+                        "status": application.status,
+                        "title_type": application.title_type,
+                        "title_name": application.title_name,
+                        "tax_no": application.tax_no,
+                        "amount_requested_cent": application.amount_requested_cent,
+                        "reject_reason": application.reject_reason,
+                        "reviewed_at": application.reviewed_at,
+                        "invoice_no": issued.as_ref().map(|record| record.invoice_no.as_str()),
+                        "invoice_status": issued.as_ref().map(|record| record.status.as_str()),
+                        "invoice_file_id": issued.as_ref().map(|record| record.file_id),
+                    })
+                }
             }
         };
         Ok(OrderDetailExtra {
@@ -572,7 +585,13 @@ impl OrderWorkflow {
                 .find_order_detail(&mut *tx, &request.order_no)
                 .await?
                 .ok_or(AppError::NotFound)?;
-            let extra = self.load_detail_extra(&mut *tx, &request.order_no).await?;
+            let include_invoice = match viewer.customer_id() {
+                Some(customer_id) => customer_id == detail.customer_id,
+                None => session.group.has_permission("invoice.manage"),
+            };
+            let extra = self
+                .load_detail_extra(&mut *tx, &request.order_no, include_invoice)
+                .await?;
             let response = order_detail_json(&detail, &extra);
 
             self.platform
@@ -616,13 +635,24 @@ pub(crate) fn scope_of(session: &SessionView) -> Result<OrderScope, AppError> {
         Some(ids) => Some(ids.to_vec()),
         None => None,
     };
-    let owner_salesperson = match data.customer_scope {
-        b2b_modules::CustomerScope::Own => Some(session.session.identity_id),
-        b2b_modules::CustomerScope::All => None,
+    // 与 `/sales` 既有口径一致：salesperson_scope=self/assigned 同时约束客户当前归属与订单快照归属；
+    // `customer_scope=all + salesperson_scope=self` 也不得借此跨业务员读取他人客户订单。
+    let salesperson_limited = !matches!(data.salesperson_scope, b2b_modules::SalespersonScope::All);
+    let owner_salesperson =
+        if salesperson_limited || matches!(data.customer_scope, b2b_modules::CustomerScope::Own) {
+            Some(session.session.identity_id)
+        } else {
+            None
+        };
+    let order_salesperson = if salesperson_limited {
+        Some(session.session.identity_id)
+    } else {
+        None
     };
     Ok(OrderScope {
         warehouse_ids,
         owner_salesperson,
+        order_salesperson,
         months_limit: data.months_limit,
     })
 }

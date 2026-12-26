@@ -1172,16 +1172,17 @@ impl DeliveryTaskWorkflow {
                             "unit_name": item.unit_name,
                             "qty": item.qty,
                             "image_key": item.image_key,
-                            "delivery_fee_cent": item.delivery_fee_cent,
-                            "line_delivery_fee_cent": item.delivery_fee_cent.saturating_mul(item.qty),
                         })
                     })
                     .collect(),
             );
-            // B-16：状态变更历史（订单状态流水，含配送相关事件，按时间倒序）。
+            // B-16：状态变更历史（仅配送相关事件，按时间倒序；operator 按审计真实身份）。
+            let history = self
+                .trade
+                .find_delivery_history(&mut *tx, detail.order_id)
+                .await?;
             body["history"] = Value::Array(
-                detail
-                    .timeline
+                history
                     .iter()
                     .map(|entry| {
                         json!({
@@ -1243,31 +1244,39 @@ impl DeliveryTaskWorkflow {
                 .find_order_detail(&mut *tx, &task.order_no)
                 .await?
                 .ok_or(AppError::NotFound)?;
-            let mut body = task_json(&task, false, true);
-            body["customer_company"] = Value::Null;
-            body["receiver"] = Value::Null;
-            body["receiver_phone"] = Value::Null;
-            body["receiver_address"] = Value::Null;
-            body["allowed_actions"] = json!(task_allowed_actions_for(&task.status));
-            body["items"] = Value::Array(
-                detail
-                    .items
-                    .iter()
-                    .map(|item| {
-                        json!({
-                            "order_item_id": item.order_item_id,
-                            "product_name": item.product_name,
-                            "spec_text": item.spec_text,
-                            "unit_name": item.unit_name,
-                            "qty": item.qty,
-                            "image_key": item.image_key,
-                            "delivery_fee_cent": item.delivery_fee_cent,
-                            "line_delivery_fee_cent": item.delivery_fee_cent.saturating_mul(item.qty),
-                        })
+            // 池内详情用显式白名单 DTO：不输出任何配送员字段（courier_*）/异常原因/成本或行级费用。
+            let items = detail
+                .items
+                .iter()
+                .map(|item| {
+                    json!({
+                        "order_item_id": item.order_item_id,
+                        "product_name": item.product_name,
+                        "spec_text": item.spec_text,
+                        "unit_name": item.unit_name,
+                        "qty": item.qty,
+                        "image_key": item.image_key,
                     })
-                    .collect(),
-            );
-            Ok(body)
+                })
+                .collect::<Vec<_>>();
+            Ok(json!({
+                "task_no": task.task_no,
+                "order_no": task.order_no,
+                "status": task.status,
+                "warehouse_name": task.warehouse_name,
+                "customer_company": Value::Null,
+                "receiver": Value::Null,
+                "receiver_phone": Value::Null,
+                "receiver_address": Value::Null,
+                "delivery_area": task.delivery_area,
+                "expected_slot": task.expected_slot,
+                "box_count": task.box_count,
+                "estimated_weight_kg": weight_as_f64(task.estimated_weight_kg),
+                "receivable_cent": task.receivable_cent,
+                "courier_fee_cent": courier_fee_for(&task.status, task.courier_fee_cent),
+                "allowed_actions": task_allowed_actions_for(&task.status),
+                "items": items,
+            }))
         }
         .await;
         finish(tx, result).await

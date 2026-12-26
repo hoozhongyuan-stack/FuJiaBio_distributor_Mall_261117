@@ -1212,6 +1212,17 @@ async fn customer_order_detail_and_mini_login_courier_identity() {
     assert_eq!(body["code"], "IDENTITY_DISABLED");
 }
 
+fn json_has_integer(value: &Value, target: i64) -> bool {
+    match value {
+        Value::Number(number) => {
+            number.as_i64() == Some(target) || number.as_u64() == Some(target as u64)
+        }
+        Value::Array(items) => items.iter().any(|item| json_has_integer(item, target)),
+        Value::Object(map) => map.values().any(|item| json_has_integer(item, target)),
+        _ => false,
+    }
+}
+
 async fn get_anon(router: &Router, uri: &str) -> (StatusCode, Value) {
     let request = Request::builder()
         .method(Method::GET)
@@ -1350,7 +1361,15 @@ async fn mp_b3_coupons_cart_cover_and_public_shop_info() {
     let (status, body) = get(&fx.router, "/api/v1/coupons", &fx.customer_token).await;
     assert_eq!(status, StatusCode::OK, "可领券列表失败：{body}");
     let items = body["items"].as_array().expect("items");
-    assert_eq!(items.len(), 3, "只返回进行中且未过期的活动券：{body}");
+    let fixture_ids = [coupon_a, coupon_b, coupon_c];
+    assert_eq!(
+        items
+            .iter()
+            .filter(|item| fixture_ids.contains(&item["coupon_id"].as_i64().unwrap_or(-1)))
+            .count(),
+        3,
+        "本次夹具 3 张活动券都应返回：{body}"
+    );
     let find = |id: i64| {
         items
             .iter()
@@ -1446,11 +1465,79 @@ async fn mp_b3_coupons_cart_cover_and_public_shop_info() {
         "notify_url",
         "wechatpay_api_v3_key",
         "app_secret",
+        "miniprogram_app_id",
+        "app_id",
+        "mch_id",
+        "callback_url",
+        "service_phone_masked",
     ] {
         assert!(
             info.get(secret).is_none(),
             "公开店铺信息不得包含 {secret}: {info}"
         );
+    }
+    // 真实 HTTP 响应按契约 schema 校验（精确闭集 + 类型 + additionalProperties）。
+    let contract: serde_yaml::Value =
+        serde_yaml::from_str(include_str!("../../../contracts/openapi.yaml"))
+            .expect("解析契约 YAML");
+    let schema = &contract["components"]["schemas"]["PublicShopInfo"];
+    assert_eq!(
+        schema["additionalProperties"],
+        serde_yaml::Value::Bool(false),
+        "PublicShopInfo 必须声明 additionalProperties: false"
+    );
+    let schema_props = schema["properties"]
+        .as_mapping()
+        .expect("PublicShopInfo.properties");
+    let schema_required = schema["required"]
+        .as_sequence()
+        .expect("PublicShopInfo.required")
+        .iter()
+        .map(|value| value.as_str().expect("required 字符串"))
+        .collect::<std::collections::BTreeSet<_>>();
+    let expected_keys: std::collections::BTreeSet<&str> = [
+        "shop_name",
+        "service_phone",
+        "service_note",
+        "logo_key",
+        "address",
+        "business_hours",
+        "notice",
+        "min_order_cent",
+        "cod_enabled",
+        "online_pay_enabled",
+    ]
+    .into_iter()
+    .collect();
+    let prop_keys = schema_props
+        .keys()
+        .map(|key| key.as_str().expect("属性名"))
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(prop_keys, expected_keys, "契约字段集合必须精确闭集");
+    assert_eq!(schema_required, expected_keys, "契约 required 必须精确闭集");
+    let actual_keys = info
+        .as_object()
+        .expect("响应对象")
+        .keys()
+        .map(String::as_str)
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(
+        actual_keys, expected_keys,
+        "真实响应键集合必须与契约 PublicShopInfo 精确相等：{info}"
+    );
+    for (key, prop) in schema_props {
+        let key = key.as_str().expect("属性名");
+        let expected_type = prop["type"].as_str().expect("字段类型");
+        let value = &info[key];
+        match expected_type {
+            "string" => assert!(value.is_string(), "{key} 应为 string：{info}"),
+            "integer" => assert!(
+                value.is_i64() || value.is_u64(),
+                "{key} 应为 integer：{info}"
+            ),
+            "boolean" => assert!(value.is_boolean(), "{key} 应为 boolean：{info}"),
+            other => panic!("未支持的 schema 类型 {other}"),
+        }
     }
 }
 
@@ -1510,16 +1597,19 @@ async fn mp_b3_order_items_invoice_and_courier_task_detail() {
 
     // B-05：订单详情无申请时为 null；两张申请按订单筛选互不串。
     assert!(detail["invoice"].is_null());
-    for (order, label) in [(&order1, "fp1"), (&order2, "fp2")] {
+    for (order, label, status_value) in
+        [(&order1, "fp1", "submitted"), (&order2, "fp2", "accepted")]
+    {
         sqlx::query(
             "INSERT INTO invoice_applications
                (application_no, customer_id, order_id, title_type, title_name, tax_no,
                 amount_requested_cent, status, created_by)
-             VALUES ($1, $2, $3, 'company', '测试抬头', '91310000MA1K123456', 48000, 'submitted', $4)",
+             VALUES ($1, $2, $3, 'company', '测试抬头', '91310000MA1K123456', 48000, $4, $5)",
         )
         .bind(format!("FP{tag}{label}"))
         .bind(fx.customer_id)
         .bind(order.order_id)
+        .bind(status_value)
         .bind(fx.customer_user_id)
         .execute(&fx.pool)
         .await
@@ -1538,6 +1628,49 @@ async fn mp_b3_order_items_invoice_and_courier_task_detail() {
     let apps = filtered["items"].as_array().expect("items");
     assert_eq!(apps.len(), 1, "按订单筛选只返回该订单申请：{filtered}");
     assert_eq!(apps[0]["order_no"], order1.order_no.as_str());
+    // B-05/P1：status 过滤真实下推，非法值 422。
+    let (status, by_status) = get(
+        &fx.router,
+        "/api/v1/customers/me/invoice-applications?status=submitted&page_size=50",
+        &fx.customer_token,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{by_status}");
+    let submitted = by_status["items"].as_array().expect("items");
+    assert!(!submitted.is_empty());
+    assert!(
+        submitted.iter().all(|item| item["status"] == "submitted"),
+        "status 过滤必须只返回 submitted：{by_status}"
+    );
+    assert!(
+        submitted
+            .iter()
+            .all(|item| item["order_no"] != order2.order_no.as_str()),
+        "order2 申请已 accepted，不应出现在 submitted：{by_status}"
+    );
+    let (status, none) = get(
+        &fx.router,
+        "/api/v1/customers/me/invoice-applications?status=rejected&page_size=50",
+        &fx.customer_token,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{none}");
+    assert!(
+        none["items"]
+            .as_array()
+            .expect("items")
+            .iter()
+            .all(|item| item["status"] == "rejected"),
+        "{none}"
+    );
+    let (status, bad_status) = get(
+        &fx.router,
+        "/api/v1/customers/me/invoice-applications?status=bogus",
+        &fx.customer_token,
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{bad_status}");
+    assert_eq!(bad_status["details"][0]["field"], "status");
     let (status, all) = get(
         &fx.router,
         "/api/v1/customers/me/invoice-applications?page_size=50",
@@ -1582,6 +1715,49 @@ async fn mp_b3_order_items_invoice_and_courier_task_detail() {
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
 
+    // P2-1：非客户本人路径有 order.view 无 invoice.manage 时不返回发票摘要；补 invoice.manage 后可见。
+    let (_inv_user, inv_identity, inv_token) =
+        seed_salesperson(&fx.pool, &tag, "invperm", fx.warehouse_id, &["order.view"]).await;
+    sqlx::query("UPDATE customers SET salesperson_id = $1 WHERE id = $2")
+        .bind(inv_identity)
+        .bind(fx.customer_id)
+        .execute(&fx.pool)
+        .await
+        .expect("归属客户给发票权限测试身份");
+    let (status, staff_detail) = get(
+        &fx.router,
+        &format!("/api/v1/orders/{}", order1.order_no),
+        &inv_token,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "无发票权限订单详情应可读：{staff_detail}"
+    );
+    assert!(
+        staff_detail["invoice"].is_null(),
+        "有 order.view 无 invoice.manage 不得返回发票摘要：{staff_detail}"
+    );
+    sqlx::query("UPDATE permission_groups SET permissions = ARRAY['order.view','invoice.manage'] WHERE name = $1")
+        .bind(format!("M14PG-{tag}-invperm"))
+        .execute(&fx.pool)
+        .await
+        .expect("补 invoice.manage");
+    let (status, staff_detail) = get(
+        &fx.router,
+        &format!("/api/v1/orders/{}", order1.order_no),
+        &inv_token,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{staff_detail}");
+    assert_eq!(
+        staff_detail["invoice"]["application_no"],
+        format!("FP{tag}fp1"),
+        "具备 invoice.manage 后可读发票摘要：{staff_detail}"
+    );
+    assert!(staff_detail["invoice"]["invoice_no"].is_null());
+
     // B-16：配送任务详情逐行费用 + 商家支付配送费 + 状态变更历史。
     sqlx::query("UPDATE products SET image_keys = $1 WHERE id = (SELECT product_id FROM skus WHERE id = $2)")
         .bind(vec![format!("b3/{tag}/task.png")])
@@ -1590,7 +1766,30 @@ async fn mp_b3_order_items_invoice_and_courier_task_detail() {
         .await
         .expect("设置商品图");
     let order3 = fx.seed_order("b3", "delivering", "cod", 0).await;
-    let (task_no, task_id) = fx
+    // 多行不同费率：estimated_delivery_fee_cent = 300×10 + 700×4 = 5800（不得被配送员响应还原）。
+    let unit2_id: i64 = sqlx::query_scalar(
+        "INSERT INTO sku_units (sku_id, unit_name, factor_to_base, base_price_cent)
+         VALUES ($1, '瓶', 1, 400) RETURNING id",
+    )
+    .bind(fx.sku_id)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("种第二销售单位");
+    sqlx::query(
+        "INSERT INTO order_items
+           (order_id, sku_id, sku_unit_id, product_name, spec_text, unit_name,
+            factor_to_base, qty, base_qty, unit_price_cent, price_source,
+            line_amount_cent, net_amount_cent, delivery_fee_cent)
+         VALUES ($1, $2, $3, 'M14 第二品', '500ml', '瓶', 1, 4, 4,
+                 400, 'base', 1600, 1600, 700)",
+    )
+    .bind(order3.order_id)
+    .bind(fx.sku_id)
+    .bind(unit2_id)
+    .execute(&fx.pool)
+    .await
+    .expect("种第二订单行");
+    let (task_no, _task_id) = fx
         .seed_task(
             order3.order_id,
             "b3",
@@ -1601,14 +1800,59 @@ async fn mp_b3_order_items_invoice_and_courier_task_detail() {
         )
         .await;
     sqlx::query(
+        "UPDATE delivery_tasks SET courier_fee_cent = 4321, delivery_fee_cent = 7777 WHERE task_no = $1",
+    )
+    .bind(&task_no)
+    .execute(&fx.pool)
+    .await
+    .expect("设置任务收益与成本列");
+    sqlx::query(
         "INSERT INTO order_status_logs (order_id, from_status, to_status, event, operator_id)
-         VALUES ($1, 'pending_delivery', 'delivering', 'delivery_started', $2)",
+         VALUES ($1, 'pending_delivery', 'delivering', 'delivery_started', $2),
+                ($1, NULL, 'pending_print', 'submitted', $2),
+                ($1, NULL, 'pending_grab', 'grab_published', $2)",
     )
     .bind(order3.order_id)
     .bind(fx.customer_user_id)
     .execute(&fx.pool)
     .await
     .expect("种状态流水");
+    // operator 应按审计真实身份取，即使同一用户有多个身份也不得按 user_id 任取第一条。
+    let multi_user: i64 = sqlx::query_scalar("INSERT INTO users (openid) VALUES ($1) RETURNING id")
+        .bind(format!("m3_14_multi_{tag}"))
+        .fetch_one(&fx.pool)
+        .await
+        .expect("种多身份用户");
+    sqlx::query(
+        "INSERT INTO identities (user_id, kind, code)
+         VALUES ($1, 'customer', $2), ($1, 'courier', $3)",
+    )
+    .bind(multi_user)
+    .bind(format!("M14MULTI-A{tag}"))
+    .bind(format!("M14MULTI-B{tag}"))
+    .execute(&fx.pool)
+    .await
+    .expect("种多身份");
+    let req_id = format!("req-{tag}-signed");
+    sqlx::query(
+        "INSERT INTO audit_logs (actor_identity, action, object_type, object_id, result, request_id)
+         VALUES ($1, 'delivery.task.signed', 'delivery_task', 1, 'ok', $2)",
+    )
+    .bind(format!("courier:EXPECTED{tag}"))
+    .bind(&req_id)
+    .execute(&fx.pool)
+    .await
+    .expect("种签收审计");
+    sqlx::query(
+        "INSERT INTO order_status_logs (order_id, from_status, to_status, event, operator_id, request_id)
+         VALUES ($1, 'delivering', 'completed', 'signed', $2, $3)",
+    )
+    .bind(order3.order_id)
+    .bind(multi_user)
+    .bind(&req_id)
+    .execute(&fx.pool)
+    .await
+    .expect("种签收流水");
     let (status, task_detail) = get(
         &fx.router,
         &format!("/api/v1/delivery-tasks/{task_no}"),
@@ -1616,16 +1860,45 @@ async fn mp_b3_order_items_invoice_and_courier_task_detail() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "任务详情失败：{task_detail}");
-    let item = &task_detail["items"][0];
-    assert_eq!(item["product_name"], "M14 配送测试品");
-    assert_eq!(item["qty"], 10);
-    assert_eq!(item["image_key"], format!("b3/{tag}/task.png"));
-    assert_eq!(item["delivery_fee_cent"], 300);
-    assert_eq!(item["line_delivery_fee_cent"], 3000);
-    assert_eq!(task_detail["courier_fee_cent"], 3000, "商家支付配送费");
+    let detail_items = task_detail["items"].as_array().expect("items");
+    assert_eq!(detail_items.len(), 2, "应返回两条不同费率的订单行");
+    let expected_item_keys: std::collections::BTreeSet<&str> = [
+        "order_item_id",
+        "product_name",
+        "spec_text",
+        "unit_name",
+        "qty",
+        "image_key",
+    ]
+    .into_iter()
+    .collect();
+    for line in detail_items {
+        let actual_keys = line
+            .as_object()
+            .expect("订单行对象")
+            .keys()
+            .map(String::as_str)
+            .collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(
+            actual_keys, expected_item_keys,
+            "配送员任务详情 items[] 仅展示字段，不得含费用/成本：{task_detail}"
+        );
+    }
+    assert_eq!(detail_items[0]["product_name"], "M14 配送测试品");
+    assert_eq!(detail_items[0]["qty"], 10);
+    assert_eq!(detail_items[0]["image_key"], format!("b3/{tag}/task.png"));
+    assert_eq!(
+        task_detail["courier_fee_cent"], 4321,
+        "商家支付配送费仅任务级收益快照"
+    );
+    let task_raw = task_detail.to_string();
     assert!(
-        task_detail.get("estimated_delivery_fee_cent").is_none(),
-        "不得下发成本可见性字段"
+        !task_raw.contains("estimated_delivery_fee_cent")
+            && !task_raw.contains("delivery_fee_cent")
+            && !task_raw.contains("line_delivery_fee_cent")
+            && !json_has_integer(&task_detail, 5800)
+            && !json_has_integer(&task_detail, 7777),
+        "配送员响应不得以任何字段/组合还原成本与预估配送费：{task_raw}"
     );
     let history = task_detail["history"].as_array().expect("history");
     assert!(
@@ -1634,7 +1907,19 @@ async fn mp_b3_order_items_invoice_and_courier_task_detail() {
             .any(|entry| entry["event"] == "delivery_started" && entry["result"] == "delivering"),
         "状态变更历史包含开始配送：{task_detail}"
     );
-    let _ = task_id;
+    assert!(
+        history.iter().all(|entry| entry["event"] != "submitted"),
+        "配送记录只回配送相关事件：{task_detail}"
+    );
+    let signed_entry = history
+        .iter()
+        .find(|entry| entry["event"] == "signed")
+        .expect("历史包含签收");
+    assert_eq!(
+        signed_entry["operator"],
+        format!("EXPECTED{tag}"),
+        "operator 应取审计真实身份而非 user_id 任取：{task_detail}"
+    );
     let (status, _) = get(
         &fx.router,
         &format!("/api/v1/delivery-tasks/{task_no}"),
@@ -1651,9 +1936,40 @@ async fn mp_b3_courier_pool_cash_and_fees() {
     let tag = format!("mb3c{}", run_suffix());
     let fx = fixture(&tag).await;
 
-    // B-07：待抢单任务脱敏详情。
+    // B-07：待抢单任务脱敏详情（多行不同费率 + 库里异常夹带 courier_id/abnormal_reason 也不得泄露）。
     let pool_order = fx.seed_order("pool", "pending_grab", "cod", 0).await;
+    let pool_unit2: i64 = sqlx::query_scalar(
+        "INSERT INTO sku_units (sku_id, unit_name, factor_to_base, base_price_cent)
+         VALUES ($1, '瓶', 1, 400) RETURNING id",
+    )
+    .bind(fx.sku_id)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("种池内第二单位");
+    sqlx::query(
+        "INSERT INTO order_items
+           (order_id, sku_id, sku_unit_id, product_name, spec_text, unit_name,
+            factor_to_base, qty, base_qty, unit_price_cent, price_source,
+            line_amount_cent, net_amount_cent, delivery_fee_cent)
+         VALUES ($1, $2, $3, 'M14 池内第二品', '500ml', '瓶', 1, 4, 4,
+                 400, 'base', 1600, 1600, 700)",
+    )
+    .bind(pool_order.order_id)
+    .bind(fx.sku_id)
+    .bind(pool_unit2)
+    .execute(&fx.pool)
+    .await
+    .expect("种池内第二订单行");
     let pool_task = fx.seed_pool_task(pool_order.order_id, "pool").await;
+    // 模拟历史订正/导入：pending_grab 携带原配送员与异常原因（DB 约束允许）。
+    sqlx::query(
+        "UPDATE delivery_tasks SET courier_id = $1, abnormal_reason = '历史订正夹带' WHERE task_no = $2",
+    )
+    .bind(fx.courier2.courier_id)
+    .bind(&pool_task)
+    .execute(&fx.pool)
+    .await
+    .expect("设置池内夹带字段");
     let (status, pool) = get(
         &fx.router,
         &format!("/api/v1/delivery-tasks/{pool_task}/pool-detail"),
@@ -1661,6 +1977,36 @@ async fn mp_b3_courier_pool_cash_and_fees() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "池内详情失败：{pool}");
+    let expected_pool_keys: std::collections::BTreeSet<&str> = [
+        "task_no",
+        "order_no",
+        "status",
+        "warehouse_name",
+        "customer_company",
+        "receiver",
+        "receiver_phone",
+        "receiver_address",
+        "delivery_area",
+        "expected_slot",
+        "box_count",
+        "estimated_weight_kg",
+        "receivable_cent",
+        "courier_fee_cent",
+        "allowed_actions",
+        "items",
+    ]
+    .into_iter()
+    .collect();
+    let pool_keys = pool
+        .as_object()
+        .expect("池内响应对象")
+        .keys()
+        .map(String::as_str)
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(
+        pool_keys, expected_pool_keys,
+        "池内详情必须为显式白名单精确键集合（不含 courier_*/abnormal_reason/费用）：{pool}"
+    );
     assert_eq!(pool["status"], "pending_grab");
     assert!(pool["customer_company"].is_null(), "领取前隐藏门店：{pool}");
     assert!(pool["receiver"].is_null(), "领取前隐藏联系人：{pool}");
@@ -1669,9 +2015,37 @@ async fn mp_b3_courier_pool_cash_and_fees() {
     assert_eq!(pool["warehouse_name"], "M14 配送仓");
     assert_eq!(pool["courier_fee_cent"], 3000);
     assert_eq!(pool["receivable_cent"], 48000);
-    assert_eq!(pool["items"][0]["delivery_fee_cent"], 300);
-    assert_eq!(pool["items"][0]["line_delivery_fee_cent"], 3000);
-    assert!(pool.get("estimated_delivery_fee_cent").is_none());
+    let pool_items = pool["items"].as_array().expect("items");
+    assert_eq!(pool_items.len(), 2);
+    let expected_item_keys: std::collections::BTreeSet<&str> = [
+        "order_item_id",
+        "product_name",
+        "spec_text",
+        "unit_name",
+        "qty",
+        "image_key",
+    ]
+    .into_iter()
+    .collect();
+    for item in pool_items {
+        let keys = item
+            .as_object()
+            .expect("池内明细对象")
+            .keys()
+            .map(String::as_str)
+            .collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(keys, expected_item_keys, "池内明细仅展示字段：{pool}");
+    }
+    let pool_raw = pool.to_string();
+    assert!(
+        !pool_raw.contains(&fx.courier2.name)
+            && !pool_raw.contains("delivery_fee_cent")
+            && !pool_raw.contains("estimated_delivery_fee_cent")
+            && !json_has_integer(&pool, 5800)
+            && !pool_raw.contains("cost")
+            && !pool_raw.contains("margin"),
+        "池内详情不得泄露配送员字段/成本或可还原预估配送费：{pool_raw}"
+    );
     // 非待抢单 409、不存在 404、客户 403、空白任务号 422。
     let non_pool_order = fx.seed_order("np", "pending_delivery", "cod", 0).await;
     let (non_pool_task, _) = fx
@@ -1938,10 +2312,18 @@ async fn mp_b3_orders_customer_filter_scope_and_denied_audit() {
     let fx = fixture(&tag).await;
     let (_sp1_user, sp1_identity, sp1_token) =
         seed_salesperson(&fx.pool, &tag, "sp1", fx.warehouse_id, &["order.view"]).await;
-    let (_sp2_user, _sp2_identity, sp2_token) =
+    let (_sp2_user, sp2_identity, sp2_token) =
         seed_salesperson(&fx.pool, &tag, "sp2", fx.warehouse_id, &["order.view"]).await;
     let (_noperm_user, _noperm_identity, noperm_token) =
         seed_salesperson(&fx.pool, &tag, "noperm", fx.warehouse_id, &[]).await;
+    // 复现安全 PoC：customer_scope=all + salesperson_scope=self（不得借此跨业务员读订单）。
+    for label in ["sp1", "sp2"] {
+        sqlx::query("UPDATE permission_groups SET customer_scope = 'all' WHERE name = $1")
+            .bind(format!("M14PG-{tag}-{label}"))
+            .execute(&fx.pool)
+            .await
+            .expect("设置 customer_scope=all");
+    }
     sqlx::query("UPDATE customers SET salesperson_id = $1 WHERE id = $2")
         .bind(sp1_identity)
         .bind(fx.customer_id)
@@ -1950,14 +2332,48 @@ async fn mp_b3_orders_customer_filter_scope_and_denied_audit() {
         .expect("归属客户给 sp1");
     let order1 = fx.seed_order("cf1", "completed", "cod", 0).await;
     let order2 = fx.seed_order("cf2", "pending_payment", "online", 0).await;
-    let source_total: i64 =
+    // 客户划转后历史订单快照仍归属 sp2：salesperson_scope=self 时 sp1 也不得看到。
+    let order3 = fx.seed_order("cf3", "completed", "cod", 0).await;
+    sqlx::query("UPDATE orders SET salesperson_id = $1 WHERE id = $2")
+        .bind(sp1_identity)
+        .bind(order1.order_id)
+        .execute(&fx.pool)
+        .await
+        .expect("设置 order1 快照归属");
+    sqlx::query("UPDATE orders SET salesperson_id = $1 WHERE id = $2")
+        .bind(sp1_identity)
+        .bind(order2.order_id)
+        .execute(&fx.pool)
+        .await
+        .expect("设置 order2 快照归属");
+    sqlx::query("UPDATE orders SET salesperson_id = $1 WHERE id = $2")
+        .bind(sp2_identity)
+        .bind(order3.order_id)
+        .execute(&fx.pool)
+        .await
+        .expect("设置 order3 历史快照归属");
+    let source_total: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM orders o
+           JOIN customers c ON c.id = o.customer_id
+          WHERE o.customer_id = $1
+            AND c.salesperson_id = $2
+            AND o.salesperson_id = $2",
+    )
+    .bind(fx.customer_id)
+    .bind(sp1_identity)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("统计范围来源订单行数");
+    let unscoped_total: i64 =
         sqlx::query_scalar("SELECT count(*) FROM orders WHERE customer_id = $1")
             .bind(fx.customer_id)
             .fetch_one(&fx.pool)
             .await
-            .expect("统计来源订单行数");
+            .expect("统计客户全部订单数");
+    assert_eq!(source_total, 2);
+    assert_eq!(unscoped_total, 3);
 
-    // 正常：归属业务员按客户筛选，分页总数与来源列表行集一致。
+    // 正常：归属业务员按客户筛选，分页总数与范围来源行集一致（不含划转历史快照订单）。
     let (status, body) = get(
         &fx.router,
         &format!(
@@ -1981,6 +2397,12 @@ async fn mp_b3_orders_customer_filter_scope_and_denied_audit() {
             .iter()
             .any(|item| item["order_no"] == order2.order_no.as_str())
     );
+    assert!(
+        !items
+            .iter()
+            .any(|item| item["order_no"] == order3.order_no.as_str()),
+        "客户划转历史快照归属他人不得在 self 范围返回：{body}"
+    );
     for item in items {
         assert_eq!(item["customer_id"], fx.customer_id);
         assert_eq!(item["items"][0]["qty"], 10);
@@ -1993,15 +2415,84 @@ async fn mp_b3_orders_customer_filter_scope_and_denied_audit() {
         assert_eq!(line_sum, item["goods_amount_cent"]);
     }
 
-    // 越范围：其他业务员（own 范围）查归属 sp1 的客户 → 403。
+    // P1-2 PC 订单列表回归：/admin/orders 共用 scope_of，同样受 salesperson_scope 约束。
+    let (status, admin_body) = get(
+        &fx.router,
+        "/api/v1/admin/orders?page=1&page_size=50",
+        &sp1_token,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "PC 订单列表失败：{admin_body}");
+    assert_eq!(
+        admin_body["page"]["total"], source_total,
+        "PC 订单列表也必须受 salesperson_scope=o.salesperson_id 约束：{admin_body}"
+    );
+    assert!(
+        !admin_body["items"]
+            .as_array()
+            .expect("items")
+            .iter()
+            .any(|item| item["order_no"] == order3.order_no.as_str()),
+        "PC 订单列表不得返回历史快照归属他人的订单：{admin_body}"
+    );
+
+    // 越范围（含 PoC：customer_scope=all + salesperson_scope=self）：统一 404 并写 access.denied。
+    let sp2_denied_before: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM audit_logs
+          WHERE action = 'access.denied'
+            AND actor_identity = $1
+            AND object_type = 'customers'",
+    )
+    .bind(format!("salesperson:M14SP{tag}sp2"))
+    .fetch_one(&fx.pool)
+    .await
+    .expect("统计 sp2 拒绝审计");
     let (status, denied) = get(
         &fx.router,
         &format!("/api/v1/orders?customer_id={}", fx.customer_id),
         &sp2_token,
     )
     .await;
-    assert_eq!(status, StatusCode::FORBIDDEN, "{denied}");
-    assert_eq!(denied["code"], "FORBIDDEN");
+    assert_eq!(status, StatusCode::NOT_FOUND, "{denied}");
+    assert_eq!(denied["code"], "NOT_FOUND");
+    let sp2_denied_after: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM audit_logs
+          WHERE action = 'access.denied'
+            AND actor_identity = $1
+            AND object_type = 'customers'",
+    )
+    .bind(format!("salesperson:M14SP{tag}sp2"))
+    .fetch_one(&fx.pool)
+    .await
+    .expect("统计 sp2 拒绝审计");
+    assert_eq!(sp2_denied_after, sp2_denied_before + 1);
+
+    // 不存在客户同样 404 + access.denied（不泄露存在性）。
+    let missing_before: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM audit_logs
+          WHERE action = 'access.denied' AND actor_identity = $1 AND object_type = 'customers'",
+    )
+    .bind(format!("salesperson:M14SP{tag}sp1"))
+    .fetch_one(&fx.pool)
+    .await
+    .expect("统计 sp1 拒绝审计");
+    let (status, missing) = get(
+        &fx.router,
+        "/api/v1/orders?customer_id=999999999",
+        &sp1_token,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{missing}");
+    assert_eq!(missing["code"], "NOT_FOUND");
+    let missing_after: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM audit_logs
+          WHERE action = 'access.denied' AND actor_identity = $1 AND object_type = 'customers'",
+    )
+    .bind(format!("salesperson:M14SP{tag}sp1"))
+    .fetch_one(&fx.pool)
+    .await
+    .expect("统计 sp1 拒绝审计");
+    assert_eq!(missing_after, missing_before + 1);
 
     // 无 order.view 授权：403 并写 access.denied。
     let before: i64 = sqlx::query_scalar(
@@ -2033,7 +2524,7 @@ async fn mp_b3_orders_customer_filter_scope_and_denied_audit() {
     .expect("统计拒绝审计");
     assert_eq!(after, before + 1, "缺少 order.view 应写一条 access.denied");
 
-    // 客户身份：只可传本人；传他人 403；非法 customer_id 422。
+    // 客户身份：只可传本人；传他人 403；不存在/非法 customer_id 统一 JSON 错误信封。
     let (status, own) = get(
         &fx.router,
         &format!("/api/v1/orders?customer_id={}", fx.customer_id),
@@ -2041,7 +2532,7 @@ async fn mp_b3_orders_customer_filter_scope_and_denied_audit() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "客户按本人筛选失败：{own}");
-    assert_eq!(own["page"]["total"], source_total);
+    assert_eq!(own["page"]["total"], unscoped_total);
     let (status, _) = get(
         &fx.router,
         &format!("/api/v1/orders?customer_id={}", fx.customer_id + 1),
@@ -2053,4 +2544,12 @@ async fn mp_b3_orders_customer_filter_scope_and_denied_audit() {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{bad}");
     assert_eq!(bad["code"], "VALIDATION_FAILED");
     assert_eq!(bad["details"][0]["field"], "customer_id");
+    // customer_id=abc 必须为统一 JSON 422 信封（不是 axum 默认 400 text/plain）。
+    for token in [&sp1_token, &fx.customer_token] {
+        let (status, bad) = get(&fx.router, "/api/v1/orders?customer_id=abc", token).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{bad}");
+        assert_eq!(bad["code"], "VALIDATION_FAILED");
+        assert_eq!(bad["details"][0]["field"], "customer_id");
+        assert!(bad.get("request_id").is_some(), "必须为统一错误信封：{bad}");
+    }
 }

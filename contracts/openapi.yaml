@@ -703,9 +703,12 @@ paths:
         店铺时区 `SHOP_TZ_OFFSET_MINUTES` 换算为 UTC 半开区间（`date_from` 当日 00:00 起、`date_to` 次日 00:00 止），
         不是数据库会话时区；`keyword` 模糊匹配订单号 / 收货人 / 收货手机号（≤50 字）。
         所有条件都叠加在会话客户 `customer_id` 之上（命中既有 `ix_orders_customer_time`），不退化为全表扫描。
-        **B-15 按客户筛选**：`customer_id` 供业务员/员工查询归属客户订单（避免用代客头污染上下文）；
-        客户身份只可传本人 id（传他人 403）；员工/业务员需既有 `order.view`（不新增权限码，拒绝写 `access.denied`）
-        且受仓库/客户归属/时间范围约束（范围为空 fail-closed 403）；非正整数 422。
+        **B-15 按客户筛选（安全加固）**：`customer_id` 供业务员/员工查询归属客户订单（避免用代客头污染上下文）；
+        客户身份只可传本人 id（传他人 403）；员工/业务员需既有 `order.view`（不新增权限码，拒绝写 `access.denied`），
+        同时受 `customer_scope` 与 `salesperson_scope` 约束：`salesperson_scope=self/assigned` 同时限定
+        客户当前归属与订单快照归属（`o.salesperson_id`），跨业务员/划转历史单一律不返回；仓库范围为空 fail-closed；
+        客户不存在与越范围统一返回 **404** 并写 `access.denied`（不泄露客户存在性）；
+        `customer_id` 非法（非整数/非正整数）统一返回 JSON 422 `VALIDATION_FAILED`（`field=customer_id`）。
       parameters:
         - name: customer_status
           in: query
@@ -754,6 +757,12 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '404':
+          description: 按客户筛选时客户不存在或越范围（与不存在统一 404，并写 `access.denied`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '422':
           $ref: '#/components/responses/ValidationFailed'
 
@@ -1663,7 +1672,7 @@ paths:
         （与成本口径 `delivery_fee_cent`/`estimated_delivery_fee_cent` 分离）；未配置业务规则为 null，
         不计入 `total_cent`；配送员响应不包含成本/毛利/成本价字段。
         `month` 必填 `YYYY-MM`，缺失或非法返回 422 `VALIDATION_FAILED`（`field=month`）。
-        **B-08 结算状态与待签收预估**：`settled_cent` = 本页尺度的已签收任务中已进入
+        **B-08 结算状态与待签收预估**：`settled_cent` = 整月全量已签收任务中已进入
         `confirmed`/`paid` 配送费结算单（`delivery_fee_settlement_items.kind='accrual'`）的收益合计；
         `pending_settle_cent = total_cent - settled_cent`；待签收预估统计本人 `pending_delivery`/`delivering`
         任务（`pending_sign_cent` = Σ `courier_fee_cent`，`pending_sign_count` 为单数，`pending_items` 为逐单明细，
@@ -4405,6 +4414,9 @@ paths:
         需要 `order.view`；仓库/业务员/客户归属/时间四维范围由后端收窄，
         不信任前端传入的 `salesperson_id`。越权返回 403 且不返回订单摘要。
         同一筛选条件下分页稳定，前端把筛选写入 URL query 以便返回时恢复（U23）。
+        **MP-B3 安全影响面**：与客户侧 `/orders?customer_id=` 共用同一范围解析，
+        `salesperson_scope=self/assigned` 同样约束 `o.salesperson_id` 与客户当前归属
+        （`customer_scope=all + salesperson_scope=self` 不再能跨业务员查看订单）；`all` 范围行为不变。
       parameters:
         - name: order_no
           in: query
@@ -7870,7 +7882,9 @@ paths:
       summary: 我的发票申请列表（M4；B-05 支持按订单号筛选）
       description: |
         仅返回当前客户本人的发票申请，按申请 id 倒序分页；`order_no` 可选（空串忽略，
-        超长/控制字符 422 `field=order_no`），传入时只返回该订单的申请。
+        超长/控制字符 422 `field=order_no`），传入时只返回该订单的申请；
+        `status` 可选，闭集 `submitted`/`accepted`/`rejected`/`issued`，非法值 422 `field=status`，
+        传入时 SQL 下推过滤。
       parameters:
         - name: order_no
           in: query
@@ -12651,6 +12665,7 @@ components:
                   单位配送费（分）：**行合计 = 单位费 × 数量**，不是该行的配送费总额；
                   与配送员收益字段 `courier_fee_cent`（独立业务规则快照）口径不同，不得混用。
                   购物车与报价的配送费测算同此口径（M2-02/M2-03）。
+                  仅客户/后台订单详情可见；配送员任务详情与池内详情 `items[]` 不返回本字段。
               returned_qty: { type: integer, format: int64 }
               refunded_cent: { type: integer, format: int64 }
               qty_received:
@@ -12713,7 +12728,9 @@ components:
         invoice:
           type: object
           nullable: true
-          description: 发票申请摘要（B-05：最新一张申请 + 已开发票信息；无申请为 null）
+          description: |
+            发票申请摘要（B-05：最新一张申请 + 已开发票信息）。仅客户本人订单，或非客户本人路径
+            同时具备 `order.view` 数据范围与 `invoice.manage` 时返回；否则为 null（不泄露税号/抬头/金额/发票号/附件）。
           properties:
             application_no: { type: string }
             status: { type: string, enum: [submitted, accepted, rejected, issued] }
@@ -14070,10 +14087,14 @@ components:
         items:
           type: array
           description: |
-            订单明细（签收页实收数量录入 + B-16 货物行展示）；不含商品售价/成本/毛利/提成。
-            `delivery_fee_cent` 为行单位配送费（收益口径快照），`line_delivery_fee_cent = 单位 × 数量`。
+            订单明细（签收页实收数量录入 + B-16 货物行展示）；**仅展示字段**：
+            不含商品售价、行级/任务级配送费、成本、毛利、提成（成本红线：不得由明细还原
+            `estimated_delivery_fee_cent` 或任务成本列）。商家支付配送费仅以任务级收益快照
+            `courier_fee_cent` 提供。
           items:
             type: object
+            additionalProperties: false
+            required: [order_item_id, product_name, spec_text, unit_name, qty, image_key]
             properties:
               order_item_id: { type: integer, format: int64 }
               product_name: { type: string }
@@ -14081,18 +14102,22 @@ components:
               unit_name: { type: string }
               qty: { type: integer, format: int64 }
               image_key: { type: [string, 'null'], description: 商品封面键（B-16 货物行商品图） }
-              delivery_fee_cent: { type: integer, format: int64, description: 行单位配送费（分，收益口径快照） }
-              line_delivery_fee_cent: { type: integer, format: int64, description: 行配送费合计 = 单位 × 数量 }
         history:
           type: array
-          description: 状态变更历史（B-16：订单状态流水，含配送相关事件，按时间倒序）
+          description: |
+            状态变更历史（B-16：仅配送相关事件：grab_published / grab_withdrawn /
+            delivery_assigned / delivery_started / signed / rejected，按时间倒序）。
           items:
             type: object
             properties:
               at: { type: string, format: date-time }
               event: { type: string }
               result: { type: string }
-              operator: { type: [string, 'null'] }
+              operator:
+                type: [string, 'null']
+                description: |
+                  操作身份编码：优先按日志 `request_id` 关联审计日志的真实 `actor_identity`；
+                  无审计且该用户仅一个身份时回退该身份编码，否则 null（不按 user_id 任取第一条身份）。
         transfers:
           type: array
           description: 交接历史（转单申请按创建时间升序；无记录为空数组）
@@ -14204,11 +14229,15 @@ components:
 
     PoolTaskDetail:
       type: object
+      additionalProperties: false
       description: |
-        抢单大厅池内任务详情（B-07；仅 `pending_grab`）；领取前脱敏，
-        门店/联系人/电话/详细地址固定为 null，不含成本/毛利/预估配送费字段。
-      required: [task_no, status, warehouse_name, expected_slot, box_count, courier_fee_cent,
-                 receivable_cent, items]
+        抢单大厅池内任务详情（B-07；仅 `pending_grab`）；用显式白名单 DTO 构造：
+        领取前脱敏，门店/联系人/电话/详细地址固定为 null；**永不输出** `courier_id` /
+        `courier_name` / `courier_phone` / `abnormal_reason` / `version` 等字段；
+        不含成本/毛利/预估配送费与任何行级/任务级成本配送费字段。
+      required: [task_no, order_no, status, warehouse_name, customer_company, receiver,
+                 receiver_phone, receiver_address, delivery_area, expected_slot, box_count,
+                 estimated_weight_kg, receivable_cent, courier_fee_cent, allowed_actions, items]
       properties:
         task_no: { type: string }
         order_no: { type: string }
@@ -14229,8 +14258,11 @@ components:
           items: { type: string }
         items:
           type: array
+          description: 仅展示字段；不含任何行级配送费/成本字段
           items:
             type: object
+            additionalProperties: false
+            required: [order_item_id, product_name, spec_text, unit_name, qty, image_key]
             properties:
               order_item_id: { type: integer, format: int64 }
               product_name: { type: string }
@@ -14238,12 +14270,13 @@ components:
               unit_name: { type: string }
               qty: { type: integer, format: int64 }
               image_key: { type: [string, 'null'] }
-              delivery_fee_cent: { type: integer, format: int64 }
-              line_delivery_fee_cent: { type: integer, format: int64 }
 
     PublicShopInfo:
       type: object
-      description: 公开店铺信息与客服配置（B-12；匿名只读，不含密钥/商户号/回调地址）
+      additionalProperties: false
+      description: |
+        公开店铺信息与客服配置（B-12；匿名只读）。字段为**精确闭集**（`additionalProperties: false`）：
+        仅下发展示字段，不含密钥、商户号、回调地址、小程序 app_id/app_secret 等敏感或内部配置。
       required: [shop_name, service_phone, service_note, logo_key, address, business_hours,
                  notice, min_order_cent, cod_enabled, online_pay_enabled]
       properties:
@@ -14315,7 +14348,9 @@ components:
           format: int64
           description: |
             配送员单笔收益（独立来源：任务上的可空业务规则快照）；未配置规则为 null，已取消为 0；
-            与签收试算/池/详情/我的配送收益一致。成本口径 `delivery_fee_cent` 仅后台可见，不在配送员响应中。
+            与签收试算/池/详情/我的配送收益一致。成本口径字段（`estimated_delivery_fee_cent` /
+            `delivery_fee_cent` / `line_delivery_fee_cent` 等）仅后台 `cost.view` + `can_view_cost`
+            双条件可见，不在任何配送员响应（含任务详情/池内详情 `items[]` 与我的配送费）中出现。
         billable_qty:
           type: array
           items:

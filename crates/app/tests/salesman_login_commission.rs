@@ -22,7 +22,7 @@ use axum::http::{HeaderMap, Method, Request, StatusCode};
 use b2b_adapters::pg::PgAdapter;
 use b2b_core::ShopTimeZone;
 use b2b_core::auth::session_token_hash;
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Datelike, Days, NaiveDate, Utc};
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -1736,39 +1736,89 @@ async fn mp_b3_salesman_performance_self_only_and_permission() {
         )
         .await;
 
-    // 口径断言：与来源订单/客户行集一致（排除 cancelled/closed）。
-    let (source_sales, source_orders): (i64, i64) = sqlx::query_as(
+    // 口径断言：与来源订单/客户行集一致（排除 cancelled/closed）；显式使用与接口相同的
+    // 店铺时区今日/本月时间窗，消除跨日/跨月 flake。
+    let shop_tz = ShopTimeZone::default_cn();
+    let now = Utc::now();
+    let today = shop_tz.business_date(now);
+    let month_start = NaiveDate::from_ymd_opt(today.year(), today.month(), 1).expect("月初");
+    let (next_year, next_month) = if today.month() == 12 {
+        (today.year() + 1, 1)
+    } else {
+        (today.year(), today.month() + 1)
+    };
+    let next_month_start = NaiveDate::from_ymd_opt(next_year, next_month, 1).expect("下月初");
+    let today_from = shop_tz.business_day_start_utc(today).expect("今日起点");
+    let today_to = shop_tz
+        .business_day_start_utc(today.checked_add_days(Days::new(1)).expect("明日"))
+        .expect("今日终点");
+    let month_from = shop_tz
+        .business_day_start_utc(month_start)
+        .expect("本月起点");
+    let month_to = shop_tz
+        .business_day_start_utc(next_month_start)
+        .expect("本月终点");
+    let (source_today_sales, source_today_orders): (i64, i64) = sqlx::query_as(
         "SELECT COALESCE(SUM(payable_cent), 0)::bigint, count(*)::bigint
            FROM orders
-          WHERE salesperson_id = $1 AND status NOT IN ('cancelled', 'closed')",
+          WHERE salesperson_id = $1 AND status NOT IN ('cancelled', 'closed')
+            AND placed_at >= $2 AND placed_at < $3",
     )
     .bind(sales_a.identity_id)
+    .bind(today_from)
+    .bind(today_to)
     .fetch_one(&fx.pool)
     .await
-    .expect("来源订单汇总");
-    let source_customers: i64 =
-        sqlx::query_scalar("SELECT count(*)::bigint FROM customers WHERE salesperson_id = $1")
-            .bind(sales_a.identity_id)
-            .fetch_one(&fx.pool)
-            .await
-            .expect("来源客户计数");
-    assert_eq!(source_sales, 20000);
-    assert_eq!(source_orders, 2);
-    assert_eq!(source_customers, 2);
+    .expect("来源今日订单汇总");
+    let (source_month_sales, source_month_orders): (i64, i64) = sqlx::query_as(
+        "SELECT COALESCE(SUM(payable_cent), 0)::bigint, count(*)::bigint
+           FROM orders
+          WHERE salesperson_id = $1 AND status NOT IN ('cancelled', 'closed')
+            AND placed_at >= $2 AND placed_at < $3",
+    )
+    .bind(sales_a.identity_id)
+    .bind(month_from)
+    .bind(month_to)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("来源本月订单汇总");
+    let source_today_customers: i64 = sqlx::query_scalar(
+        "SELECT count(*)::bigint FROM customers
+          WHERE salesperson_id = $1 AND created_at >= $2 AND created_at < $3",
+    )
+    .bind(sales_a.identity_id)
+    .bind(today_from)
+    .bind(today_to)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("来源今日客户计数");
+    let source_month_customers: i64 = sqlx::query_scalar(
+        "SELECT count(*)::bigint FROM customers
+          WHERE salesperson_id = $1 AND created_at >= $2 AND created_at < $3",
+    )
+    .bind(sales_a.identity_id)
+    .bind(month_from)
+    .bind(month_to)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("来源本月客户计数");
+    assert_eq!(source_today_sales, 20000);
+    assert_eq!(source_today_orders, 2);
+    assert_eq!(source_month_sales, 20000);
+    assert_eq!(source_month_orders, 2);
+    assert_eq!(source_today_customers, 2);
+    assert_eq!(source_month_customers, 2);
 
     let (status, body) = get(&fx.router, "/api/v1/salesman/performance", &token_a).await;
     assert_eq!(status, StatusCode::OK, "业绩汇总失败：{body}");
-    let month = ShopTimeZone::default_cn()
-        .business_date(Utc::now())
-        .format("%Y-%m")
-        .to_string();
+    let month = today.format("%Y-%m").to_string();
     assert_eq!(body["month"], month.as_str());
-    assert_eq!(body["today_sales_cent"], source_sales);
-    assert_eq!(body["month_sales_cent"], source_sales);
-    assert_eq!(body["today_order_count"], source_orders);
-    assert_eq!(body["month_order_count"], source_orders);
-    assert_eq!(body["today_new_customer_count"], source_customers);
-    assert_eq!(body["month_new_customer_count"], source_customers);
+    assert_eq!(body["today_sales_cent"], source_today_sales);
+    assert_eq!(body["month_sales_cent"], source_month_sales);
+    assert_eq!(body["today_order_count"], source_today_orders);
+    assert_eq!(body["month_order_count"], source_month_orders);
+    assert_eq!(body["today_new_customer_count"], source_today_customers);
+    assert_eq!(body["month_new_customer_count"], source_month_customers);
 
     // 仅本人：B 只看到自己的 1 单 / 1 客户。
     let (status, body_b) = get(&fx.router, "/api/v1/salesman/performance", &token_b).await;

@@ -335,6 +335,8 @@ pub struct OrderListFilter {
     pub scope_warehouse_ids: Option<Vec<i64>>,
     /// 员工按客户查订单时注入的客户归属范围（`Own` 收敛为本人）。
     pub scope_owner_salesperson: Option<i64>,
+    /// 员工按客户查订单时注入的订单归属范围（`salesperson_scope=self/assigned` 收敛为本人订单快照）。
+    pub scope_order_salesperson: Option<i64>,
     /// 员工按客户查订单时注入的时间下界（近 N 月）。
     pub scope_placed_after: Option<DateTime<Utc>>,
     pub page: i64,
@@ -348,6 +350,8 @@ pub struct OrderScope {
     pub warehouse_ids: Option<Vec<i64>>,
     /// 客户归属：`Some(id)` 只返回该业务员名下客户的订单。
     pub owner_salesperson: Option<IdentityId>,
+    /// 订单归属：`salesperson_scope=self/assigned` 时只返回该业务员快照订单。
+    pub order_salesperson: Option<IdentityId>,
     /// 近 N 个月；`None` = 不限。
     pub months_limit: Option<i32>,
 }
@@ -429,6 +433,15 @@ pub trait OrderRepository: Send + Sync + std::fmt::Debug {
         tx: &'a mut dyn TransactionHandle,
         order_no: &'a str,
     ) -> BoxFuture<'a, Result<Option<OrderDetailView>, AppError>>;
+
+    /// 配送相关状态历史（B-16：仅配送事件；operator 取审计日志真实身份，避免按用户任取身份）。
+    fn find_delivery_history<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _order_id: OrderId,
+    ) -> BoxFuture<'a, Result<Vec<OrderTimelineEntry>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("trade::find_delivery_history")) })
+    }
 
     /// 按单号锁定订单行（`FOR UPDATE`），取消/发起支付前用。
     fn lock_order_by_no<'a>(
@@ -771,6 +784,15 @@ impl TradeFacade {
         order_no: &str,
     ) -> Result<Option<OrderDetailView>, AppError> {
         self.orders.find_order_detail(tx, order_no).await
+    }
+
+    /// 配送相关状态历史（仅配送事件）。
+    pub async fn find_delivery_history(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        order_id: OrderId,
+    ) -> Result<Vec<OrderTimelineEntry>, AppError> {
+        self.orders.find_delivery_history(tx, order_id).await
     }
 
     /// 锁定订单行（取消/发起支付）。

@@ -1279,6 +1279,7 @@ impl ReportWorkflow {
                             scope: OrderScope {
                                 warehouse_ids: scope.warehouse_ids.clone(),
                                 owner_salesperson: scope.owner_salesperson.map(IdentityId::new),
+                                order_salesperson: None,
                                 months_limit: scope.months_limit,
                             },
                             page,
