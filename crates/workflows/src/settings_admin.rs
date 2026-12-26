@@ -175,6 +175,30 @@ impl SettingsAdminWorkflow {
         }
     }
 
+    /// 公开店铺信息（B-12：`GET /shop-info`，匿名只读）。
+    ///
+    /// 只下发小程序展示所需的非敏感字段；不含密钥、商户号、回调地址与内部配置。
+    pub async fn public_shop_info(&self) -> Result<Value, AppError> {
+        let mut tx = self.uow.begin().await?;
+        let result = async {
+            let settings = self.settings.load_shop_settings(&mut *tx).await?;
+            Ok(json!({
+                "shop_name": settings.shop_name,
+                "service_phone": settings.service_phone,
+                "service_note": settings.service_note,
+                "logo_key": settings.logo_key,
+                "address": settings.address,
+                "business_hours": settings.business_hours,
+                "notice": settings.notice,
+                "min_order_cent": settings.min_order_cent,
+                "cod_enabled": settings.cod_enabled,
+                "online_pay_enabled": settings.online_pay_enabled,
+            }))
+        }
+        .await;
+        finish(tx, result).await
+    }
+
     /// 读取店铺/交易/支付设置分组（`GET /admin/settings/shop?group=`）。
     pub async fn get_shop_settings(
         &self,

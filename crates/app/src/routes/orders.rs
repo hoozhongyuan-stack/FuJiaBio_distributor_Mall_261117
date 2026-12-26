@@ -18,9 +18,11 @@ use serde_json::Value;
 
 use crate::error::ApiError;
 use crate::request_id;
+use crate::routes::admin::{customer_target, require_permission_with_entry};
 use crate::routes::extract::{ActingCustomer, AuthedSession};
 use crate::routes::platform::parse_idempotency_key;
 use crate::state::AppState;
+use b2b_modules::{AccessEntry, IdentityKind};
 
 /// 提交订单请求体（契约 `/orders` POST）。
 #[derive(Debug, Deserialize)]
@@ -39,6 +41,8 @@ pub struct OrderListQuery {
     pub date_from: Option<String>,
     pub date_to: Option<String>,
     pub keyword: Option<String>,
+    /// 按客户筛选（B-15）：业务员/员工查归属客户订单；客户身份只可填本人。
+    pub customer_id: Option<i64>,
     pub page: Option<i64>,
     pub page_size: Option<i64>,
 }
@@ -112,11 +116,23 @@ pub async fn list(
     ActingCustomer(acting): ActingCustomer,
     Query(query): Query<OrderListQuery>,
 ) -> Result<Json<Value>, ApiError> {
+    // B-15：业务员/员工按客户筛选走既有 `order.view` 授权；拒绝写 `access.denied`。
+    if query.customer_id.is_some() && view.session.identity_kind != IdentityKind::Customer {
+        require_permission_with_entry(
+            &state,
+            &view,
+            "order.view",
+            &customer_target(&view),
+            AccessEntry::List,
+        )
+        .await?;
+    }
     let request = OrderListRequest {
         customer_status: query.customer_status,
         date_from: query.date_from,
         date_to: query.date_to,
         keyword: query.keyword,
+        customer_id: query.customer_id,
         page: query.page.unwrap_or(1),
         page_size: query.page_size.unwrap_or(20),
     };

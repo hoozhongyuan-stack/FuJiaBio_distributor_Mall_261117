@@ -162,6 +162,8 @@ pub fn build_router(state: AppState) -> Router {
             "/admin/salesmen/{salesman_id}/status",
             put(salesmen::set_salesman_status),
         )
+        // 公开店铺信息（B-12）：匿名只读，仅非敏感展示字段
+        .route("/shop-info", get(settings::public_shop_info))
         // 后台设置与加密凭据（B3/S6、S7）：店铺/交易/支付、小程序、地图凭据
         .route(
             "/admin/settings/shop",
@@ -278,7 +280,15 @@ pub fn build_router(state: AppState) -> Router {
         )
         .route("/delivery-tasks", get(delivery::list))
         .route("/delivery-tasks/{task_no}", get(delivery::detail))
+        .route(
+            "/delivery-tasks/{task_no}/pool-detail",
+            get(delivery::pool_detail),
+        )
         .route("/couriers/me/delivery-fees", get(delivery::delivery_fees))
+        .route(
+            "/couriers/me/cash-collections",
+            get(delivery::cash_collections),
+        )
         .route(
             "/couriers/me/transfer-requests",
             get(delivery::incoming_transfers),
@@ -305,6 +315,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/admin/orders", get(admin_m2::list_orders))
         // 营销：我的券、自领、后台券配置（M2-12/13）
         .route("/customers/me/coupons", get(marketing::my_coupons))
+        .route("/coupons", get(marketing::claimable_coupons))
         .route("/coupons/{coupon_id}/claim", post(marketing::claim))
         .route(
             "/admin/coupons",
@@ -621,6 +632,7 @@ pub fn build_router(state: AppState) -> Router {
             get(sales::list_follow_ups).post(sales::create_follow_up),
         )
         .route("/salesman/commission", get(salesman::commission))
+        .route("/salesman/performance", get(salesman::performance))
         .route(
             "/admin/identities/{identity_id}/disable",
             post(admin::disable_identity),

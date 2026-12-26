@@ -705,6 +705,7 @@ impl AppState {
             Arc::clone(&self.delivery),
             Arc::clone(&self.signs),
             Arc::clone(&self.finance),
+            Arc::clone(&self.invoices),
         )
     }
 
@@ -947,8 +948,10 @@ impl AppState {
     pub fn salesman_commission_workflow(&self) -> b2b_workflows::SalesmanCommissionWorkflow {
         b2b_workflows::SalesmanCommissionWorkflow::new(
             Arc::clone(&self.uow),
+            Arc::clone(&self.clock),
             self.shop_tz,
             Arc::clone(&self.settlements),
+            Arc::clone(&self.trade),
         )
     }
 

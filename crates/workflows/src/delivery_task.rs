@@ -1171,6 +1171,24 @@ impl DeliveryTaskWorkflow {
                             "spec_text": item.spec_text,
                             "unit_name": item.unit_name,
                             "qty": item.qty,
+                            "image_key": item.image_key,
+                            "delivery_fee_cent": item.delivery_fee_cent,
+                            "line_delivery_fee_cent": item.delivery_fee_cent.saturating_mul(item.qty),
+                        })
+                    })
+                    .collect(),
+            );
+            // B-16：状态变更历史（订单状态流水，含配送相关事件，按时间倒序）。
+            body["history"] = Value::Array(
+                detail
+                    .timeline
+                    .iter()
+                    .map(|entry| {
+                        json!({
+                            "at": entry.at,
+                            "event": entry.event,
+                            "result": entry.result,
+                            "operator": entry.operator,
                         })
                     })
                     .collect(),
@@ -1182,6 +1200,106 @@ impl DeliveryTaskWorkflow {
             };
             body["transfer_candidates"] = Value::Array(transfer_candidates);
             Ok(body)
+        }
+        .await;
+        finish(tx, result).await
+    }
+
+    /// 抢单大厅池内任务详情（B-07）：任何在用配送员可读**待抢单**任务，领取前脱敏。
+    ///
+    /// 隐藏门店（`customer_company`）、联系人（`receiver`/`receiver_phone`）与详细地址
+    /// （`receiver_address`），只保留取送路线（仓库/区域）、时段、货物概要、配送费与代收；
+    /// 非待抢单任务返回 409（带 `current_status` 与 `allowed_actions`），不存在返回 404。
+    pub async fn pool_detail(
+        &self,
+        session: Option<&SessionView>,
+        task_no: &str,
+    ) -> Result<Value, AppError> {
+        let session = session.ok_or(AppError::AuthRequired)?;
+        ensure_courier_identity(session)?;
+        if task_no.trim().is_empty() {
+            return Err(AppError::Validation(vec![FieldError::new(
+                "task_no",
+                "任务号不能为空",
+            )]));
+        }
+
+        let mut tx = self.uow.begin().await?;
+        let result = async {
+            let _courier = self.current_courier(&mut *tx, session).await?;
+            let task = self
+                .delivery
+                .find_task(&mut *tx, task_no)
+                .await?
+                .ok_or(AppError::NotFound)?;
+            if task.status != "pending_grab" {
+                return Err(AppError::StateConflict {
+                    current_status: task.status.clone(),
+                    allowed_actions: task_allowed_actions_for(&task.status),
+                });
+            }
+            let detail = self
+                .trade
+                .find_order_detail(&mut *tx, &task.order_no)
+                .await?
+                .ok_or(AppError::NotFound)?;
+            let mut body = task_json(&task, false, true);
+            body["customer_company"] = Value::Null;
+            body["receiver"] = Value::Null;
+            body["receiver_phone"] = Value::Null;
+            body["receiver_address"] = Value::Null;
+            body["allowed_actions"] = json!(task_allowed_actions_for(&task.status));
+            body["items"] = Value::Array(
+                detail
+                    .items
+                    .iter()
+                    .map(|item| {
+                        json!({
+                            "order_item_id": item.order_item_id,
+                            "product_name": item.product_name,
+                            "spec_text": item.spec_text,
+                            "unit_name": item.unit_name,
+                            "qty": item.qty,
+                            "image_key": item.image_key,
+                            "delivery_fee_cent": item.delivery_fee_cent,
+                            "line_delivery_fee_cent": item.delivery_fee_cent.saturating_mul(item.qty),
+                        })
+                    })
+                    .collect(),
+            );
+            Ok(body)
+        }
+        .await;
+        finish(tx, result).await
+    }
+
+    /// 配送员代收货款待上交（B-06）：仅本人名下代收行（`cash_collections`）。
+    pub async fn cash_collections(&self, session: Option<&SessionView>) -> Result<Value, AppError> {
+        let session = session.ok_or(AppError::AuthRequired)?;
+        ensure_courier_identity(session)?;
+        let mut tx = self.uow.begin().await?;
+        let result = async {
+            let courier = self.current_courier(&mut *tx, session).await?;
+            let records = self
+                .finance
+                .list_courier_collections(&mut *tx, courier.courier_id)
+                .await?;
+            let outstanding_cent: i64 = records.iter().map(|row| row.outstanding_cent()).sum();
+            Ok(json!({
+                "outstanding_cent": outstanding_cent,
+                "items": records
+                    .iter()
+                    .map(|row| json!({
+                        "task_no": row.task_no,
+                        "order_no": row.order_no,
+                        "signed_at": row.signed_at,
+                        "receivable_cent": row.receivable_cent,
+                        "confirmed_cent": row.confirmed_cent,
+                        "outstanding_cent": row.outstanding_cent(),
+                        "status": row.status,
+                    }))
+                    .collect::<Vec<_>>(),
+            }))
         }
         .await;
         finish(tx, result).await
@@ -1216,15 +1334,31 @@ impl DeliveryTaskWorkflow {
                 .list_courier_fees(&mut *tx, courier.courier_id, from, to)
                 .await?;
             // 未配置收益规则（null）不计入合计；配送员端只返回收益口径字段。
+            let pending = self
+                .delivery
+                .list_courier_pending_fees(&mut *tx, courier.courier_id)
+                .await?;
             let total_cent: i64 = records
                 .iter()
                 .filter_map(|record| record.courier_fee_cent)
                 .sum();
-            let settled_cent = 0_i64;
+            let settled_cent: i64 = records
+                .iter()
+                .filter(|record| record.settled)
+                .filter_map(|record| record.courier_fee_cent)
+                .sum();
+            let pending_settle_cent = total_cent - settled_cent;
+            let pending_sign_cent: i64 = pending
+                .iter()
+                .filter_map(|record| record.courier_fee_cent)
+                .sum();
             Ok(json!({
                 "month": month,
                 "total_cent": total_cent,
                 "settled_cent": settled_cent,
+                "pending_settle_cent": pending_settle_cent,
+                "pending_sign_cent": pending_sign_cent,
+                "pending_sign_count": pending.len(),
                 "items": records
                     .iter()
                     .map(|record| json!({
@@ -1232,6 +1366,20 @@ impl DeliveryTaskWorkflow {
                         "order_no": record.order_no,
                         "signed_at": record.signed_at,
                         "courier_fee_cent": record.courier_fee_cent,
+                        "settled": record.settled,
+                        "customer_company": record.customer_company,
+                        "warehouse_name": record.warehouse_name,
+                    }))
+                    .collect::<Vec<_>>(),
+                "pending_items": pending
+                    .iter()
+                    .map(|record| json!({
+                        "task_no": record.task_no,
+                        "order_no": record.order_no,
+                        "status": record.status,
+                        "courier_fee_cent": record.courier_fee_cent,
+                        "customer_company": record.customer_company,
+                        "warehouse_name": record.warehouse_name,
                     }))
                     .collect::<Vec<_>>(),
             }))

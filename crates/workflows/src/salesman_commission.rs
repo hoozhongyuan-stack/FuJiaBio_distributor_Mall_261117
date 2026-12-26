@@ -9,30 +9,104 @@
 use std::sync::Arc;
 
 use b2b_core::ports::UnitOfWork;
-use b2b_core::{AppError, FieldError, ShopTimeZone};
-use b2b_modules::{IdentityKind, SessionView, SettlementFacade};
-use chrono::NaiveDate;
+use b2b_core::{AppError, Clock, FieldError, ShopTimeZone};
+use b2b_modules::{IdentityKind, SessionView, SettlementFacade, TradeFacade};
+use chrono::{Datelike, Days, NaiveDate};
 use serde_json::{Value, json};
 
-/// 业务员本人提成用例。
+/// 业务员本人提成与业绩用例。
 #[derive(Clone)]
 pub struct SalesmanCommissionWorkflow {
     uow: Arc<dyn UnitOfWork>,
+    clock: Arc<dyn Clock>,
     shop_tz: ShopTimeZone,
     settlements: Arc<SettlementFacade>,
+    trade: Arc<TradeFacade>,
 }
 
 impl SalesmanCommissionWorkflow {
     #[must_use]
     pub fn new(
         uow: Arc<dyn UnitOfWork>,
+        clock: Arc<dyn Clock>,
         shop_tz: ShopTimeZone,
         settlements: Arc<SettlementFacade>,
+        trade: Arc<TradeFacade>,
     ) -> Self {
         Self {
             uow,
+            clock,
             shop_tz,
             settlements,
+            trade,
+        }
+    }
+
+    /// 业务员本人业绩汇总（工作台头部 + 销售业绩页）。
+    ///
+    /// 口径：归属人取订单快照 `orders.salesperson_id`；排除已取消/已关闭订单；
+    /// 销售额 = Σ `orders.payable_cent`；今日/本月按店铺时区自然日/自然月（`SHOP_TZ_OFFSET_MINUTES`）；
+    /// 新增客户 = 归属该业务员且 `customers.created_at` 落在区间的客户数。
+    pub async fn performance(&self, session: Option<&SessionView>) -> Result<Value, AppError> {
+        let session = session.ok_or(AppError::AuthRequired)?;
+        if session.session.identity_kind != IdentityKind::Salesperson {
+            return Err(AppError::Forbidden);
+        }
+        let now = self.clock.now();
+        let today = self.shop_tz.business_date(now);
+        let today_from_date = today;
+        let today_to_date = today
+            .checked_add_days(Days::new(1))
+            .ok_or_else(|| AppError::Internal("业务日上溢".to_owned()))?;
+        let month_start = NaiveDate::from_ymd_opt(today.year(), today.month(), 1)
+            .ok_or_else(|| AppError::Internal("月份起始日非法".to_owned()))?;
+        let (next_year, next_month) = if today.month() == 12 {
+            (today.year() + 1, 1)
+        } else {
+            (today.year(), today.month() + 1)
+        };
+        let next_month_start = NaiveDate::from_ymd_opt(next_year, next_month, 1)
+            .ok_or_else(|| AppError::Internal("月份结束日非法".to_owned()))?;
+        let to_utc = |date| {
+            self.shop_tz
+                .business_day_start_utc(date)
+                .ok_or_else(|| AppError::Internal("业务日无法换算为 UTC".to_owned()))
+        };
+        let today_from = to_utc(today_from_date)?;
+        let today_to = to_utc(today_to_date)?;
+        let month_from = to_utc(month_start)?;
+        let month_to = to_utc(next_month_start)?;
+
+        let mut tx = self.uow.begin().await?;
+        let result = self
+            .trade
+            .salesperson_performance(
+                &mut *tx,
+                session.session.identity_id,
+                today_from,
+                today_to,
+                month_from,
+                month_to,
+            )
+            .await;
+        match result {
+            Ok(view) => {
+                tx.commit().await?;
+                Ok(json!({
+                    "as_of": now,
+                    "month": format!("{:04}-{:02}", today.year(), today.month()),
+                    "today_sales_cent": view.today_sales_cent,
+                    "today_order_count": view.today_order_count,
+                    "today_new_customer_count": view.today_new_customer_count,
+                    "month_sales_cent": view.month_sales_cent,
+                    "month_order_count": view.month_order_count,
+                    "month_new_customer_count": view.month_new_customer_count,
+                }))
+            }
+            Err(err) => {
+                tx.rollback().await.ok();
+                Err(err)
+            }
         }
     }
 

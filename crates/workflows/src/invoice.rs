@@ -455,7 +455,7 @@ impl InvoiceWorkflow {
         finish(tx, result, now).await
     }
 
-    /// 我的发票申请列表（客户本人）。
+    /// 我的发票申请列表（客户本人；支持按订单号筛选）。
     pub async fn list_my_applications(
         &self,
         session: Option<&SessionView>,
@@ -464,12 +464,19 @@ impl InvoiceWorkflow {
         let session = session.ok_or(AppError::AuthRequired)?;
         let now = self.clock.now();
         let (page, page_size) = normalize_page(request.page, request.page_size);
+        let order_no = normalize_order_no(request.order_no.as_deref())?;
         let mut tx = self.uow.begin().await?;
         let result = async {
             let customer_id = self.customer_id(&mut *tx, session).await?;
             let (items, total) = self
                 .invoices
-                .list_applications_customer(&mut *tx, customer_id, page, page_size)
+                .list_applications_customer(
+                    &mut *tx,
+                    customer_id,
+                    order_no.as_deref(),
+                    page,
+                    page_size,
+                )
                 .await?;
             Ok(page_response(
                 items.iter().map(invoice_application_json).collect(),
@@ -1823,6 +1830,20 @@ fn validate_idempotency_key(key: &str, action: &str) -> Result<(), AppError> {
 fn parse_date(raw: &str, field: &str) -> Result<NaiveDate, AppError> {
     NaiveDate::parse_from_str(raw.trim(), "%Y-%m-%d")
         .map_err(|_| AppError::Validation(vec![FieldError::new(field, "日期格式须为 YYYY-MM-DD")]))
+}
+
+/// 我的发票按订单筛选：空串忽略；超长/控制字符 422（参数化查询，不落 SQL 拼接）。
+fn normalize_order_no(raw: Option<&str>) -> Result<Option<String>, AppError> {
+    let Some(trimmed) = raw.map(str::trim).filter(|value| !value.is_empty()) else {
+        return Ok(None);
+    };
+    if trimmed.chars().count() > 64 || trimmed.chars().any(char::is_control) {
+        return Err(AppError::Validation(vec![FieldError::new(
+            "order_no",
+            "order_no 最长 64 字符且不得包含控制字符",
+        )]));
+    }
+    Ok(Some(trimmed.to_owned()))
 }
 
 fn normalize_page(page: i64, page_size: i64) -> (i64, i64) {

@@ -23,6 +23,8 @@ pub struct CartItem {
     pub product_name: String,
     pub spec_text: String,
     pub factor_to_base: i64,
+    /// 商品封面键（取 `products.image_keys[1]`；无图为 `None`，B-13 购物车缩略图）。
+    pub cover_key: Option<String>,
     /// 下架/停售原因；非空时该行不可结算，价格也不返回（契约 `invalid_reason`）。
     pub invalid_reason: Option<String>,
 }

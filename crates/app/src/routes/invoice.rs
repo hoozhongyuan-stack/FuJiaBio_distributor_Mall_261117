@@ -185,7 +185,7 @@ pub async fn list_my_applications(
 ) -> Result<Json<Value>, ApiError> {
     let request = ListInvoiceRequest {
         status: query.status,
-        order_no: None,
+        order_no: query.order_no,
         page: query.page.unwrap_or(1),
         page_size: query.page_size.unwrap_or(20),
     };

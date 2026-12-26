@@ -17,8 +17,8 @@ use rust_decimal::Decimal;
 use sqlx::Row;
 
 use b2b_modules::{
-    CourierFeeRecord, DeliveryTaskFilter, DeliveryTaskHeader, DeliveryTaskRecord,
-    DeliveryTaskRepository,
+    CourierFeeRecord, CourierPendingFeeRecord, DeliveryTaskFilter, DeliveryTaskHeader,
+    DeliveryTaskRecord, DeliveryTaskRepository,
 };
 
 use crate::pg::{downcast_tx, map_sqlx_error};
@@ -547,9 +547,18 @@ impl DeliveryTaskRepository for PgDeliveryTasks {
             let tx = downcast_tx(tx)?;
             let rows = sqlx::query(
                 r#"
-                SELECT t.task_no, o.order_no, t.signed_at, t.courier_fee_cent
+                SELECT t.task_no, o.order_no, t.signed_at, t.courier_fee_cent,
+                       c.company_name, w.name AS warehouse_name,
+                       EXISTS (
+                         SELECT 1 FROM delivery_fee_settlement_items dsi
+                           JOIN delivery_fee_settlements ds ON ds.id = dsi.settlement_id
+                          WHERE dsi.task_id = t.id AND dsi.kind = 'accrual'
+                            AND ds.status IN ('confirmed', 'paid')
+                       ) AS settled
                   FROM delivery_tasks t
                   JOIN orders o ON o.id = t.order_id
+                  JOIN customers c ON c.id = o.customer_id
+                  JOIN warehouses w ON w.id = t.warehouse_id
                  WHERE t.courier_id = $1
                    AND t.status = 'completed'
                    AND t.signed_at >= $2
@@ -572,6 +581,54 @@ impl DeliveryTaskRepository for PgDeliveryTasks {
                         courier_fee_cent: row
                             .try_get("courier_fee_cent")
                             .map_err(map_sqlx_error)?,
+                        settled: row.try_get("settled").map_err(map_sqlx_error)?,
+                        customer_company: row
+                            .try_get("customer_company")
+                            .map_err(map_sqlx_error)?,
+                        warehouse_name: row.try_get("warehouse_name").map_err(map_sqlx_error)?,
+                    })
+                })
+                .collect()
+        })
+    }
+
+    fn list_courier_pending_fees<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        courier_id: i64,
+    ) -> BoxFuture<'a, Result<Vec<CourierPendingFeeRecord>, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let rows = sqlx::query(
+                r#"
+                SELECT t.task_no, o.order_no, t.status, t.courier_fee_cent,
+                       c.company_name, w.name AS warehouse_name
+                  FROM delivery_tasks t
+                  JOIN orders o ON o.id = t.order_id
+                  JOIN customers c ON c.id = o.customer_id
+                  JOIN warehouses w ON w.id = t.warehouse_id
+                 WHERE t.courier_id = $1
+                   AND t.status IN ('pending_delivery', 'delivering')
+                 ORDER BY t.id DESC
+                "#,
+            )
+            .bind(courier_id)
+            .fetch_all(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            rows.iter()
+                .map(|row| {
+                    Ok(CourierPendingFeeRecord {
+                        task_no: row.try_get("task_no").map_err(map_sqlx_error)?,
+                        order_no: row.try_get("order_no").map_err(map_sqlx_error)?,
+                        status: row.try_get("status").map_err(map_sqlx_error)?,
+                        courier_fee_cent: row
+                            .try_get("courier_fee_cent")
+                            .map_err(map_sqlx_error)?,
+                        customer_company: row
+                            .try_get("customer_company")
+                            .map_err(map_sqlx_error)?,
+                        warehouse_name: row.try_get("warehouse_name").map_err(map_sqlx_error)?,
                     })
                 })
                 .collect()

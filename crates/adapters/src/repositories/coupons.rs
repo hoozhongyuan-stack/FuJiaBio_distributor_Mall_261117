@@ -13,8 +13,8 @@ use sqlx::Row;
 
 use b2b_modules::marketing::sanitize_plain_text;
 use b2b_modules::marketing::{
-    ClaimedCoupon, CouponBatchPreview, CouponBatchView, CouponConfigView, CouponFacts,
-    CouponRefundFact, CouponRepository, DecorationComponentInput, DecorationPageInput,
+    ClaimableCouponView, ClaimedCoupon, CouponBatchPreview, CouponBatchView, CouponConfigView,
+    CouponFacts, CouponRefundFact, CouponRepository, DecorationComponentInput, DecorationPageInput,
     DecorationSlotInput, DecorationSlotKind, DecorationSlotView, MaterialGroupChange,
     MaterialGroupView, MaterialView, MyCouponView, NewCouponBatch, NewCouponConfig, OccupiedCoupon,
     PageComponentView, PageVersionView, PageView, PublishedPageSummary, PublishedPageView,
@@ -88,6 +88,58 @@ impl CouponRepository for PgCoupons {
                 });
             }
             Ok(coupons)
+        })
+    }
+
+    fn list_claimable_coupons<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        customer_id: CustomerId,
+        now: DateTime<Utc>,
+    ) -> BoxFuture<'a, Result<Vec<ClaimableCouponView>, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let rows = sqlx::query(
+                r#"
+                SELECT c.id, c.name, c.kind, c.face_cent, c.threshold_cent,
+                       c.total_qty, c.issued_qty, c.remaining_qty, c.per_user_limit,
+                       c.claim_start_at, c.claim_end_at, c.valid_from, c.valid_to,
+                       (SELECT count(*) FROM coupon_instances ci
+                         WHERE ci.coupon_id = c.id AND ci.customer_id = $1
+                           AND ci.status <> 'void')::bigint AS claimed_count
+                  FROM coupons c
+                 WHERE c.status = 'active'
+                   AND c.valid_to > $2
+                   AND (c.claim_start_at IS NULL OR c.claim_start_at <= $2)
+                   AND (c.claim_end_at IS NULL OR c.claim_end_at > $2)
+                 ORDER BY c.face_cent DESC, c.id
+                "#,
+            )
+            .bind(customer_id.get())
+            .bind(now)
+            .fetch_all(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            rows.iter()
+                .map(|row| {
+                    Ok(ClaimableCouponView {
+                        coupon_id: row.try_get("id").map_err(map_sqlx_error)?,
+                        name: row.try_get("name").map_err(map_sqlx_error)?,
+                        kind: row.try_get("kind").map_err(map_sqlx_error)?,
+                        face_cent: row.try_get("face_cent").map_err(map_sqlx_error)?,
+                        threshold_cent: row.try_get("threshold_cent").map_err(map_sqlx_error)?,
+                        total_qty: row.try_get("total_qty").map_err(map_sqlx_error)?,
+                        issued_qty: row.try_get("issued_qty").map_err(map_sqlx_error)?,
+                        remaining_qty: row.try_get("remaining_qty").map_err(map_sqlx_error)?,
+                        per_user_limit: row.try_get("per_user_limit").map_err(map_sqlx_error)?,
+                        claim_start_at: row.try_get("claim_start_at").map_err(map_sqlx_error)?,
+                        claim_end_at: row.try_get("claim_end_at").map_err(map_sqlx_error)?,
+                        valid_from: row.try_get("valid_from").map_err(map_sqlx_error)?,
+                        valid_to: row.try_get("valid_to").map_err(map_sqlx_error)?,
+                        claimed_count: row.try_get("claimed_count").map_err(map_sqlx_error)?,
+                    })
+                })
+                .collect()
         })
     }
 

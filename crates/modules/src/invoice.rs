@@ -273,12 +273,39 @@ pub trait InvoiceRepository: Send + Sync + std::fmt::Debug {
         &'a self,
         _tx: &'a mut dyn TransactionHandle,
         _customer_id: CustomerId,
+        _order_no: Option<&'a str>,
         _page: i64,
         _page_size: i64,
     ) -> BoxFuture<'a, Result<(Vec<InvoiceApplicationRecord>, i64), AppError>> {
         Box::pin(async {
             Err(AppError::NotImplemented(
                 "invoice::list_applications_customer",
+            ))
+        })
+    }
+
+    /// 订单最新一张发票申请（订单详情摘要用；无申请返回 `None`）。
+    fn find_latest_application_by_order<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _order_no: &'a str,
+    ) -> BoxFuture<'a, Result<Option<InvoiceApplicationRecord>, AppError>> {
+        Box::pin(async {
+            Err(AppError::NotImplemented(
+                "invoice::find_latest_application_by_order",
+            ))
+        })
+    }
+
+    /// 某发票申请对应的最新发票（订单详情摘要用；未开票返回 `None`）。
+    fn find_latest_invoice_by_application<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _application_id: i64,
+    ) -> BoxFuture<'a, Result<Option<InvoiceRecord>, AppError>> {
+        Box::pin(async {
+            Err(AppError::NotImplemented(
+                "invoice::find_latest_invoice_by_application",
             ))
         })
     }
@@ -599,11 +626,32 @@ impl InvoiceFacade {
         &self,
         tx: &mut dyn TransactionHandle,
         customer_id: CustomerId,
+        order_no: Option<&str>,
         page: i64,
         page_size: i64,
     ) -> Result<(Vec<InvoiceApplicationRecord>, i64), AppError> {
         self.repo
-            .list_applications_customer(tx, customer_id, page, page_size)
+            .list_applications_customer(tx, customer_id, order_no, page, page_size)
+            .await
+    }
+
+    pub async fn find_latest_application_by_order(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        order_no: &str,
+    ) -> Result<Option<InvoiceApplicationRecord>, AppError> {
+        self.repo
+            .find_latest_application_by_order(tx, order_no)
+            .await
+    }
+
+    pub async fn find_latest_invoice_by_application(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        application_id: i64,
+    ) -> Result<Option<InvoiceRecord>, AppError> {
+        self.repo
+            .find_latest_invoice_by_application(tx, application_id)
             .await
     }
 

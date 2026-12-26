@@ -160,7 +160,7 @@ pub struct IncomingTransferRecord {
     pub created_at: DateTime<Utc>,
 }
 
-/// 配送员月度配送费逐单行（M3-14，`GET /couriers/me/delivery-fees`）。
+/// 配送员月度配送费逐单行（M3-14/B-08，`GET /couriers/me/delivery-fees`）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CourierFeeRecord {
     pub task_no: String,
@@ -168,6 +168,24 @@ pub struct CourierFeeRecord {
     pub signed_at: Option<DateTime<Utc>>,
     /// 配送员收益快照（可空：未配置业务规则为 `None`，不计入 total）。
     pub courier_fee_cent: Option<i64>,
+    /// 是否已进入 confirmed/paid 配送费结算单（B-08 结算状态）。
+    pub settled: bool,
+    /// 客户公司/门店名（「我的配送费」逐单展示的店铺名）。
+    pub customer_company: String,
+    /// 发货仓名（仓库维度展示）。
+    pub warehouse_name: String,
+}
+
+/// 配送员待签收任务预估行（B-08：`pending_delivery`/`delivering` 任务）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CourierPendingFeeRecord {
+    pub task_no: String,
+    pub order_no: String,
+    pub status: String,
+    /// 配送员收益快照（未配置业务规则为 `None`，不计入合计）。
+    pub courier_fee_cent: Option<i64>,
+    pub customer_company: String,
+    pub warehouse_name: String,
 }
 
 /// 任务单头（只读定位用）：先拿订单号，再按「订单 → 任务」加锁（AGENTS.md R3）。
@@ -348,6 +366,19 @@ pub trait DeliveryTaskRepository: Send + Sync + std::fmt::Debug {
         from: DateTime<Utc>,
         to: DateTime<Utc>,
     ) -> BoxFuture<'a, Result<Vec<CourierFeeRecord>, AppError>>;
+
+    /// 配送员待签收任务预估（B-08）：`pending_delivery`/`delivering` 且责任人为本人的任务。
+    fn list_courier_pending_fees<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _courier_id: i64,
+    ) -> BoxFuture<'a, Result<Vec<CourierPendingFeeRecord>, AppError>> {
+        Box::pin(async {
+            Err(AppError::NotImplemented(
+                "delivery::list_courier_pending_fees",
+            ))
+        })
+    }
 }
 
 /// 配送员仓库端口（`couriers` 写入主权，M3-05 可用性 + M3-11 档案）。
@@ -1221,6 +1252,15 @@ impl DeliveryFacade {
         to: DateTime<Utc>,
     ) -> Result<Vec<CourierFeeRecord>, AppError> {
         self.tasks.list_courier_fees(tx, courier_id, from, to).await
+    }
+
+    /// 配送员待签收任务预估（B-08）。
+    pub async fn list_courier_pending_fees(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        courier_id: i64,
+    ) -> Result<Vec<CourierPendingFeeRecord>, AppError> {
+        self.tasks.list_courier_pending_fees(tx, courier_id).await
     }
 
     /// 接收方待确认的转单申请（M3-14）。

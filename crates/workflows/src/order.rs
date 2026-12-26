@@ -15,9 +15,9 @@ use b2b_core::{AppError, Clock, CustomerId, FieldError, ShopTimeZone, Transactio
 use b2b_modules::trade::allowed_actions_for;
 use b2b_modules::{
     AdminOrderFilter, CouponFacade, CustomerFacade, DeliveryFacade, DocumentFacade,
-    FinanceLiteFacade, IdempotencyOutcome, IdentityKind, InventoryFacade, OrderDetailView,
-    OrderListFilter, OrderScope, OrderSummaryView, PaymentFacade, PlatformFacade, SessionView,
-    SignFacade, TradeFacade,
+    FinanceLiteFacade, IdempotencyOutcome, IdentityKind, InventoryFacade, InvoiceFacade,
+    OrderDetailView, OrderListFilter, OrderScope, OrderSummaryView, PaymentFacade, PlatformFacade,
+    SessionView, SignFacade, TradeFacade,
 };
 use chrono::{DateTime, Days, Duration, Months, NaiveDate, Utc};
 use serde_json::{Value, json};
@@ -38,6 +38,8 @@ pub struct OrderListRequest {
     pub date_to: Option<String>,
     /// 关键词：订单号 / 收货人 / 收货手机号（模糊匹配，最长 50 字）。
     pub keyword: Option<String>,
+    /// 按客户筛选（B-15）：业务员/员工查归属客户订单；客户身份只可填本人。
+    pub customer_id: Option<i64>,
     pub page: i64,
     pub page_size: i64,
 }
@@ -92,6 +94,7 @@ pub struct OrderWorkflow {
     delivery: Arc<DeliveryFacade>,
     signs: Arc<SignFacade>,
     finance: Arc<FinanceLiteFacade>,
+    invoices: Arc<InvoiceFacade>,
 }
 
 impl OrderWorkflow {
@@ -111,6 +114,7 @@ impl OrderWorkflow {
         delivery: Arc<DeliveryFacade>,
         signs: Arc<SignFacade>,
         finance: Arc<FinanceLiteFacade>,
+        invoices: Arc<InvoiceFacade>,
     ) -> Self {
         Self {
             uow,
@@ -126,6 +130,7 @@ impl OrderWorkflow {
             delivery,
             signs,
             finance,
+            invoices,
         }
     }
 
@@ -150,17 +155,74 @@ impl OrderWorkflow {
         let mut tx = self.uow.begin().await?;
         let result = async {
             let session = session.ok_or(AppError::AuthRequired)?;
-            let viewer = self
-                .viewer()
-                .resolve(&mut *tx, Some(session), acting_customer_id)
-                .await?;
-            let customer_id = viewer.customer_id().ok_or(AppError::Forbidden)?;
+            let mut scope_warehouse_ids = None;
+            let mut scope_owner_salesperson = None;
+            let mut scope_placed_after = None;
+            let customer_id = if session.session.identity_kind == IdentityKind::Customer {
+                let viewer = self
+                    .viewer()
+                    .resolve(&mut *tx, Some(session), acting_customer_id)
+                    .await?;
+                let own = viewer.customer_id().ok_or(AppError::Forbidden)?;
+                if let Some(requested) = request.customer_id {
+                    if requested <= 0 {
+                        return Err(AppError::Validation(vec![FieldError::new(
+                            "customer_id",
+                            "customer_id 必须为正整数",
+                        )]));
+                    }
+                    if CustomerId::new(requested) != own {
+                        return Err(AppError::Forbidden);
+                    }
+                }
+                own
+            } else if let Some(requested) = request.customer_id {
+                if requested <= 0 {
+                    return Err(AppError::Validation(vec![FieldError::new(
+                        "customer_id",
+                        "customer_id 必须为正整数",
+                    )]));
+                }
+                if !session.group.has_permission("order.view") {
+                    return Err(AppError::Forbidden);
+                }
+                let profile = self
+                    .customer
+                    .find_by_id(&mut *tx, CustomerId::new(requested))
+                    .await?
+                    .ok_or(AppError::NotFound)?;
+                let scope = scope_of(session)?;
+                if let Some(owner) = scope.owner_salesperson {
+                    if profile.salesperson_id != Some(owner) {
+                        return Err(AppError::Forbidden);
+                    }
+                }
+                scope_warehouse_ids = scope.warehouse_ids;
+                scope_owner_salesperson = scope.owner_salesperson.map(b2b_core::IdentityId::get);
+                scope_placed_after = match scope.months_limit {
+                    Some(months) => {
+                        let limit = u32::try_from(months).unwrap_or(u32::MAX);
+                        self.clock.now().checked_sub_months(Months::new(limit))
+                    }
+                    None => None,
+                };
+                CustomerId::new(requested)
+            } else {
+                let viewer = self
+                    .viewer()
+                    .resolve(&mut *tx, Some(session), acting_customer_id)
+                    .await?;
+                viewer.customer_id().ok_or(AppError::Forbidden)?
+            };
             let filter = OrderListFilter {
                 customer_status: request.customer_status.clone(),
                 placed_from,
                 placed_to_exclusive,
                 keyword,
                 cod_overdue_before,
+                scope_warehouse_ids,
+                scope_owner_salesperson,
+                scope_placed_after,
                 page: request.page.max(1),
                 page_size: clamp_page_size(request.page_size),
             };
@@ -332,6 +394,33 @@ impl OrderWorkflow {
                     .collect::<std::collections::HashMap<_, _>>()
             })
             .unwrap_or_default();
+        // B-05：订单详情发票申请摘要（最新一张申请 + 已开发票信息；无申请为 null）。
+        let invoice = match self
+            .invoices
+            .find_latest_application_by_order(&mut *tx, order_no)
+            .await?
+        {
+            None => Value::Null,
+            Some(application) => {
+                let issued = self
+                    .invoices
+                    .find_latest_invoice_by_application(&mut *tx, application.application_id)
+                    .await?;
+                json!({
+                    "application_no": application.application_no,
+                    "status": application.status,
+                    "title_type": application.title_type,
+                    "title_name": application.title_name,
+                    "tax_no": application.tax_no,
+                    "amount_requested_cent": application.amount_requested_cent,
+                    "reject_reason": application.reject_reason,
+                    "reviewed_at": application.reviewed_at,
+                    "invoice_no": issued.as_ref().map(|record| record.invoice_no.as_str()),
+                    "invoice_status": issued.as_ref().map(|record| record.status.as_str()),
+                    "invoice_file_id": issued.as_ref().map(|record| record.file_id),
+                })
+            }
+        };
         Ok(OrderDetailExtra {
             received_qty,
             delivery: task.as_ref().map(|task| {
@@ -353,6 +442,7 @@ impl OrderWorkflow {
                 "collection_status": collection.as_ref().map(|item| item.status.clone()),
             }),
             after_sale_deadline_at,
+            invoice,
         })
     }
 
@@ -606,6 +696,8 @@ pub struct OrderDetailExtra {
     pub after_sale_deadline_at: Option<chrono::DateTime<Utc>>,
     /// 签收实收数量（`order_item_id → qty_received`）；未签收为空（M3-14 差异标记）。
     pub received_qty: std::collections::HashMap<i64, i64>,
+    /// 发票申请摘要（B-05：最新一张申请 + 已开发票信息；无申请为 null）。
+    pub invoice: Value,
 }
 
 impl Default for OrderDetailExtra {
@@ -621,6 +713,7 @@ impl Default for OrderDetailExtra {
             }),
             after_sale_deadline_at: None,
             received_qty: std::collections::HashMap::new(),
+            invoice: Value::Null,
         }
     }
 }
@@ -686,6 +779,7 @@ pub fn order_detail_json(detail: &OrderDetailView, extra: &OrderDetailExtra) -> 
         })).collect::<Vec<_>>(),
         "delivery": extra.delivery,
         "documents": extra.documents,
+        "invoice": extra.invoice,
         "after_sale_deadline_at": extra.after_sale_deadline_at,
         "allowed_actions": allowed_actions_for(&detail.status),
         "version": detail.version,
@@ -729,6 +823,15 @@ pub(crate) fn summary_json(item: &OrderSummaryView) -> Value {
         "version_no": item.version_no,
         "print_count": item.print_count,
         "last_printed_at": item.last_printed_at,
+        "items": item.items.iter().map(|line| json!({
+            "order_item_id": line.order_item_id,
+            "product_name": line.product_name,
+            "spec_text": line.spec_text,
+            "unit_name": line.unit_name,
+            "qty": line.qty,
+            "unit_price_cent": line.unit_price_cent,
+            "line_amount_cent": line.line_amount_cent,
+        })).collect::<Vec<_>>(),
         "allowed_actions": allowed_actions_for(&item.status),
     })
 }

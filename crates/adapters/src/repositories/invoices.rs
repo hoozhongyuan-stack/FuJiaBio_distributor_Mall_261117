@@ -345,23 +345,31 @@ impl InvoiceRepository for PgInvoices {
         &'a self,
         tx: &'a mut dyn TransactionHandle,
         customer_id: CustomerId,
+        order_no: Option<&'a str>,
         page: i64,
         page_size: i64,
     ) -> BoxFuture<'a, Result<(Vec<InvoiceApplicationRecord>, i64), AppError>> {
         Box::pin(async move {
             let tx = downcast_tx(tx)?;
             let total: i64 = sqlx::query_scalar(
-                "SELECT count(*) FROM invoice_applications WHERE customer_id = $1",
+                "SELECT count(*) FROM invoice_applications a
+                   JOIN orders o ON o.id = a.order_id
+                  WHERE a.customer_id = $1
+                    AND ($2::text IS NULL OR o.order_no = $2)",
             )
             .bind(customer_id.get())
+            .bind(order_no)
             .fetch_one(&mut **tx)
             .await
             .map_err(map_sqlx_error)?;
             let sql = format!(
-                "{APPLICATION_SELECT} WHERE a.customer_id = $1 ORDER BY a.id DESC LIMIT $2 OFFSET $3"
+                "{APPLICATION_SELECT} WHERE a.customer_id = $1
+                   AND ($2::text IS NULL OR o.order_no = $2)
+                 ORDER BY a.id DESC LIMIT $3 OFFSET $4"
             );
             let rows = sqlx::query(&sql)
                 .bind(customer_id.get())
+                .bind(order_no)
                 .bind(page_size)
                 .bind(b2b_core::pagination::page_offset(page, page_size))
                 .fetch_all(&mut **tx)
@@ -372,6 +380,42 @@ impl InvoiceRepository for PgInvoices {
                 .map(map_application)
                 .collect::<Result<Vec<_>, _>>()?;
             Ok((items, total))
+        })
+    }
+
+    fn find_latest_application_by_order<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        order_no: &'a str,
+    ) -> BoxFuture<'a, Result<Option<InvoiceApplicationRecord>, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let row = sqlx::query(&format!(
+                "{APPLICATION_SELECT} WHERE o.order_no = $1 ORDER BY a.id DESC LIMIT 1"
+            ))
+            .bind(order_no)
+            .fetch_optional(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            row.as_ref().map(map_application).transpose()
+        })
+    }
+
+    fn find_latest_invoice_by_application<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        application_id: i64,
+    ) -> BoxFuture<'a, Result<Option<InvoiceRecord>, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let row = sqlx::query(&format!(
+                "{INVOICE_SELECT} WHERE i.application_id = $1 ORDER BY i.id DESC LIMIT 1"
+            ))
+            .bind(application_id)
+            .fetch_optional(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            row.as_ref().map(map_invoice_base).transpose()
         })
     }
 

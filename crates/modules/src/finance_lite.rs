@@ -204,6 +204,15 @@ pub trait CashCollectionRepository: Send + Sync + std::fmt::Debug {
         filter: &'a CashCollectionFilter,
     ) -> BoxFuture<'a, Result<CashCollectionList, AppError>>;
 
+    /// 某配送员名下全部代收行（B-06 配送员自助查询待上交；仅本人，不含四维范围）。
+    fn list_by_courier<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _courier_id: i64,
+    ) -> BoxFuture<'a, Result<Vec<CashCollectionRecord>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("finance::list_by_courier")) })
+    }
+
     /// 读凭证文件（只读；不存在返回 `None`）。
     fn find_voucher_file<'a>(
         &'a self,
@@ -349,6 +358,15 @@ impl FinanceLiteFacade {
         filter: &CashCollectionFilter,
     ) -> Result<CashCollectionList, AppError> {
         self.collections.list(tx, filter).await
+    }
+
+    /// 配送员本人代收行列表。
+    pub async fn list_courier_collections(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        courier_id: i64,
+    ) -> Result<Vec<CashCollectionRecord>, AppError> {
+        self.collections.list_by_courier(tx, courier_id).await
     }
 
     /// 读凭证文件。

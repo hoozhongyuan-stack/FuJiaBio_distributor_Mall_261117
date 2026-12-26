@@ -96,6 +96,26 @@ impl CashCollectionRepository for PgCashCollections {
         })
     }
 
+    fn list_by_courier<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        courier_id: i64,
+    ) -> BoxFuture<'a, Result<Vec<CashCollectionRecord>, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let rows = sqlx::query(&format!(
+                "{COLLECTION_SELECT}
+                  WHERE t.courier_id = $1
+                  ORDER BY t.signed_at DESC NULLS LAST, c.id DESC"
+            ))
+            .bind(courier_id)
+            .fetch_all(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            rows.iter().map(collection_record).collect()
+        })
+    }
+
     fn find_task_scope<'a>(
         &'a self,
         tx: &'a mut dyn TransactionHandle,

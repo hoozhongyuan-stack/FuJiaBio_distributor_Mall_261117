@@ -100,6 +100,8 @@ pub struct CartLineView {
     pub spec_text: String,
     pub unit_name: String,
     pub factor_to_base: i64,
+    /// 商品封面键（B-13 购物车缩略图；无图为 `None`）。
+    pub cover_key: Option<String>,
     pub qty: i64,
     pub min_order_qty: i64,
     pub price_cent: Option<i64>,

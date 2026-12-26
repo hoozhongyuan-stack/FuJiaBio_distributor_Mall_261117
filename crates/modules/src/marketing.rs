@@ -32,6 +32,26 @@ pub struct MyCouponView {
     pub unavailable_reason: Option<String>,
 }
 
+/// 可领券列表行（领券中心；`claimed_count` 为该客户名下非作废实例数）。
+#[derive(Debug, Clone)]
+pub struct ClaimableCouponView {
+    pub coupon_id: i64,
+    pub name: String,
+    pub kind: String,
+    pub face_cent: i64,
+    pub threshold_cent: i64,
+    pub total_qty: i32,
+    pub issued_qty: i32,
+    pub remaining_qty: i32,
+    pub per_user_limit: i32,
+    pub claim_start_at: Option<DateTime<Utc>>,
+    pub claim_end_at: Option<DateTime<Utc>>,
+    pub valid_from: DateTime<Utc>,
+    pub valid_to: DateTime<Utc>,
+    /// 当前客户已持有的非作废实例数（用于每人限领判定）。
+    pub claimed_count: i64,
+}
+
 /// 领券结果。
 #[derive(Debug, Clone)]
 pub struct ClaimedCoupon {
@@ -157,6 +177,20 @@ pub trait CouponRepository: Send + Sync + std::fmt::Debug {
         customer_id: CustomerId,
         now: DateTime<Utc>,
     ) -> BoxFuture<'a, Result<Vec<MyCouponView>, AppError>>;
+
+    /// 可领券列表（领券中心）：进行中且未过期的活动券 + 当前客户已领数量。
+    fn list_claimable_coupons<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _customer_id: CustomerId,
+        _now: DateTime<Utc>,
+    ) -> BoxFuture<'a, Result<Vec<ClaimableCouponView>, AppError>> {
+        Box::pin(async {
+            Err(AppError::NotImplemented(
+                "marketing::list_claimable_coupons",
+            ))
+        })
+    }
 
     /// 自领一张：锁 `coupons` 行 → 校验窗口/限领/余量 → 生成实例并扣减余量。
     fn claim<'a>(
@@ -816,6 +850,15 @@ impl CouponFacade {
         now: DateTime<Utc>,
     ) -> Result<Vec<MyCouponView>, AppError> {
         self.repo.list_customer_coupons(tx, customer_id, now).await
+    }
+
+    pub async fn claimable_coupons(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        customer_id: CustomerId,
+        now: DateTime<Utc>,
+    ) -> Result<Vec<ClaimableCouponView>, AppError> {
+        self.repo.list_claimable_coupons(tx, customer_id, now).await
     }
 
     pub async fn claim(

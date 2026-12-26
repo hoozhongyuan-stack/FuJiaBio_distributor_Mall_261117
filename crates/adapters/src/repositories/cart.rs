@@ -142,6 +142,7 @@ impl CartRepository for PgCarts {
                 r#"
                 SELECT ci.id, ci.sku_unit_id, ci.qty,
                        p.name AS product_name, s.spec_text, su.factor_to_base::bigint AS factor_to_base,
+                       p.image_keys[1] AS cover_key,
                        CASE
                          WHEN p.status <> 'on' THEN '商品已下架'
                          WHEN s.status <> 'on' THEN '规格已下架'
@@ -173,6 +174,7 @@ impl CartRepository for PgCarts {
                         product_name: row.try_get("product_name").map_err(map_sqlx_error)?,
                         spec_text: row.try_get("spec_text").map_err(map_sqlx_error)?,
                         factor_to_base: row.try_get("factor_to_base").map_err(map_sqlx_error)?,
+                        cover_key: row.try_get("cover_key").map_err(map_sqlx_error)?,
                         invalid_reason: row.try_get("invalid_reason").map_err(map_sqlx_error)?,
                     })
                 })

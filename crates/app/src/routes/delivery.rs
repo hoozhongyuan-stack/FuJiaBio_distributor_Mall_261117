@@ -445,7 +445,34 @@ pub async fn detail(
     Ok(Json(body))
 }
 
-/// `GET /api/v1/couriers/me/delivery-fees?month=YYYY-MM`（M3-14）
+/// `GET /api/v1/delivery-tasks/{task_no}/pool-detail`（抢单大厅池内任务详情，领取前脱敏，B-07）
+pub async fn pool_detail(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+    Path(task_no): Path<String>,
+) -> Result<Json<Value>, ApiError> {
+    let body = state
+        .delivery_task_workflow()
+        .pool_detail(Some(&view), &task_no)
+        .await
+        .map_err(ApiError)?;
+    Ok(Json(body))
+}
+
+/// `GET /api/v1/couriers/me/cash-collections`（配送员代收货款待上交，B-06）
+pub async fn cash_collections(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+) -> Result<Json<Value>, ApiError> {
+    let body = state
+        .delivery_task_workflow()
+        .cash_collections(Some(&view))
+        .await
+        .map_err(ApiError)?;
+    Ok(Json(body))
+}
+
+/// `GET /api/v1/couriers/me/delivery-fees?month=YYYY-MM`（M3-14 / B-08）
 pub async fn delivery_fees(
     State(state): State<AppState>,
     AuthedSession(view): AuthedSession,

@@ -5,10 +5,14 @@
 
 use axum::Json;
 use axum::extract::{Query, State};
+use b2b_core::AppError;
+use b2b_modules::{AccessEntry, IdentityKind};
 use serde::Deserialize;
 use serde_json::Value;
 
 use crate::error::ApiError;
+use crate::request_id;
+use crate::routes::admin::{actor_of, require_permission_with_entry, salesperson_target};
 use crate::routes::extract::AuthedSession;
 use crate::state::AppState;
 
@@ -16,6 +20,40 @@ use crate::state::AppState;
 #[derive(Debug, Deserialize)]
 pub struct CommissionQuery {
     pub month: Option<String>,
+}
+
+/// `GET /api/v1/salesman/performance`（本人业绩汇总，仅业务员身份 + `sales.edit`）
+pub async fn performance(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+) -> Result<Json<Value>, ApiError> {
+    if view.session.identity_kind != IdentityKind::Salesperson {
+        let request_id = request_id::current();
+        state
+            .access_denied_workflow()
+            .record(
+                &actor_of(&view),
+                "sales.edit",
+                AccessEntry::List,
+                request_id.as_deref(),
+            )
+            .await;
+        return Err(ApiError(AppError::Forbidden));
+    }
+    require_permission_with_entry(
+        &state,
+        &view,
+        "sales.edit",
+        &salesperson_target(&view),
+        AccessEntry::List,
+    )
+    .await?;
+    let body = state
+        .salesman_commission_workflow()
+        .performance(Some(&view))
+        .await
+        .map_err(ApiError)?;
+    Ok(Json(body))
 }
 
 /// `GET /api/v1/salesman/commission?month=YYYY-MM`

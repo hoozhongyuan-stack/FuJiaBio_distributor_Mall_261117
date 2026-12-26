@@ -93,6 +93,29 @@ pub struct SubmitOrderLine {
     pub delivery_fee_cent: i64,
 }
 
+/// 订单列表行的商品明细（契约 `OrderSummary.items[]`，订单卡展示用）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OrderSummaryItemView {
+    pub order_item_id: i64,
+    pub product_name: String,
+    pub spec_text: String,
+    pub unit_name: String,
+    pub qty: i64,
+    pub unit_price_cent: i64,
+    pub line_amount_cent: i64,
+}
+
+/// 业务员本人业绩汇总（`GET /salesman/performance`）。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SalespersonPerformanceView {
+    pub today_sales_cent: i64,
+    pub month_sales_cent: i64,
+    pub today_order_count: i64,
+    pub month_order_count: i64,
+    pub today_new_customer_count: i64,
+    pub month_new_customer_count: i64,
+}
+
 /// 订单列表的一行（契约 `OrderSummary`）。
 #[derive(Debug, Clone)]
 pub struct OrderSummaryView {
@@ -126,6 +149,8 @@ pub struct OrderSummaryView {
     /// 当前 active 版本已确认出纸次数（补打次数 = `print_count - 1`）。
     pub print_count: i64,
     pub last_printed_at: Option<DateTime<Utc>>,
+    /// 商品明细行（B-04：订单卡展示；只含展示字段，不含成本/提成）。
+    pub items: Vec<OrderSummaryItemView>,
 }
 
 /// 订单详情里的一行商品（契约 `Order.items[]`）。
@@ -148,6 +173,8 @@ pub struct OrderLineView {
     pub returned_qty: i64,
     /// 行级已成功退款金额（分），售后可退额计算用（M4-02）。
     pub refunded_cent: i64,
+    /// 商品封面键（取 `products.image_keys[1]`；无图为 `None`，配送任务货物行展示用）。
+    pub image_key: Option<String>,
 }
 
 /// 订单详情里的一张券（与 `order_coupons` 一一对应）。
@@ -304,6 +331,12 @@ pub struct OrderListFilter {
     /// COD 超期阈值：店铺业务日下「今天 − 6 天」的 00:00 对应 UTC（第 8 天命中）；
     /// `placed_at` 早于该时刻才标记 `cod_overdue`。
     pub cod_overdue_before: DateTime<Utc>,
+    /// 员工按客户查订单时注入的仓库范围（`None` = 不限；`Some([])` fail-closed）。
+    pub scope_warehouse_ids: Option<Vec<i64>>,
+    /// 员工按客户查订单时注入的客户归属范围（`Own` 收敛为本人）。
+    pub scope_owner_salesperson: Option<i64>,
+    /// 员工按客户查订单时注入的时间下界（近 N 月）。
+    pub scope_placed_after: Option<DateTime<Utc>>,
     pub page: i64,
     pub page_size: i64,
 }
@@ -369,6 +402,19 @@ pub trait OrderRepository: Send + Sync + std::fmt::Debug {
         customer_id: CustomerId,
         filter: &'a OrderListFilter,
     ) -> BoxFuture<'a, Result<(Vec<OrderSummaryView>, i64), AppError>>;
+
+    /// 业务员本人业绩汇总（仅本人订单归属；时间段由调用方按店铺时区换算）。
+    fn salesperson_performance<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _salesperson_id: IdentityId,
+        _today_from: DateTime<Utc>,
+        _today_to: DateTime<Utc>,
+        _month_from: DateTime<Utc>,
+        _month_to: DateTime<Utc>,
+    ) -> BoxFuture<'a, Result<SalespersonPerformanceView, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("trade::salesperson_performance")) })
+    }
 
     /// 后台列表：四维范围（仓库/业务员/客户归属/时间）在 SQL 内注入，不在前端过滤。
     fn list_admin_orders<'a>(
@@ -693,6 +739,29 @@ impl TradeFacade {
         filter: &AdminOrderFilter,
     ) -> Result<(Vec<OrderSummaryView>, i64), AppError> {
         self.orders.list_admin_orders(tx, filter).await
+    }
+
+    /// 业务员本人业绩汇总。
+    #[allow(clippy::too_many_arguments)]
+    pub async fn salesperson_performance(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        salesperson_id: IdentityId,
+        today_from: DateTime<Utc>,
+        today_to: DateTime<Utc>,
+        month_from: DateTime<Utc>,
+        month_to: DateTime<Utc>,
+    ) -> Result<SalespersonPerformanceView, AppError> {
+        self.orders
+            .salesperson_performance(
+                tx,
+                salesperson_id,
+                today_from,
+                today_to,
+                month_from,
+                month_to,
+            )
+            .await
     }
 
     /// 订单详情（含商品、券与时间线）。

@@ -84,6 +84,20 @@ pub async fn my_coupons(
     Ok(Json(body))
 }
 
+/// `GET /api/v1/coupons`（可领券列表，客户会话）
+pub async fn claimable_coupons(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+) -> Result<Json<Value>, ApiError> {
+    let customer_id = require_customer_profile(&state, &view).await?;
+    let body = state
+        .marketing_workflow()
+        .claimable_coupons(customer_id)
+        .await
+        .map_err(ApiError)?;
+    Ok(Json(body))
+}
+
 /// `POST /api/v1/coupons/{coupon_id}/claim`
 pub async fn claim(
     State(state): State<AppState>,

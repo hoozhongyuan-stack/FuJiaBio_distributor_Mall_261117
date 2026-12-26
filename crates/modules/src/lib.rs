@@ -74,10 +74,10 @@ pub use customer::{
     effective_payment_methods,
 };
 pub use delivery::{
-    CourierAdminView, CourierFeeRecord, CourierIdentityBinding, CourierRecord, CourierRepository,
-    DeliveryFacade, DeliveryTaskFilter, DeliveryTaskHeader, DeliveryTaskRecord,
-    DeliveryTaskRepository, IncomingTransferRecord, NewRecoveryItem, NewShortageInbound,
-    NewShortageInboundItem, NewSignItem, NewSignRecord, RecoveryProductFacade,
+    CourierAdminView, CourierFeeRecord, CourierIdentityBinding, CourierPendingFeeRecord,
+    CourierRecord, CourierRepository, DeliveryFacade, DeliveryTaskFilter, DeliveryTaskHeader,
+    DeliveryTaskRecord, DeliveryTaskRepository, IncomingTransferRecord, NewRecoveryItem,
+    NewShortageInbound, NewShortageInboundItem, NewSignItem, NewSignRecord, RecoveryProductFacade,
     RecoveryProductRecord, RecoveryProductRepository, SignFacade, SignOrderLine, SignProofFile,
     SignRecord, SignRepository, TransferRequestRecord, TransferRequestRepository,
     task_allowed_actions_for, transfer_blocked_actions_for, weight_as_f64,
@@ -228,7 +228,7 @@ pub use trade::{
     AdminOrderFilter, CancellationItemRecord, CancellationRecord, CancellationRepository,
     NewCancellation, NewPendingRefund, OrderCouponView, OrderDetailView, OrderLineView,
     OrderListFilter, OrderReceiver, OrderReceiverView, OrderRepository, OrderScope, OrderSnapshot,
-    OrderSummaryView, OrderTimelineEntry, RefundLineSettlement, RefundRepository,
-    SubmitOrderCoupon, SubmitOrderInput, SubmitOrderLine, TradeFacade, allowed_actions_for,
-    customer_status_of,
+    OrderSummaryItemView, OrderSummaryView, OrderTimelineEntry, RefundLineSettlement,
+    RefundRepository, SalespersonPerformanceView, SubmitOrderCoupon, SubmitOrderInput,
+    SubmitOrderLine, TradeFacade, allowed_actions_for, customer_status_of,
 };
