@@ -1290,10 +1290,17 @@ async fn mp_b3_order_export_respects_salesperson_scope_and_order_snapshot() {
     .fetch_one(&fx.pool)
     .await
     .expect("种导出业务员身份");
+    // 同一用户同一种 kind 只能有一个身份（identities_user_id_kind_key），他人业务员需独立用户。
+    let other_user_id: i64 =
+        sqlx::query_scalar("INSERT INTO users (openid) VALUES ($1) RETURNING id")
+            .bind(format!("mpb3_other_{tiny}"))
+            .fetch_one(&fx.pool)
+            .await
+            .expect("种他人业务员用户");
     let other_identity_id: i64 = sqlx::query_scalar(
         "INSERT INTO identities (user_id, kind, code) VALUES ($1, 'salesperson', $2) RETURNING id",
     )
-    .bind(sp_user_id)
+    .bind(other_user_id)
     .bind(format!("MPB3OT{tiny}"))
     .fetch_one(&fx.pool)
     .await
