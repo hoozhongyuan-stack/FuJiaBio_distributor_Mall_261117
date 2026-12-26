@@ -1015,6 +1015,12 @@ test('购物车：空态与全不选时结算拦截', async (t) => {
   assert.equal(page.data.itemCount, 0)
   page.goCheckout()
   assert.equal(wxState.navigateTo.length, 0)
+  // V2-B-03（D1 采纳 C01）：E1 主按钮文案「去下单」，跳转逻辑不变
+  const wxml = readFileSync(path.join(ROOT, 'pages/cart/index.wxml'), 'utf8')
+  assert.ok(wxml.includes('bindtap="goBrowse">去下单<'))
+  assert.ok(!wxml.includes('去逛逛'))
+  page.goBrowse()
+  assert.equal(wxState.reLaunch.at(-1).url, '/pages/index/index')
 })
 
 // ---------- 结算页（下单前校验与勾选行） ----------
