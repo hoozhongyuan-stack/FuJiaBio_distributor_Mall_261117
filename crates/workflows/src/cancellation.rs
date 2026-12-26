@@ -161,6 +161,7 @@ impl CancellationWorkflow {
                 "order.edit",
                 order.warehouse_id.get(),
                 order.customer_salesperson_id,
+                order.salesperson_id,
                 order.placed_at,
                 now,
             )?;
@@ -370,6 +371,7 @@ impl CancellationWorkflow {
                 "order.view",
                 record.order_warehouse_id.get(),
                 record.order_customer_salesperson_id,
+                record.order_salesperson_id,
                 record.order_placed_at,
                 now,
             )?;
@@ -425,6 +427,7 @@ impl CancellationWorkflow {
                 "order.edit",
                 found.order_warehouse_id.get(),
                 found.order_customer_salesperson_id,
+                found.order_salesperson_id,
                 found.order_placed_at,
                 now,
             )?;

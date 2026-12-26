@@ -21,8 +21,9 @@ use b2b_core::{
 
 use b2b_modules::{
     AdminOrderFilter, OrderCouponView, OrderDetailView, OrderLineView, OrderListFilter,
-    OrderReceiverView, OrderRepository, OrderSnapshot, OrderSummaryView, OrderTimelineEntry,
-    RefundLineSettlement, SubmitOrderInput, customer_status_of,
+    OrderReceiverView, OrderRepository, OrderSnapshot, OrderSummaryItemView, OrderSummaryView,
+    OrderTimelineEntry, RefundLineSettlement, SalespersonPerformanceView, SubmitOrderInput,
+    customer_status_of,
 };
 
 use crate::pg::{downcast_tx, map_sqlx_error};
@@ -208,8 +209,10 @@ impl OrderRepository for PgOrders {
             let tx = downcast_tx(tx)?;
             let statuses = statuses_for_customer_status(filter.customer_status.as_deref())?;
 
-            let mut count: QueryBuilder<Postgres> =
-                QueryBuilder::new("SELECT count(*) FROM orders o WHERE o.customer_id = ");
+            let mut count: QueryBuilder<Postgres> = QueryBuilder::new(
+                "SELECT count(*) FROM orders o JOIN customers c ON c.id = o.customer_id \
+                  WHERE o.customer_id = ",
+            );
             count.push_bind(customer_id.get());
             push_customer_order_filters(&mut count, filter, statuses.as_ref());
             let total: i64 = count
@@ -238,11 +241,85 @@ impl OrderRepository for PgOrders {
                 .fetch_all(&mut **tx)
                 .await
                 .map_err(map_sqlx_error)?;
-            let items = rows
+            let mut items = rows
                 .iter()
                 .map(|row| map_summary(row, filter.cod_overdue_before))
                 .collect::<Result<Vec<_>, AppError>>()?;
+            attach_summary_items(tx, &mut items).await?;
             Ok((items, total))
+        })
+    }
+
+    fn salesperson_performance<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        salesperson_id: IdentityId,
+        today_from: DateTime<Utc>,
+        today_to: DateTime<Utc>,
+        month_from: DateTime<Utc>,
+        month_to: DateTime<Utc>,
+    ) -> BoxFuture<'a, Result<SalespersonPerformanceView, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            // 口径：归属人取订单快照 orders.salesperson_id；排除已取消/已关闭订单；
+            // 销售额 = Σ orders.payable_cent；新增客户按 customers.salesperson_id + created_at 归入区间。
+            let row = sqlx::query(
+                r#"
+                SELECT
+                  COALESCE(SUM(o.payable_cent) FILTER (
+                    WHERE o.placed_at >= $2 AND o.placed_at < $3), 0)::bigint AS today_sales_cent,
+                  COALESCE(SUM(o.payable_cent) FILTER (
+                    WHERE o.placed_at >= $4 AND o.placed_at < $5), 0)::bigint AS month_sales_cent,
+                  (count(*) FILTER (
+                    WHERE o.placed_at >= $2 AND o.placed_at < $3))::bigint AS today_order_count,
+                  (count(*) FILTER (
+                    WHERE o.placed_at >= $4 AND o.placed_at < $5))::bigint AS month_order_count
+                  FROM orders o
+                 WHERE o.salesperson_id = $1
+                   AND o.status NOT IN ('cancelled', 'closed')
+                   AND o.placed_at >= $4 AND o.placed_at < $5
+                "#,
+            )
+            .bind(salesperson_id.get())
+            .bind(today_from)
+            .bind(today_to)
+            .bind(month_from)
+            .bind(month_to)
+            .fetch_one(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            let customers = sqlx::query(
+                r#"
+                SELECT
+                  (count(*) FILTER (
+                    WHERE created_at >= $2 AND created_at < $3))::bigint AS today_new_customer_count,
+                  (count(*) FILTER (
+                    WHERE created_at >= $4 AND created_at < $5))::bigint AS month_new_customer_count
+                  FROM customers
+                 WHERE salesperson_id = $1
+                   AND created_at >= $4 AND created_at < $5
+                "#,
+            )
+            .bind(salesperson_id.get())
+            .bind(today_from)
+            .bind(today_to)
+            .bind(month_from)
+            .bind(month_to)
+            .fetch_one(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            Ok(SalespersonPerformanceView {
+                today_sales_cent: row.try_get("today_sales_cent").map_err(map_sqlx_error)?,
+                month_sales_cent: row.try_get("month_sales_cent").map_err(map_sqlx_error)?,
+                today_order_count: row.try_get("today_order_count").map_err(map_sqlx_error)?,
+                month_order_count: row.try_get("month_order_count").map_err(map_sqlx_error)?,
+                today_new_customer_count: customers
+                    .try_get("today_new_customer_count")
+                    .map_err(map_sqlx_error)?,
+                month_new_customer_count: customers
+                    .try_get("month_new_customer_count")
+                    .map_err(map_sqlx_error)?,
+            })
         })
     }
 
@@ -288,10 +365,11 @@ impl OrderRepository for PgOrders {
                 .fetch_all(&mut **tx)
                 .await
                 .map_err(map_sqlx_error)?;
-            let items = rows
+            let mut items = rows
                 .iter()
                 .map(|row| map_summary(row, filter.cod_overdue_before))
                 .collect::<Result<Vec<_>, AppError>>()?;
+            attach_summary_items(tx, &mut items).await?;
             Ok((items, total))
         })
     }
@@ -374,6 +452,58 @@ impl OrderRepository for PgOrders {
                 coupons,
                 timeline,
             }))
+        })
+    }
+
+    fn find_delivery_history<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        order_id: OrderId,
+    ) -> BoxFuture<'a, Result<Vec<OrderTimelineEntry>, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let rows = sqlx::query(
+                r#"
+                SELECT l.created_at, l.event, l.to_status,
+                       COALESCE(
+                         (SELECT CASE
+                                   WHEN position(':' in a.actor_identity) > 0
+                                   THEN substring(a.actor_identity from position(':' in a.actor_identity) + 1)
+                                   ELSE a.actor_identity
+                                 END
+                            FROM audit_logs a
+                           WHERE a.request_id = l.request_id
+                             AND a.request_id IS NOT NULL
+                             AND a.actor_identity IS NOT NULL
+                             AND a.actor_user_id = l.operator_id
+                             AND a.result = 'ok'
+                           ORDER BY a.id
+                           LIMIT 1),
+                         (SELECT CASE WHEN count(*) = 1 THEN min(i.code) END
+                            FROM identities i
+                           WHERE i.user_id = l.operator_id)
+                       ) AS operator
+                  FROM order_status_logs l
+                 WHERE l.order_id = $1
+                   AND l.event IN ('grab_published', 'grab_withdrawn', 'delivery_assigned',
+                                   'delivery_started', 'signed', 'rejected')
+                 ORDER BY l.created_at DESC, l.id DESC
+                "#,
+            )
+            .bind(order_id.get())
+            .fetch_all(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            rows.iter()
+                .map(|row| {
+                    Ok(OrderTimelineEntry {
+                        at: row.try_get("created_at").map_err(map_sqlx_error)?,
+                        event: row.try_get("event").map_err(map_sqlx_error)?,
+                        operator: row.try_get("operator").map_err(map_sqlx_error)?,
+                        result: row.try_get("to_status").map_err(map_sqlx_error)?,
+                    })
+                })
+                .collect()
         })
     }
 
@@ -1096,6 +1226,27 @@ fn push_customer_order_filters(
     if let Some(to) = filter.placed_to_exclusive {
         builder.push(" AND o.placed_at < ").push_bind(to);
     }
+    if let Some(warehouse_ids) = filter.scope_warehouse_ids.as_ref() {
+        if warehouse_ids.is_empty() {
+            builder.push(" AND FALSE");
+        } else {
+            builder
+                .push(" AND o.warehouse_id = ANY(")
+                .push_bind(warehouse_ids.clone())
+                .push("::bigint[])");
+        }
+    }
+    if let Some(owner) = filter.scope_owner_salesperson {
+        builder.push(" AND c.salesperson_id = ").push_bind(owner);
+    }
+    if let Some(order_owner) = filter.scope_order_salesperson {
+        builder
+            .push(" AND o.salesperson_id = ")
+            .push_bind(order_owner);
+    }
+    if let Some(placed_after) = filter.scope_placed_after {
+        builder.push(" AND o.placed_at >= ").push_bind(placed_after);
+    }
     if let Some(keyword) = filter
         .keyword
         .as_deref()
@@ -1276,6 +1427,11 @@ fn push_admin_filters(builder: &mut QueryBuilder<'_, Postgres>, filter: &AdminOr
             .push(" AND c.salesperson_id = ")
             .push_bind(owner.get());
     }
+    if let Some(order_owner) = filter.scope.order_salesperson {
+        builder
+            .push(" AND o.salesperson_id = ")
+            .push_bind(order_owner.get());
+    }
     if let Some(months) = filter.scope.months_limit {
         builder
             .push(" AND o.placed_at >= now() - make_interval(months => ")
@@ -1341,7 +1497,55 @@ fn map_summary(
         version_no,
         print_count,
         last_printed_at: row.try_get("last_printed_at").map_err(map_sqlx_error)?,
+        items: Vec::new(),
     })
+}
+
+/// 批量补齐列表行的商品明细（B-04），避免逐单 N+1。
+async fn attach_summary_items(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    items: &mut [OrderSummaryView],
+) -> Result<(), AppError> {
+    if items.is_empty() {
+        return Ok(());
+    }
+    let order_ids: Vec<i64> = items.iter().map(|item| item.order_id.get()).collect();
+    let rows = sqlx::query(
+        r#"
+        SELECT order_id, id AS order_item_id, product_name, spec_text, unit_name, qty,
+               unit_price_cent, line_amount_cent
+          FROM order_items
+         WHERE order_id = ANY($1)
+         ORDER BY order_id, id
+        "#,
+    )
+    .bind(&order_ids)
+    .fetch_all(&mut **tx)
+    .await
+    .map_err(map_sqlx_error)?;
+    let mut grouped: std::collections::HashMap<i64, Vec<OrderSummaryItemView>> =
+        std::collections::HashMap::new();
+    for row in &rows {
+        let order_id: i64 = row.try_get("order_id").map_err(map_sqlx_error)?;
+        grouped
+            .entry(order_id)
+            .or_default()
+            .push(OrderSummaryItemView {
+                order_item_id: row.try_get("order_item_id").map_err(map_sqlx_error)?,
+                product_name: row.try_get("product_name").map_err(map_sqlx_error)?,
+                spec_text: row.try_get("spec_text").map_err(map_sqlx_error)?,
+                unit_name: row.try_get("unit_name").map_err(map_sqlx_error)?,
+                qty: row.try_get("qty").map_err(map_sqlx_error)?,
+                unit_price_cent: row.try_get("unit_price_cent").map_err(map_sqlx_error)?,
+                line_amount_cent: row.try_get("line_amount_cent").map_err(map_sqlx_error)?,
+            });
+    }
+    for item in items.iter_mut() {
+        if let Some(list) = grouped.remove(&item.order_id.get()) {
+            item.items = list;
+        }
+    }
+    Ok(())
 }
 
 fn map_snapshot(row: &sqlx::postgres::PgRow) -> Result<OrderSnapshot, AppError> {
@@ -1378,9 +1582,10 @@ async fn load_items(
         SELECT oi.id, oi.product_name, oi.spec_text, oi.unit_name, oi.factor_to_base, oi.qty,
                oi.unit_price_cent, oi.price_source, oi.line_amount_cent, oi.discount_share_cent,
                oi.net_amount_cent, oi.delivery_fee_cent, oi.returned_qty, oi.refunded_cent,
-               sk.base_unit
+               sk.base_unit, p.image_keys[1] AS image_key
           FROM order_items oi
           JOIN skus sk ON sk.id = oi.sku_id
+          JOIN products p ON p.id = sk.product_id
          WHERE oi.order_id = $1
          ORDER BY oi.id
         "#,
@@ -1410,6 +1615,7 @@ async fn load_items(
                 delivery_fee_cent: row.try_get("delivery_fee_cent").map_err(map_sqlx_error)?,
                 returned_qty: row.try_get("returned_qty").map_err(map_sqlx_error)?,
                 refunded_cent: row.try_get("refunded_cent").map_err(map_sqlx_error)?,
+                image_key: row.try_get("image_key").map_err(map_sqlx_error)?,
             })
         })
         .collect()

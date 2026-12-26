@@ -96,6 +96,26 @@ impl CashCollectionRepository for PgCashCollections {
         })
     }
 
+    fn list_by_courier<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        courier_id: i64,
+    ) -> BoxFuture<'a, Result<Vec<CashCollectionRecord>, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let rows = sqlx::query(&format!(
+                "{COLLECTION_SELECT}
+                  WHERE t.courier_id = $1
+                  ORDER BY t.signed_at DESC NULLS LAST, c.id DESC"
+            ))
+            .bind(courier_id)
+            .fetch_all(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            rows.iter().map(collection_record).collect()
+        })
+    }
+
     fn find_task_scope<'a>(
         &'a self,
         tx: &'a mut dyn TransactionHandle,
@@ -106,7 +126,8 @@ impl CashCollectionRepository for PgCashCollections {
             let row = sqlx::query(
                 r#"
                 SELECT t.status, t.warehouse_id,
-                       cu.salesperson_id AS customer_salesperson_id, o.placed_at
+                       cu.salesperson_id AS customer_salesperson_id,
+                       o.salesperson_id AS order_salesperson_id, o.placed_at
                   FROM delivery_tasks t
                   JOIN orders o ON o.id = t.order_id
                   JOIN customers cu ON cu.id = o.customer_id
@@ -123,6 +144,10 @@ impl CashCollectionRepository for PgCashCollections {
                     warehouse_id: row.try_get("warehouse_id").map_err(map_sqlx_error)?,
                     customer_salesperson_id: row
                         .try_get::<Option<i64>, _>("customer_salesperson_id")
+                        .map_err(map_sqlx_error)?
+                        .map(IdentityId::new),
+                    order_salesperson_id: row
+                        .try_get::<Option<i64>, _>("order_salesperson_id")
                         .map_err(map_sqlx_error)?
                         .map(IdentityId::new),
                     placed_at: row.try_get("placed_at").map_err(map_sqlx_error)?,
@@ -278,7 +303,8 @@ const COLLECTION_SELECT: &str = r#"
 SELECT c.id AS collection_id, t.id AS task_id, t.task_no, o.id AS order_id, o.order_no,
        o.customer_id, t.courier_id, co.name AS courier_name,
        t.signed_at, c.receivable_cent, c.confirmed_cent, c.status,
-       t.warehouse_id, cu.salesperson_id AS customer_salesperson_id
+       t.warehouse_id, cu.salesperson_id AS customer_salesperson_id,
+       o.salesperson_id AS order_salesperson_id
   FROM cash_collections c
   JOIN delivery_tasks t ON t.id = c.task_id
   JOIN orders o ON o.id = t.order_id
@@ -305,6 +331,10 @@ fn collection_record(row: &sqlx::postgres::PgRow) -> Result<CashCollectionRecord
         warehouse_id: row.try_get("warehouse_id").map_err(map_sqlx_error)?,
         customer_salesperson_id: row
             .try_get::<Option<i64>, _>("customer_salesperson_id")
+            .map_err(map_sqlx_error)?
+            .map(IdentityId::new),
+        order_salesperson_id: row
+            .try_get::<Option<i64>, _>("order_salesperson_id")
             .map_err(map_sqlx_error)?
             .map(IdentityId::new),
     })

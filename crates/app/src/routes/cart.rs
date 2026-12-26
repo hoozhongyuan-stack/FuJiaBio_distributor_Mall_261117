@@ -23,6 +23,8 @@ pub struct CartItemBody {
     pub product_name: String,
     pub spec_text: String,
     pub unit_name: String,
+    /// 商品封面键（B-13；无图为 null，前端按公开文件路径拼图）。
+    pub cover_key: Option<String>,
     pub factor_to_base: i64,
     pub qty: i64,
     pub unit_price_cent: Option<i64>,
@@ -138,6 +140,7 @@ fn cart_response(cart: CartView) -> CartResponse {
                 product_name: item.product_name,
                 spec_text: item.spec_text,
                 unit_name: item.unit_name,
+                cover_key: item.cover_key,
                 factor_to_base: item.factor_to_base,
                 qty: item.qty,
                 unit_price_cent: item.price_cent,

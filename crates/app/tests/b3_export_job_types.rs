@@ -237,7 +237,11 @@ fn parse_csv_line(line: &str) -> Vec<String> {
     fields
 }
 
+static EXPORT_PROCESS_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 async fn process_exports(fx: &Fixture, job_nos: &[String]) {
+    // 同一测试进程内两个导出用例共享数据库与 worker，串行驱动避免互相认领后在途竞态。
+    let _guard = EXPORT_PROCESS_LOCK.lock().await;
     let workflow = fx.state.report_workflow();
     for _ in 0..40 {
         let mut all_done = true;
@@ -1258,5 +1262,146 @@ async fn p2_customer_reconciliation_export_paginates_across_500_rows_true_db() {
     assert_eq!(
         actual_ids, expected_ids,
         "500 翻页的跨页行集必须与 SQL ORDER BY id DESC 一致，不得重复/遗漏"
+    );
+}
+
+/// MP-B3 安全返工：订单导出接入 salesperson_scope 与订单归属快照。
+/// `customer_scope=all + salesperson_scope=self` 时导出不得包含他人订单（含客户划转历史快照）。
+#[tokio::test]
+#[ignore = "需要真库（B2B_TEST_DATABASE_URL / FILE_STORAGE_DIR）"]
+async fn mp_b3_order_export_respects_salesperson_scope_and_order_snapshot() {
+    let tag = format!("mpb3exp{}", run_suffix());
+    let fx = fixture(&tag).await;
+    let tiny = short_tag(&tag);
+
+    let phone = format!("13927{}", &tag[tag.len().saturating_sub(8)..]);
+    let sp_user_id: i64 =
+        sqlx::query_scalar("INSERT INTO users (openid, phone) VALUES ($1, $2) RETURNING id")
+            .bind(format!("mpb3_sp_{tiny}"))
+            .bind(&phone)
+            .fetch_one(&fx.pool)
+            .await
+            .expect("种导出业务员用户");
+    // 导出 worker 的 `load_staff_data_scope` 只认 `kind='staff'` 登录身份；
+    // 业务员范围通过客户/订单的 `salesperson_id` 快照与 `salesperson_scope=self` 验证。
+    let sp_identity_id: i64 = sqlx::query_scalar(
+        "INSERT INTO identities (user_id, kind, code) VALUES ($1, 'staff', $2) RETURNING id",
+    )
+    .bind(sp_user_id)
+    .bind(format!("MPB3SP{tiny}"))
+    .fetch_one(&fx.pool)
+    .await
+    .expect("种导出业务员范围员工身份");
+    // 同一用户同一种 kind 只能有一个身份（identities_user_id_kind_key），他人业务员需独立用户。
+    let other_user_id: i64 =
+        sqlx::query_scalar("INSERT INTO users (openid) VALUES ($1) RETURNING id")
+            .bind(format!("mpb3_other_{tiny}"))
+            .fetch_one(&fx.pool)
+            .await
+            .expect("种他人业务员用户");
+    let other_identity_id: i64 = sqlx::query_scalar(
+        "INSERT INTO identities (user_id, kind, code) VALUES ($1, 'salesperson', $2) RETURNING id",
+    )
+    .bind(other_user_id)
+    .bind(format!("MPB3OT{tiny}"))
+    .fetch_one(&fx.pool)
+    .await
+    .expect("种他人业务员身份");
+    let group_id: i64 = sqlx::query_scalar(
+        "INSERT INTO permission_groups
+           (name, all_warehouses, warehouse_ids, salesperson_scope, customer_scope,
+            permissions, can_view_cost, months_limit)
+         VALUES ($1, true, '{}', 'self', 'all',
+                 ARRAY['export.execute','order.view'], false, NULL)
+         RETURNING id",
+    )
+    .bind(format!("MPB3PG{tiny}"))
+    .fetch_one(&fx.pool)
+    .await
+    .expect("种导出权限组");
+    let login_name = format!("mpb3_{tiny}");
+    sqlx::query(
+        "INSERT INTO staff_credentials (identity_id, login_name, password_hash, group_id)
+         VALUES ($1, $2, $3, $4)",
+    )
+    .bind(sp_identity_id)
+    .bind(&login_name)
+    .bind(hash_password(PASSWORD).expect("口令摘要"))
+    .bind(group_id)
+    .execute(&fx.pool)
+    .await
+    .expect("种导出业务员凭据");
+
+    // 客户当前归属该业务员；fixture 的现成订单快照归属该业务员（应导出）。
+    sqlx::query("UPDATE customers SET salesperson_id = $1 WHERE id = $2")
+        .bind(sp_identity_id)
+        .bind(fx.customer_id)
+        .execute(&fx.pool)
+        .await
+        .expect("客户归属 sp");
+    sqlx::query("UPDATE orders SET salesperson_id = $1 WHERE id = $2")
+        .bind(sp_identity_id)
+        .bind(fx.order_id)
+        .execute(&fx.pool)
+        .await
+        .expect("fixture 订单快照归属 sp");
+
+    let warehouse_id: i64 = sqlx::query_scalar("SELECT warehouse_id FROM orders WHERE id = $1")
+        .bind(fx.order_id)
+        .fetch_one(&fx.pool)
+        .await
+        .expect("读取 fixture 订单仓库");
+    let mut new_order_nos = Vec::new();
+    for (label, salesperson) in [("own", sp_identity_id), ("other", other_identity_id)] {
+        let quote_id: i64 = sqlx::query_scalar(
+            "INSERT INTO quotes
+               (customer_id, channel, warehouse_id, goods_amount_cent, discount_cent,
+                payable_cent, expires_at)
+             VALUES ($1, 'self', $2, 1200, 0, 1200, now() + interval '1 day') RETURNING id",
+        )
+        .bind(fx.customer_id)
+        .bind(warehouse_id)
+        .fetch_one(&fx.pool)
+        .await
+        .expect("种导出订单报价");
+        let order_no = format!("XS{}EXP{label}{tiny}", chrono::Utc::now().format("%H%M%S"));
+        sqlx::query(
+            "INSERT INTO orders
+               (order_no, quote_id, customer_id, placed_by_user_id, channel, warehouse_id,
+                payment_method, status, goods_amount_cent, discount_cent, payable_cent,
+                paid_cent, collected_cent, refunded_cent, receiver, receiver_phone,
+                receiver_address, placed_at, salesperson_id)
+             VALUES ($1, $2, $3, $4, 'self', $5,
+                     'online', 'completed', 1200, 0, 1200,
+                     1200, 0, 0, '收货人', '13800000000', 'B3-0029 地址', now(), $6)",
+        )
+        .bind(&order_no)
+        .bind(quote_id)
+        .bind(fx.customer_id)
+        .bind(fx.exporter_user_id)
+        .bind(warehouse_id)
+        .bind(salesperson)
+        .execute(&fx.pool)
+        .await
+        .expect("种导出订单");
+        new_order_nos.push(order_no);
+    }
+
+    let token = staff_login(&fx.router, &login_name).await;
+    let job_no = create_job(&fx, &token, "order", json!({}), "mpb3-order", &tag).await;
+    let csv = run_and_download(&fx, &job_no, &token).await;
+    let rows: Vec<&str> = csv.lines().collect();
+    assert_eq!(rows.len(), 3, "导出应含 fixture 订单 + 本人快照订单：{csv}");
+    assert!(
+        csv.contains(&fx.order_no),
+        "缺少快照归属本人的 fixture 订单：{csv}"
+    );
+    assert!(
+        csv.contains(&new_order_nos[0]),
+        "缺少快照归属本人的新订单：{csv}"
+    );
+    assert!(
+        !csv.contains(&new_order_nos[1]),
+        "customer_scope=all + salesperson_scope=self 不得导出他人快照订单：{csv}"
     );
 }

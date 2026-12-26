@@ -17,6 +17,7 @@ import {
 import { fenTextOrDash } from '../../../utils/money'
 import { invokeWechatPay } from '../../../utils/payment'
 import { describeError, isApiError, newIdempotencyKey } from '../../../utils/request'
+import { getIdentityKind } from '../../../utils/session'
 import { skeletonGateFor, SkeletonHostPage } from '../../../utils/skeleton'
 
 type ResultData = {
@@ -37,9 +38,23 @@ type ResultData = {
   paying: boolean
   payKey: string
   payHint: string
+  /** 员工（业务员/后台）代客下单：支付仅客户本人可发起，隐藏「去支付」并提示。 */
+  staffViewer: boolean
+  payDisabledHint: string
   skeletonState: string
   skeletonSlow: boolean
   timedOut: boolean
+}
+
+/** 按已登录身份判定员工：支付三接口仅客户本人，员工/业务员代客不可代付。 */
+function isStaffViewer(): boolean {
+  try {
+    if (typeof getIdentityKind !== 'function') return false
+    const kind = getIdentityKind()
+    return kind !== '' && kind !== 'customer'
+  } catch {
+    return false
+  }
 }
 
 Page({
@@ -61,6 +76,8 @@ Page({
     paying: false,
     payKey: '',
     payHint: '',
+    staffViewer: false,
+    payDisabledHint: '',
     skeletonState: 'loading',
     skeletonSlow: false,
     timedOut: false,
@@ -68,7 +85,7 @@ Page({
 
   onLoad(query: Record<string, string | undefined>) {
     const orderNo = query.orderNo === undefined ? '' : query.orderNo
-    this.setData({ orderNo })
+    this.setData({ orderNo, staffViewer: isStaffViewer() })
     if (orderNo === '') {
       this.setData({ loading: false, loadError: '缺少订单号' })
       return
@@ -116,6 +133,9 @@ Page({
   },
 
   applyOrder(order: Order) {
+    const staffViewer = this.data.staffViewer
+    const pendingOnline =
+      order.payment_method === 'online' && order.status === 'pending_payment'
     this.setData({
       order,
       statusText: customerStatusText(order.customer_status),
@@ -125,12 +145,20 @@ Page({
       paidText: fenTextOrDash(order.paid_cent),
       paymentMethodText: paymentMethodText(order.payment_method),
       placedText: formatDateTime(order.timeline.length > 0 ? order.timeline[0].at : null),
-      // 只有在线支付且仍待付款才给「去支付」。
-      canPay: order.payment_method === 'online' && order.status === 'pending_payment',
+      // 只有客户本人在线支付且仍待付款才给「去支付」；员工代客下单不展示支付入口。
+      canPay: !staffViewer && pendingOnline,
+      payDisabledHint:
+        staffViewer && pendingOnline
+          ? '业务员代客下单不支持代付，请客户本人登录小程序完成支付'
+          : '',
     })
   },
 
   async onPay() {
+    if (this.data.staffViewer) {
+      wx.showToast({ title: '业务员代客订单需客户本人支付', icon: 'none' })
+      return
+    }
     if (!this.data.canPay || this.data.paying) return
     const payKey = this.data.payKey === '' ? newIdempotencyKey('pay') : this.data.payKey
     this.setData({ paying: true, payKey, errorMessage: '', requestId: '', payHint: '' })

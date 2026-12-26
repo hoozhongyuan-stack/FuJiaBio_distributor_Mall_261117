@@ -186,6 +186,7 @@ impl CartWorkflow {
                 sku_unit_id: item.sku_unit_id.get(),
                 product_name: item.product_name.clone(),
                 spec_text: item.spec_text.clone(),
+                cover_key: item.cover_key.clone(),
                 unit_name: priced
                     .map(|line| line.unit_name.clone())
                     .unwrap_or_default(),

@@ -193,6 +193,7 @@ impl PrintWorkflow {
                 "print.execute",
                 order.warehouse_id.get(),
                 order.customer_salesperson_id,
+                order.salesperson_id,
                 order.placed_at,
                 now,
             )?;
@@ -356,6 +357,7 @@ impl PrintWorkflow {
                 "print.execute",
                 order.warehouse_id.get(),
                 order.customer_salesperson_id,
+                order.salesperson_id,
                 order.placed_at,
                 now,
             )?;
@@ -477,6 +479,7 @@ impl PrintWorkflow {
                 "print.execute",
                 order.warehouse_id.get(),
                 order.customer_salesperson_id,
+                order.salesperson_id,
                 order.placed_at,
                 now,
             )?;
@@ -682,6 +685,7 @@ impl PrintWorkflow {
                 "print.execute",
                 order.warehouse_id.get(),
                 order.customer_salesperson_id,
+                order.salesperson_id,
                 order.placed_at,
                 now,
             )?;

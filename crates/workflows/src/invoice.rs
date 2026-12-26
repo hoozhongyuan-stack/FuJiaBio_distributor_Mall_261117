@@ -23,7 +23,7 @@ use chrono::{DateTime, NaiveDate, Utc};
 use serde_json::{Value, json};
 use tracing::warn;
 
-use crate::collection::{ensure_finance_scope, finance_scope_of};
+use crate::collection::{ensure_finance_scope_with_order, finance_scope_of};
 
 pub const INVOICE_APPLY_SCOPE: &str = "invoice.apply";
 pub const INVOICE_REVIEW_SCOPE: &str = "invoice.review";
@@ -455,7 +455,7 @@ impl InvoiceWorkflow {
         finish(tx, result, now).await
     }
 
-    /// 我的发票申请列表（客户本人）。
+    /// 我的发票申请列表（客户本人；支持按订单号筛选）。
     pub async fn list_my_applications(
         &self,
         session: Option<&SessionView>,
@@ -464,12 +464,21 @@ impl InvoiceWorkflow {
         let session = session.ok_or(AppError::AuthRequired)?;
         let now = self.clock.now();
         let (page, page_size) = normalize_page(request.page, request.page_size);
+        let order_no = normalize_order_no(request.order_no.as_deref())?;
+        let status = normalize_application_status(request.status.as_deref())?;
         let mut tx = self.uow.begin().await?;
         let result = async {
             let customer_id = self.customer_id(&mut *tx, session).await?;
             let (items, total) = self
                 .invoices
-                .list_applications_customer(&mut *tx, customer_id, page, page_size)
+                .list_applications_customer(
+                    &mut *tx,
+                    customer_id,
+                    status.as_deref(),
+                    order_no.as_deref(),
+                    page,
+                    page_size,
+                )
                 .await?;
             Ok(page_response(
                 items.iter().map(invoice_application_json).collect(),
@@ -632,11 +641,12 @@ impl InvoiceWorkflow {
                 .lock_order_by_id(&mut *tx, probe.order_id)
                 .await?
                 .ok_or(AppError::NotFound)?;
-            ensure_finance_scope(
+            ensure_finance_scope_with_order(
                 session,
                 "invoice.manage",
                 order.warehouse_id.get(),
                 order.customer_salesperson_id,
+                order.salesperson_id,
                 Some(order.placed_at),
                 now,
             )?;
@@ -782,11 +792,12 @@ impl InvoiceWorkflow {
                 .lock_order_by_id(&mut *tx, probe.order_id)
                 .await?
                 .ok_or(AppError::NotFound)?;
-            ensure_finance_scope(
+            ensure_finance_scope_with_order(
                 session,
                 "invoice.manage",
                 order.warehouse_id.get(),
                 order.customer_salesperson_id,
+                order.salesperson_id,
                 Some(order.placed_at),
                 now,
             )?;
@@ -1070,11 +1081,12 @@ impl InvoiceWorkflow {
                 .lock_order_by_id(&mut *tx, probe.order_id)
                 .await?
                 .ok_or(AppError::NotFound)?;
-            ensure_finance_scope(
+            ensure_finance_scope_with_order(
                 session,
                 "invoice.manage",
                 order.warehouse_id.get(),
                 order.customer_salesperson_id,
+                order.salesperson_id,
                 Some(order.placed_at),
                 now,
             )?;
@@ -1498,10 +1510,11 @@ impl InvoiceWorkflow {
                     let Some(placed_at) = record.invoice_placed_at else {
                         return Err(AppError::Forbidden);
                     };
-                    ensure_finance_scope(
+                    ensure_finance_scope_with_order(
                         session,
                         "invoice.manage",
                         warehouse_id.get(),
+                        record.invoice_customer_salesperson_id,
                         record.invoice_salesperson_id,
                         Some(placed_at),
                         now,
@@ -1524,10 +1537,11 @@ impl InvoiceWorkflow {
                     let Some(placed_at) = record.after_sale_placed_at else {
                         return Err(AppError::Forbidden);
                     };
-                    ensure_finance_scope(
+                    ensure_finance_scope_with_order(
                         session,
                         permission,
                         warehouse_id.get(),
+                        record.after_sale_customer_salesperson_id,
                         record.after_sale_salesperson_id,
                         Some(placed_at),
                         now,
@@ -1683,11 +1697,12 @@ impl InvoiceWorkflow {
             return Ok(());
         }
         ensure_invoice_staff(session)?;
-        ensure_finance_scope(
+        ensure_finance_scope_with_order(
             session,
             "invoice.manage",
             record.warehouse_id.get(),
             record.customer_salesperson_id,
+            record.order_salesperson_id,
             Some(record.order_placed_at),
             now,
         )
@@ -1704,11 +1719,12 @@ impl InvoiceWorkflow {
             return Err(AppError::Forbidden);
         }
         ensure_invoice_staff(session)?;
-        ensure_finance_scope(
+        ensure_finance_scope_with_order(
             session,
             "invoice.manage",
             record.warehouse_id.get(),
             record.customer_salesperson_id,
+            record.order_salesperson_id,
             Some(record.order_placed_at),
             now,
         )
@@ -1823,6 +1839,34 @@ fn validate_idempotency_key(key: &str, action: &str) -> Result<(), AppError> {
 fn parse_date(raw: &str, field: &str) -> Result<NaiveDate, AppError> {
     NaiveDate::parse_from_str(raw.trim(), "%Y-%m-%d")
         .map_err(|_| AppError::Validation(vec![FieldError::new(field, "日期格式须为 YYYY-MM-DD")]))
+}
+
+/// 发票申请状态闭集（B-05：`status` 参数必须下推过滤，非法值 422）。
+fn normalize_application_status(raw: Option<&str>) -> Result<Option<String>, AppError> {
+    let Some(trimmed) = raw.map(str::trim).filter(|value| !value.is_empty()) else {
+        return Ok(None);
+    };
+    if !matches!(trimmed, "submitted" | "accepted" | "rejected" | "issued") {
+        return Err(AppError::Validation(vec![FieldError::new(
+            "status",
+            "status 只支持 submitted / accepted / rejected / issued",
+        )]));
+    }
+    Ok(Some(trimmed.to_owned()))
+}
+
+/// 我的发票按订单筛选：空串忽略；超长/控制字符 422（参数化查询，不落 SQL 拼接）。
+fn normalize_order_no(raw: Option<&str>) -> Result<Option<String>, AppError> {
+    let Some(trimmed) = raw.map(str::trim).filter(|value| !value.is_empty()) else {
+        return Ok(None);
+    };
+    if trimmed.chars().count() > 64 || trimmed.chars().any(char::is_control) {
+        return Err(AppError::Validation(vec![FieldError::new(
+            "order_no",
+            "order_no 最长 64 字符且不得包含控制字符",
+        )]));
+    }
+    Ok(Some(trimmed.to_owned()))
 }
 
 fn normalize_page(page: i64, page_size: i64) -> (i64, i64) {

@@ -35,7 +35,9 @@ use chrono::{DateTime, NaiveDate, Utc};
 use serde_json::json;
 use tracing::warn;
 
-use crate::collection::{COLLECTION_CONFIRM_SCOPE, collection_json, ensure_finance_scope};
+use crate::collection::{
+    COLLECTION_CONFIRM_SCOPE, collection_json, ensure_finance_scope_with_order,
+};
 
 /// 资金用例需要的门面集合（避免逐个传参）。
 #[derive(Clone, Copy)]
@@ -151,11 +153,12 @@ pub(crate) async fn confirm_collection(
             let Some(task_scope) = deps.finance.find_task_scope(tx.handle(), task_no).await? else {
                 return Err(AppError::NotFound);
             };
-            ensure_finance_scope(
+            ensure_finance_scope_with_order(
                 session,
                 "collection.confirm",
                 task_scope.warehouse_id,
                 task_scope.customer_salesperson_id,
+                task_scope.order_salesperson_id,
                 Some(task_scope.placed_at),
                 now,
             )?;
@@ -165,11 +168,12 @@ pub(crate) async fn confirm_collection(
             });
         };
         // 财务四维数据范围：仓库 / 客户归属 / 签收时间（近 N 月）；越权 403。
-        ensure_finance_scope(
+        ensure_finance_scope_with_order(
             session,
             "collection.confirm",
             locked.warehouse_id,
             locked.customer_salesperson_id,
+            locked.order_salesperson_id,
             locked.signed_at,
             now,
         )?;
@@ -977,11 +981,12 @@ pub(crate) async fn confirm_refund(
             .lock_by_no(tx.handle(), refund_no)
             .await?
             .ok_or(AppError::NotFound)?;
-        crate::collection::ensure_finance_scope(
+        crate::collection::ensure_finance_scope_with_order(
             session,
             "refund.execute",
             locked.scope_warehouse_id,
             locked.customer_salesperson_id,
+            locked.order_salesperson_id,
             Some(locked.order_placed_at),
             now,
         )?;
@@ -1902,11 +1907,12 @@ pub(crate) async fn refund_and_close_order(
             .lock_order_by_no(tx.handle(), order_no)
             .await?
             .ok_or(AppError::NotFound)?;
-        crate::collection::ensure_finance_scope(
+        crate::collection::ensure_finance_scope_with_order(
             session,
             "refund.execute",
             order.warehouse_id.get(),
             order.customer_salesperson_id,
+            order.salesperson_id,
             Some(order.placed_at),
             now,
         )?;

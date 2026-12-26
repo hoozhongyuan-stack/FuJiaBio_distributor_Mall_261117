@@ -22,7 +22,7 @@ use axum::http::{HeaderMap, Method, Request, StatusCode};
 use b2b_adapters::pg::PgAdapter;
 use b2b_core::ShopTimeZone;
 use b2b_core::auth::session_token_hash;
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Datelike, Days, NaiveDate, Utc};
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -1562,4 +1562,313 @@ async fn salesman_commission_months_limit_is_not_hard_limit() {
     assert_eq!(body["total_cent"], 120);
     assert_eq!(body["items"].as_array().expect("items").len(), 1);
     assert_eq!(body["items"][0]["order_no"], order.order_no.as_str());
+}
+
+/// B-02：业务员业绩汇总（仅本人、聚合口径与来源行一致、权限 403 + access.denied）。
+#[tokio::test]
+#[ignore]
+async fn mp_b3_salesman_performance_self_only_and_permission() {
+    let tag = format!("slp{}", run_suffix());
+    let fx = fixture(&tag).await;
+    let sales_a = seed_identity(
+        &fx.pool,
+        &tag,
+        "salesa",
+        &unique_mobile("137"),
+        "salesperson",
+        "active",
+    )
+    .await;
+    let sales_b = seed_identity(
+        &fx.pool,
+        &tag,
+        "salesb",
+        &unique_mobile("137"),
+        "salesperson",
+        "active",
+    )
+    .await;
+    let sales_noperm = seed_identity(
+        &fx.pool,
+        &tag,
+        "salesnoperm",
+        &unique_mobile("137"),
+        "salesperson",
+        "active",
+    )
+    .await;
+    let group_id = seed_group(
+        &fx.pool,
+        &tag,
+        "sales",
+        fx.warehouse_id,
+        &["order.view", "customer.view", "sales.edit"],
+    )
+    .await;
+    let group_empty = seed_group(&fx.pool, &tag, "noedit", fx.warehouse_id, &[]).await;
+    bind_staff_credentials(&fx.pool, sales_a.identity_id, &tag, "salesa", group_id).await;
+    bind_staff_credentials(&fx.pool, sales_b.identity_id, &tag, "salesb", group_id).await;
+    bind_staff_credentials(
+        &fx.pool,
+        sales_noperm.identity_id,
+        &tag,
+        "salesnoperm",
+        group_empty,
+    )
+    .await;
+    let token_a = format!("slp-{tag}-a");
+    let token_b = format!("slp-{tag}-b");
+    let token_noperm = format!("slp-{tag}-noperm");
+    seed_session(&fx.pool, sales_a.user_id, sales_a.identity_id, &token_a).await;
+    seed_session(&fx.pool, sales_b.user_id, sales_b.identity_id, &token_b).await;
+    seed_session(
+        &fx.pool,
+        sales_noperm.user_id,
+        sales_noperm.identity_id,
+        &token_noperm,
+    )
+    .await;
+
+    let customer_a = seed_identity(
+        &fx.pool,
+        &tag,
+        "customera",
+        &unique_mobile("136"),
+        "customer",
+        "active",
+    )
+    .await;
+    let customer_a_id =
+        seed_customer(&fx.pool, &tag, "a", &customer_a, Some(sales_a.identity_id)).await;
+    let customer_a2 = seed_identity(
+        &fx.pool,
+        &tag,
+        "customera2",
+        &unique_mobile("136"),
+        "customer",
+        "active",
+    )
+    .await;
+    let _customer_a2_id = seed_customer(
+        &fx.pool,
+        &tag,
+        "a2",
+        &customer_a2,
+        Some(sales_a.identity_id),
+    )
+    .await;
+    let customer_b = seed_identity(
+        &fx.pool,
+        &tag,
+        "customerb",
+        &unique_mobile("136"),
+        "customer",
+        "active",
+    )
+    .await;
+    let customer_b_id =
+        seed_customer(&fx.pool, &tag, "b", &customer_b, Some(sales_b.identity_id)).await;
+
+    // A：两笔有效（各 10000）+ 取消/关闭各一笔（排除）；B：一笔 10000。
+    let _ = fx
+        .seed_order(
+            customer_a_id,
+            customer_a.user_id,
+            sales_a.identity_id,
+            "p1",
+            0,
+            "completed",
+            None,
+        )
+        .await;
+    let _ = fx
+        .seed_order(
+            customer_a_id,
+            customer_a.user_id,
+            sales_a.identity_id,
+            "p2",
+            0,
+            "completed",
+            None,
+        )
+        .await;
+    let cancelled = fx
+        .seed_order(
+            customer_a_id,
+            customer_a.user_id,
+            sales_a.identity_id,
+            "pc",
+            0,
+            "completed",
+            None,
+        )
+        .await;
+    sqlx::query("UPDATE orders SET status = 'cancelled' WHERE id = $1")
+        .bind(cancelled.order_id)
+        .execute(&fx.pool)
+        .await
+        .expect("置取消");
+    let closed = fx
+        .seed_order(
+            customer_a_id,
+            customer_a.user_id,
+            sales_a.identity_id,
+            "px",
+            0,
+            "completed",
+            None,
+        )
+        .await;
+    sqlx::query("UPDATE orders SET status = 'closed' WHERE id = $1")
+        .bind(closed.order_id)
+        .execute(&fx.pool)
+        .await
+        .expect("置关闭");
+    let _ = fx
+        .seed_order(
+            customer_b_id,
+            customer_b.user_id,
+            sales_b.identity_id,
+            "pb",
+            0,
+            "completed",
+            None,
+        )
+        .await;
+
+    // 口径断言：与来源订单/客户行集一致（排除 cancelled/closed）；显式使用与接口相同的
+    // 店铺时区今日/本月时间窗，消除跨日/跨月 flake。
+    let shop_tz = ShopTimeZone::default_cn();
+    let now = Utc::now();
+    let today = shop_tz.business_date(now);
+    let month_start = NaiveDate::from_ymd_opt(today.year(), today.month(), 1).expect("月初");
+    let (next_year, next_month) = if today.month() == 12 {
+        (today.year() + 1, 1)
+    } else {
+        (today.year(), today.month() + 1)
+    };
+    let next_month_start = NaiveDate::from_ymd_opt(next_year, next_month, 1).expect("下月初");
+    let today_from = shop_tz.business_day_start_utc(today).expect("今日起点");
+    let today_to = shop_tz
+        .business_day_start_utc(today.checked_add_days(Days::new(1)).expect("明日"))
+        .expect("今日终点");
+    let month_from = shop_tz
+        .business_day_start_utc(month_start)
+        .expect("本月起点");
+    let month_to = shop_tz
+        .business_day_start_utc(next_month_start)
+        .expect("本月终点");
+    let (source_today_sales, source_today_orders): (i64, i64) = sqlx::query_as(
+        "SELECT COALESCE(SUM(payable_cent), 0)::bigint, count(*)::bigint
+           FROM orders
+          WHERE salesperson_id = $1 AND status NOT IN ('cancelled', 'closed')
+            AND placed_at >= $2 AND placed_at < $3",
+    )
+    .bind(sales_a.identity_id)
+    .bind(today_from)
+    .bind(today_to)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("来源今日订单汇总");
+    let (source_month_sales, source_month_orders): (i64, i64) = sqlx::query_as(
+        "SELECT COALESCE(SUM(payable_cent), 0)::bigint, count(*)::bigint
+           FROM orders
+          WHERE salesperson_id = $1 AND status NOT IN ('cancelled', 'closed')
+            AND placed_at >= $2 AND placed_at < $3",
+    )
+    .bind(sales_a.identity_id)
+    .bind(month_from)
+    .bind(month_to)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("来源本月订单汇总");
+    let source_today_customers: i64 = sqlx::query_scalar(
+        "SELECT count(*)::bigint FROM customers
+          WHERE salesperson_id = $1 AND created_at >= $2 AND created_at < $3",
+    )
+    .bind(sales_a.identity_id)
+    .bind(today_from)
+    .bind(today_to)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("来源今日客户计数");
+    let source_month_customers: i64 = sqlx::query_scalar(
+        "SELECT count(*)::bigint FROM customers
+          WHERE salesperson_id = $1 AND created_at >= $2 AND created_at < $3",
+    )
+    .bind(sales_a.identity_id)
+    .bind(month_from)
+    .bind(month_to)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("来源本月客户计数");
+    assert_eq!(source_today_sales, 20000);
+    assert_eq!(source_today_orders, 2);
+    assert_eq!(source_month_sales, 20000);
+    assert_eq!(source_month_orders, 2);
+    assert_eq!(source_today_customers, 2);
+    assert_eq!(source_month_customers, 2);
+
+    let (status, body) = get(&fx.router, "/api/v1/salesman/performance", &token_a).await;
+    assert_eq!(status, StatusCode::OK, "业绩汇总失败：{body}");
+    let month = today.format("%Y-%m").to_string();
+    assert_eq!(body["month"], month.as_str());
+    assert_eq!(body["today_sales_cent"], source_today_sales);
+    assert_eq!(body["month_sales_cent"], source_month_sales);
+    assert_eq!(body["today_order_count"], source_today_orders);
+    assert_eq!(body["month_order_count"], source_month_orders);
+    assert_eq!(body["today_new_customer_count"], source_today_customers);
+    assert_eq!(body["month_new_customer_count"], source_month_customers);
+
+    // 仅本人：B 只看到自己的 1 单 / 1 客户。
+    let (status, body_b) = get(&fx.router, "/api/v1/salesman/performance", &token_b).await;
+    assert_eq!(status, StatusCode::OK, "B 汇总失败：{body_b}");
+    assert_eq!(body_b["today_sales_cent"], 10000);
+    assert_eq!(body_b["today_order_count"], 1);
+    assert_eq!(body_b["today_new_customer_count"], 1);
+
+    // 缺 sales.edit：403 + access.denied。
+    let (status, denied) = get(&fx.router, "/api/v1/salesman/performance", &token_noperm).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{denied}");
+    assert_eq!(denied["code"], "FORBIDDEN");
+    let denied_rows: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM audit_logs
+          WHERE action = 'access.denied' AND actor_identity = $1
+            AND after_data->>'permission' = 'sales.edit'",
+    )
+    .bind(format!("salesperson:SL{tag}salesnoperm"))
+    .fetch_one(&fx.pool)
+    .await
+    .expect("统计拒绝审计");
+    assert_eq!(denied_rows, 1, "缺少 sales.edit 应写一条 access.denied");
+
+    // 非业务员身份：403 + access.denied；错误方法 4xx。
+    let customer_token = format!("slp-{tag}-customer");
+    seed_session(
+        &fx.pool,
+        customer_a.user_id,
+        customer_a.identity_id,
+        &customer_token,
+    )
+    .await;
+    let (status, denied) = get(&fx.router, "/api/v1/salesman/performance", &customer_token).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{denied}");
+    let denied_rows: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM audit_logs
+          WHERE action = 'access.denied' AND actor_identity = $1
+            AND after_data->>'permission' = 'sales.edit'",
+    )
+    .bind(format!("customer:SL{tag}customera"))
+    .fetch_one(&fx.pool)
+    .await
+    .expect("统计非业务员拒绝审计");
+    assert_eq!(denied_rows, 1, "非业务员应写一条 access.denied");
+    let request = Request::builder()
+        .method(Method::POST)
+        .uri("/api/v1/salesman/performance")
+        .header("authorization", format!("Bearer {token_a}"))
+        .body(Body::empty())
+        .expect("构造 POST");
+    let (status, _, _) = send(&fx.router, request).await;
+    assert!(status.is_client_error() && status != StatusCode::NOT_FOUND);
 }

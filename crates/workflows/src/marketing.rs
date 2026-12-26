@@ -402,6 +402,51 @@ impl MarketingWorkflow {
         Ok(json!({ "items": items }))
     }
 
+    /// 可领券列表（领券中心）。
+    ///
+    /// 只返回进行中（`active`）且未过期、已进入领取窗口的活动券；
+    /// `can_claim` 由余量与每人限领实时判定，不可领时给 `unavailable_reason`。
+    pub async fn claimable_coupons(&self, customer_id: CustomerId) -> Result<Value, AppError> {
+        let now = self.clock.now();
+        let mut tx = self.uow.begin().await?;
+        let rows = self
+            .coupons
+            .claimable_coupons(&mut *tx, customer_id, now)
+            .await?;
+        commit(tx).await?;
+        let items = rows
+            .iter()
+            .map(|row| {
+                let (can_claim, unavailable_reason) = if row.remaining_qty <= 0 {
+                    (false, Some("已领完".to_owned()))
+                } else if row.claimed_count >= i64::from(row.per_user_limit) {
+                    (false, Some("已达每人限领".to_owned()))
+                } else {
+                    (true, None)
+                };
+                json!({
+                    "coupon_id": row.coupon_id,
+                    "name": row.name,
+                    "kind": row.kind,
+                    "face_cent": row.face_cent,
+                    "threshold_cent": row.threshold_cent,
+                    "total_qty": row.total_qty,
+                    "issued_qty": row.issued_qty,
+                    "remaining_qty": row.remaining_qty,
+                    "per_user_limit": row.per_user_limit,
+                    "claim_start_at": row.claim_start_at,
+                    "claim_end_at": row.claim_end_at,
+                    "valid_from": row.valid_from,
+                    "valid_to": row.valid_to,
+                    "claimed_count": row.claimed_count,
+                    "can_claim": can_claim,
+                    "unavailable_reason": unavailable_reason,
+                })
+            })
+            .collect::<Vec<_>>();
+        Ok(json!({ "items": items }))
+    }
+
     /// 自领一张券；同键同参重放首次券实例，不重复生成。
     pub async fn claim(
         &self,

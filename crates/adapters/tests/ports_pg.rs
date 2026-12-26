@@ -540,6 +540,7 @@ async fn after_sales_and_refunds_limit_offset_share_normalized_page_size_true_db
         order_no: Some(order_no.clone()),
         scope_warehouse_ids: None,
         owner_salesperson: None,
+        order_salesperson: None,
         placed_after: None,
         page: 2,
         page_size: 500,

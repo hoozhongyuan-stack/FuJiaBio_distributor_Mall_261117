@@ -495,6 +495,9 @@ paths:
       description: |
         代客购物车按「业务员 + 客户」隔离，切换客户后重新取价，
         不带入其他客户的商品、优惠券或地址（PRD §7.1）。
+        员工不带 `X-Acting-Customer-Id` 时读取**该员工本人的用户购物车**（`acting_customer_id` 为 null、
+        `price_visible=false`、不展示客户价格）；带代客头但校验失败（缺 `sales.edit`、客户不归属当前业务员、
+        客户状态不可采购、`salesperson_scope` 不符）返回 403 且无副作用。
       parameters:
         - $ref: '#/components/parameters/ActingCustomerId'
       responses:
@@ -506,11 +509,19 @@ paths:
                 $ref: '#/components/schemas/Cart'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
 
   /cart/items:
     post:
       tags: [cart]
       summary: 加购（同规格同单位合并）
+      description: |
+        代客购物车按「业务员 + 客户」隔离，切换客户后重新取价，
+        不带入其他客户的商品、优惠券或地址（PRD §7.1）。
+        员工不带 `X-Acting-Customer-Id` 时写入**该员工本人的用户购物车**（`acting_customer_id` 为 null、
+        `price_visible=false`、不展示客户价格）；带代客头但校验失败（缺 `sales.edit`、客户不归属当前业务员、
+        客户状态不可采购、`salesperson_scope` 不符）返回 403 且不写入。
       parameters:
         - $ref: '#/components/parameters/ActingCustomerId'
       requestBody:
@@ -530,6 +541,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Cart'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '422':
           $ref: '#/components/responses/ValidationFailed'
 
@@ -608,6 +621,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Quote'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '422':
           description: 起订量/起送额/券不可用/库存不足等，`details[]` 指明行号与缺口
           content:
@@ -619,6 +634,9 @@ paths:
     get:
       tags: [quote]
       summary: 查询报价（含有效期）
+      description: |
+        仅客户本人可查：登录身份必须是 `customer` 且客户档案归属本人；员工/业务员
+        （含带 `X-Acting-Customer-Id` 代客头）一律 403，代客头不生效。
       parameters:
         - name: quote_id
           in: path
@@ -631,6 +649,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Quote'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '409':
           description: 报价已过期或已被消费
           content:
@@ -683,6 +703,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Order'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '409':
           description: 报价已变化 / 券被占用 / 重复参数不一致
           content:
@@ -699,10 +721,27 @@ paths:
       tags: [order]
       summary: 订单列表（客户侧 5 态 + 下单日期区间 + 关键词筛选）
       description: |
-        客户本人订单（未登录 401；非客户身份/无档案 403）。日期区间按**下单时间**（`orders.placed_at`）与
+        登录身份为 `customer` 时走客户本人分支（未登录 401；无客户档案/待审核 403）；
+        员工/业务员（无论是否带 `X-Acting-Customer-Id`）一律走员工分支（见下方 B-15）。
+        日期区间按**下单时间**（`orders.placed_at`）与
         店铺时区 `SHOP_TZ_OFFSET_MINUTES` 换算为 UTC 半开区间（`date_from` 当日 00:00 起、`date_to` 次日 00:00 止），
         不是数据库会话时区；`keyword` 模糊匹配订单号 / 收货人 / 收货手机号（≤50 字）。
-        所有条件都叠加在会话客户 `customer_id` 之上（命中既有 `ix_orders_customer_time`），不退化为全表扫描。
+        客户本人分支：所有条件叠加在会话客户 `customer_id` 之上（命中既有 `ix_orders_customer_time`），不退化为全表扫描；
+        员工分支：按下方 B-15 解析目标客户 `customer_id`，并叠加 `scope_of` 四维范围（仓库 / `customer_scope` / `salesperson_scope` / 月份上限）。
+        **B-15 按客户筛选（安全加固）**：`customer_id` 供业务员/员工查询归属客户订单（避免用代客头污染上下文）；
+        客户身份只可传本人 id（传他人 403）；员工/业务员需既有 `order.view`（不新增权限码，拒绝写 `access.denied`），
+        同时受 `customer_scope` 与 `salesperson_scope` 约束：`salesperson_scope=self/assigned` 同时限定
+        客户当前归属与订单快照归属（`o.salesperson_id`），跨业务员/划转历史单一律不返回；仓库范围为空 fail-closed；
+        客户不存在与越范围统一返回 **404** 并写 `access.denied`（不泄露客户存在性）；
+        `customer_id` 非法（非整数/非正整数）统一返回 JSON 422 `VALIDATION_FAILED`（`field=customer_id`）。
+        **员工代客头边界（安全复评）**：只有登录身份是 `customer` 才走客户本人分支；员工/业务员无论是否带
+        `X-Acting-Customer-Id` 都走员工分支，必须 `order.view` + `scope_of` 四维范围（含 `salesperson_scope`
+        对客户当前归属与订单快照的双重约束），代客头仅用于在未传 `customer_id` 时解析目标客户，不得绕过授权
+        或 `access.denied` 审计；员工未传 `customer_id` 且无代客头返回 403；两者同时传入且不一致返回 422。
+        `customer_id` 按 `^[0-9]+$` 严格解析：空串/纯空白/`+12`/前后空白/重复参数（`customer_id=1&customer_id=2`）
+        均返回统一 JSON 422 `VALIDATION_FAILED`（`field=customer_id`），不忽略空串。
+        `salesperson_id IS NULL` 的订单在 `salesperson_scope=self/assigned` 下由范围等值过滤排除
+        （200 过滤、不写 `access.denied`；详情/取消/售后等单对象接口仍 403）。
       parameters:
         - name: customer_status
           in: query
@@ -722,12 +761,20 @@ paths:
           in: query
           description: 关键词（订单号 / 收货人 / 收货手机号模糊匹配，去空白后 ≤50 字；空串忽略）
           schema: { type: string, maxLength: 50 }
+        - name: customer_id
+          in: query
+          description: |
+            按客户筛选（B-15）：业务员/员工需 `order.view` + 数据范围；客户身份只可传本人，越权 403。
+            严格 `^[0-9]+$`（不 trim、不接受 `+12`/空串/纯空白），非法或重复参数统一 JSON 422 `field=customer_id`。
+          schema: { type: integer, format: int64, minimum: 1 }
         - name: page
           in: query
-          schema: { type: integer, minimum: 1, default: 1 }
+          description: 页码（越界夹紧：`page < 1` 按 1 处理，不返回 422）
+          schema: { type: integer, default: 1 }
         - name: page_size
           in: query
-          schema: { type: integer, minimum: 1, maximum: 50, default: 20 }
+          description: 每页条数（越界夹紧：`≤ 0` 按 20、`> 50` 按 50，不返回 422）
+          schema: { type: integer, default: 20 }
         - $ref: '#/components/parameters/ActingCustomerId'
       responses:
         '200':
@@ -747,6 +794,12 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '404':
+          description: 按客户筛选时客户不存在或越范围（与不存在统一 404，并写 `access.denied`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '422':
           $ref: '#/components/responses/ValidationFailed'
 
@@ -754,6 +807,15 @@ paths:
     get:
       tags: [order]
       summary: 订单详情（含客户侧派生状态与履约时间线）
+      description: |
+        只有登录身份是 `customer` 且会话客户与订单客户一致才算「客户本人」；员工/业务员（含带
+        `X-Acting-Customer-Id` 代客头）一律按非本人路径：需 `order.view` + `ensure_staff_scope`
+        四维范围（仓库、`customer_scope`、`salesperson_scope=self/assigned` 同时约束客户当前归属与
+        订单快照 `orders.salesperson_id`、近 N 月）。`Order.invoice` 摘要（税号/抬头/金额/发票号/附件）
+        仅在客户本人或非本人路径具备 `invoice.manage` 时返回，否则为 `null`（含已开票记录场景）。
+        代客头不改变本人判定；PC 后台订单详情未携带代客头，继续按员工路径回归。
+        口径：订单不存在返回 404；客户非本人或员工越范围（跨仓/客户归属/业务员/月份）返回 403
+        （`detail` 越范围不写 `access.denied`）。
       parameters:
         - $ref: '#/components/parameters/OrderNo'
       responses:
@@ -780,6 +842,11 @@ paths:
         已收款（含已有成功支付单）的未出库订单调用本接口返回 409 `CANCELLATION_NOT_ALLOWED`，
         顶层 `allowed_actions=['refund-and-close']`（M4-09 复评 P1-1：动作闭环，
         由 `POST /orders/{order_no}/refund-and-close` 补退剩余金额并整单关闭，避免绕圈）。
+        权限：只有登录身份是 `customer` 且会话客户与订单客户一致才算本人；员工/业务员（含带
+        `X-Acting-Customer-Id` 代客头）一律按非本人路径，需 `order.edit` + `ensure_staff_scope`
+        （含 `salesperson_scope` 与订单快照归属），且响应中的 `Order.invoice` 摘要仅具备
+        `invoice.manage` 时返回，否则为 `null`（含已开票记录场景）。
+        口径：订单不存在返回 404；客户非本人或员工越范围返回 403（`cancel` 越范围不写 `access.denied`）。
       parameters:
         - $ref: '#/components/parameters/OrderNo'
         - $ref: '#/components/parameters/IdempotencyKey'
@@ -1018,6 +1085,8 @@ paths:
         渠道超时/5xx 等结果未知时返回 200 且 `payment.status=unknown`；
         `unknown` 仅靠客户端 `POST /payments/{payment_no}/sync` 与渠道回调收敛，
         无自动查单 worker（监控告警为部署前置）。
+        **仅客户本人**：登录身份必须是 `customer` 且客户档案归属本人；员工/业务员（即使带
+        `X-Acting-Customer-Id` 代客头）一律 403，代客头在支付三接口不生效。
       parameters:
         - $ref: '#/components/parameters/OrderNo'
         - $ref: '#/components/parameters/IdempotencyKey'
@@ -1028,6 +1097,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/PaymentPrepay'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '409':
           $ref: '#/components/responses/StateConflict'
         '422':
@@ -1037,6 +1108,9 @@ paths:
     get:
       tags: [payment]
       summary: 查询支付单（含 `unknown` 状态）
+      description: |
+        仅客户本人可查：登录身份必须是 `customer` 且支付单所属订单客户为本人；
+        员工/业务员（含带 `X-Acting-Customer-Id` 代客头）一律 403，代客头不生效。
       parameters:
         - name: payment_no
           in: path
@@ -1049,11 +1123,16 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Payment'
+        '403':
+          $ref: '#/components/responses/Forbidden'
 
   /payments/{payment_no}/sync:
     post:
       tags: [payment]
       summary: 主动查单（结果未知时使用）
+      description: |
+        仅客户本人可触发渠道查单与到账入账：登录身份必须是 `customer` 且支付单所属订单客户为本人；
+        员工/业务员（含带 `X-Acting-Customer-Id` 代客头）一律 403，代客头不生效。
       parameters:
         - name: payment_no
           in: path
@@ -1066,6 +1145,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Payment'
+        '403':
+          $ref: '#/components/responses/Forbidden'
 
   /callbacks/wechatpay/order:
     post:
@@ -1656,7 +1737,12 @@ paths:
         （与成本口径 `delivery_fee_cent`/`estimated_delivery_fee_cent` 分离）；未配置业务规则为 null，
         不计入 `total_cent`；配送员响应不包含成本/毛利/成本价字段。
         `month` 必填 `YYYY-MM`，缺失或非法返回 422 `VALIDATION_FAILED`（`field=month`）。
-        M3 只计提不结算：`settled_cent` 恒为 0，待结 = `total_cent - settled_cent`（结算归 M4）。
+        **B-08 结算状态与待签收预估**：`settled_cent` = 整月全量已签收任务中已进入
+        `confirmed`/`paid` 配送费结算单（`delivery_fee_settlement_items.kind='accrual'`）的收益合计；
+        `pending_settle_cent = total_cent - settled_cent`；待签收预估统计本人 `pending_delivery`/`delivering`
+        任务（`pending_sign_cent` = Σ `courier_fee_cent`，`pending_sign_count` 为单数，`pending_items` 为逐单明细，
+        不按月份截断）；逐单附 `settled` 与门店/仓库名（`customer_company`/`warehouse_name`）；
+        不含成本/毛利/成本价字段。
       parameters:
         - name: month
           in: query
@@ -1669,17 +1755,35 @@ paths:
             application/json:
               schema:
                 type: object
+                additionalProperties: false
+                required: [month, total_cent, settled_cent, pending_settle_cent, pending_sign_cent,
+                           pending_sign_count, items, pending_items]
                 properties:
                   month: { type: string }
                   total_cent: { type: integer, format: int64 }
                   settled_cent:
                     type: integer
                     format: int64
-                    description: 已结金额；M3 无结算单，恒为 0
+                    description: 已结算金额（confirmed/paid 配送费结算单覆盖的已签收任务收益合计；无结算为 0）
+                  pending_settle_cent:
+                    type: integer
+                    format: int64
+                    description: 待结算 = total_cent - settled_cent
+                  pending_sign_cent:
+                    type: integer
+                    format: int64
+                    description: 待签收预估 = Σ 本人未签收任务（pending_delivery/delivering）的 courier_fee_cent
+                  pending_sign_count:
+                    type: integer
+                    format: int64
+                    description: 待签收任务单数
                   items:
                     type: array
                     items:
                       type: object
+                      additionalProperties: false
+                      required: [task_no, order_no, signed_at, courier_fee_cent, settled,
+                                 customer_company, warehouse_name]
                       properties:
                         task_no: { type: string }
                         order_no: { type: string }
@@ -1688,10 +1792,54 @@ paths:
                           type: [integer, 'null']
                           format: int64
                           description: 配送员收益快照（收益口径；未配置规则为 null，不计入 total_cent）
+                        settled:
+                          type: boolean
+                          description: 是否已进入 confirmed/paid 配送费结算单
+                        customer_company:
+                          type: string
+                          description: 客户公司/门店名（逐单展示的店铺名）
+                        warehouse_name:
+                          type: string
+                          description: 发货仓名
+                  pending_items:
+                    type: array
+                    description: 待签收任务预估明细（不按月份截断）
+                    items:
+                      type: object
+                      additionalProperties: false
+                      required: [task_no, order_no, status, courier_fee_cent, customer_company,
+                                 warehouse_name]
+                      properties:
+                        task_no: { type: string }
+                        order_no: { type: string }
+                        status: { type: string, enum: [pending_delivery, delivering] }
+                        courier_fee_cent: { type: [integer, 'null'], format: int64 }
+                        customer_company: { type: string }
+                        warehouse_name: { type: string }
         '403':
           $ref: '#/components/responses/Forbidden'
         '422':
           $ref: '#/components/responses/ValidationFailed'
+
+  /couriers/me/cash-collections:
+    get:
+      tags: [delivery]
+      summary: 配送员代收货款待上交（B-06）
+      description: |
+        当前会话 `courier` 身份（档案启用）读取本人在 `cash_collections` 中的代收行；
+        仅本人数据、不按四维范围放宽；`outstanding_cent = receivable_cent - confirmed_cent` 合计；
+        代收货款单独核对、不计入配送收入。未登录 401、非配送员/停用 403（`IDENTITY_DISABLED`）。
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CourierCashCollections'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
 
   /couriers/me/transfer-requests:
     get:
@@ -2164,6 +2312,37 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
 
+  /delivery-tasks/{task_no}/pool-detail:
+    get:
+      tags: [delivery]
+      summary: 抢单大厅池内任务详情（领取前脱敏，B-07）
+      description: |
+        任意在用 `courier` 可读**待抢单（`pending_grab`）**任务详情；领取前脱敏：
+        `customer_company` / `receiver` / `receiver_phone` / `receiver_address` 固定返回 `null`，
+        仅保留取送路线（`warehouse_name` / `delivery_area`）、时段、货物概要、`courier_fee_cent` 与
+        `receivable_cent`；不包含成本/毛利/预估配送费字段（`estimated_delivery_fee_cent` 不下发）。
+        任务不存在 404；非 `pending_grab` 状态 409（顶层 `current_status` + `allowed_actions`）；
+        未登录 401、非配送员/停用 403（`IDENTITY_DISABLED`）、任务号空白 422。
+      parameters:
+        - $ref: '#/components/parameters/TaskNo'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PoolTaskDetail'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/StateConflict'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+
   /delivery-tasks:
     get:
       tags: [delivery]
@@ -2629,6 +2808,22 @@ paths:
   # M1：客户与定价（PRD §3/§4/§5、U01/U02/U04/U18/U19/U20/U24/U32/U39）
   # 说明：客户侧 id 一律从会话推导，不接受请求体指定他人客户 id。
   # ---------------------------------------------------------------------------
+  /shop-info:
+    get:
+      tags: [customer, settings]
+      summary: 公开店铺信息与客服配置（B-12）
+      description: |
+        匿名只读（`security: []`）；只返回小程序展示所需的非敏感字段（店铺名/客服电话/客服说明/
+        logo 键/地址/营业时间/公告/起送额/支付开关），不含密钥、商户号、回调地址与内部配置。
+      security: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicShopInfo'
+
   /customers/me:
     get:
       tags: [customer]
@@ -4253,6 +4448,33 @@ paths:
         '422':
           $ref: '#/components/responses/ValidationFailed'
 
+  /salesman/performance:
+    get:
+      tags: [sales]
+      summary: 业务员本人业绩汇总（B-02，工作台头部 + 销售业绩页）
+      description: |
+        仅当前会话 `identity_kind=salesperson` 且具备既有授权项 `sales.edit`（**不新增权限码**）；
+        非业务员身份或缺少授权项返回 403 并写 `access.denied`；不提供 `salesperson_id` 入参，只读本人。
+        口径：归属人取订单快照 `orders.salesperson_id`；排除 `cancelled`/`closed`；
+        销售额 = Σ `orders.payable_cent`；今日/本月按店铺时区（`SHOP_TZ_OFFSET_MINUTES`）自然日/自然月；
+        新增客户 = `customers.salesperson_id=本人` 且 `customers.created_at` 落在区间的客户数；
+        金额单位分（`*_cent`），无数据返回 0。
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SalespersonPerformance'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: 非业务员身份或缺少 `sales.edit`（`FORBIDDEN`，写 `access.denied`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
   # ---------------------------------------------------------------------------
   # M2 交易主链：后台订单列表、我的券、领券、券配置（R10 契约先行）
   # ---------------------------------------------------------------------------
@@ -4264,6 +4486,9 @@ paths:
         需要 `order.view`；仓库/业务员/客户归属/时间四维范围由后端收窄，
         不信任前端传入的 `salesperson_id`。越权返回 403 且不返回订单摘要。
         同一筛选条件下分页稳定，前端把筛选写入 URL query 以便返回时恢复（U23）。
+        **MP-B3 安全影响面**：与客户侧 `/orders?customer_id=` 共用同一范围解析，
+        `salesperson_scope=self/assigned` 同样约束 `o.salesperson_id` 与客户当前归属
+        （`customer_scope=all + salesperson_scope=self` 不再能跨业务员查看订单）；`all` 范围行为不变。
       parameters:
         - name: order_no
           in: query
@@ -4307,10 +4532,12 @@ paths:
           schema: { type: boolean }
         - name: page
           in: query
-          schema: { type: integer, minimum: 1, default: 1 }
+          description: 页码（非整数/重复参数返回 JSON 422 `VALIDATION_FAILED` `field=page`；越界夹紧：`page < 1` 按 1 处理）
+          schema: { type: integer, default: 1 }
         - name: page_size
           in: query
-          schema: { type: integer, minimum: 1, maximum: 50, default: 20 }
+          description: 每页条数（非整数/重复参数返回 JSON 422 `VALIDATION_FAILED` `field=page_size`；越界夹紧：`≤ 0` 按 20、`> 50` 按 50）
+          schema: { type: integer, default: 20 }
       responses:
         '200':
           description: OK
@@ -4325,6 +4552,32 @@ paths:
                       $ref: '#/components/schemas/OrderSummary'
                   page:
                     $ref: '#/components/schemas/PageMeta'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /coupons:
+    get:
+      tags: [customer, marketing]
+      summary: 可领券列表（领券中心，B-01）
+      description: |
+        客户会话（已建客户档案，复用既有客户身份守卫，不新增权限码）读取进行中（`active`）且未过期、
+        已进入领取窗口的活动券；`can_claim` 由余量与每人限领实时判定，不可领时给 `unavailable_reason`
+        （已领完 / 已达每人限领）。领取仍走既有 `POST /coupons/{coupon_id}/claim`（`Idempotency-Key` 必填）。
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/ClaimableCoupon'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
 
@@ -6466,7 +6719,9 @@ paths:
         `filters` 与 CSV 列一律以对应来源端点现有查询参数与返回字段原样映射（不新增字段/不改语义），来源端点：
         - `daily_orders` / `daily_stock` → `GET /admin/reports/daily-orders` / `GET /admin/reports/daily-stock`
           （`date_from`/`date_to` 必填闭区间最大 366 天，`warehouse_id` 可选）；
-        - `order` / `order_selected` → `GET /admin/orders`（`OrderSummary` 字段与顺序；`order_selected` 另必填
+        - `order` / `order_selected` → `GET /admin/orders`（`OrderSummary` 字段与顺序；导出 worker 按创建者当前
+          四维范围过滤，`salesperson_scope=self/assigned` 与 `/orders` 同口径同时约束客户当前归属与订单快照
+          `o.salesperson_id`，`customer_scope=all + salesperson_scope=self` 不导出他人订单；`order_selected` 另必填
           `filters.ids[]` 订单 id 或订单号数组，1..200 条，超限/空/非法 422 `field=ids`）；
         - `reconciliation_customers` → `GET /admin/reconciliations/customers`（`ReconciliationCustomer`）；
         - `reconciliation_suppliers` → `GET /admin/reconciliations/suppliers`（`ReconciliationSupplier`）；
@@ -7027,6 +7282,12 @@ paths:
     post:
       tags: [aftersale]
       summary: 提交售后（M4，客户本人或客服 after_sale.manage 代客发起；C19）
+      description: |
+        权限：客户本人，或员工 `after_sale.manage` + 共享四维范围（仓库 / `customer_scope` /
+        `salesperson_scope` 同时约束客户当前归属与订单快照 `orders.salesperson_id` / 近 N 月；
+        `self/assigned` 下订单快照为 NULL 一律拒绝）。
+        口径：订单不存在返回 404；越权（跨客户/越范围/缺权限）返回 403 且不返回对象摘要，
+        并以独立事务写 `access.denied` 审计（`after_data.permission=after_sale.manage`）。
       parameters:
         - $ref: '#/components/parameters/OrderNo'
         - $ref: '#/components/parameters/IdempotencyKey'
@@ -7123,6 +7384,11 @@ paths:
     get:
       tags: [aftersale]
       summary: 售后详情（M4，客户本人或后台 after_sale.view）
+      description: |
+        权限：客户本人，或员工 `after_sale.view` + 共享四维范围（`salesperson_scope=self/assigned`
+        同时约束客户当前归属与订单快照 `orders.salesperson_id`，NULL 快照拒绝）。
+        口径：售后单不存在返回 404；越权（跨客户/越范围/缺权限）返回 403 且不返回摘要，
+        并以独立事务写 `access.denied` 审计（`after_data.permission=after_sale.view`）。
       parameters:
         - name: after_sale_no
           in: path
@@ -7161,6 +7427,11 @@ paths:
     get:
       tags: [aftersale, admin]
       summary: 后台售后列表（M4，after_sale.view + 四维范围）
+      description: |
+        四维范围：仓库 / 客户归属（`customer_scope`）/ 业务员范围（`salesperson_scope=self/assigned`
+        同时约束客户当前归属与订单快照 `o.salesperson_id`，NULL 快照排除）/ 近 N 月；仓库范围为空
+        fail-closed 返回空页。缺 `after_sale.view` 或客户身份返回 403 并写 `access.denied`
+        （`after_data.permission=after_sale.view`、`entry=list`）。
       parameters:
         - name: status
           in: query
@@ -7193,6 +7464,10 @@ paths:
     post:
       tags: [aftersale, admin]
       summary: 审核售后（M4，after_sale.manage；全量审核 C19）
+      description: |
+        权限：员工 `after_sale.manage` + 共享四维范围（含 `salesperson_scope` 与订单快照
+        `orders.salesperson_id`，NULL 快照拒绝）。口径：售后单不存在返回 404；越权返回 403
+        且不返回对象摘要，并以独立事务写 `access.denied`（`after_data.permission=after_sale.manage`）。
       parameters:
         - name: after_sale_no
           in: path
@@ -7700,7 +7975,26 @@ paths:
   /customers/me/invoice-applications:
     get:
       tags: [invoice]
-      summary: 我的发票申请列表（M4）
+      summary: 我的发票申请列表（M4；B-05 支持按订单号筛选）
+      description: |
+        仅返回当前客户本人的发票申请，按申请 id 倒序分页；`order_no` 可选（空串忽略，
+        超长/控制字符 422 `field=order_no`），传入时只返回该订单的申请；
+        `status` 可选，闭集 `submitted`/`accepted`/`rejected`/`issued`，非法值 422 `field=status`，
+        传入时 SQL 下推过滤。
+      parameters:
+        - name: order_no
+          in: query
+          description: 按订单号筛选（B-05；最长 64 字符，空串忽略）
+          schema: { type: string, maxLength: 64 }
+        - name: status
+          in: query
+          schema: { type: string, enum: [submitted, accepted, rejected, issued] }
+        - name: page
+          in: query
+          schema: { type: integer, minimum: 1, default: 1 }
+        - name: page_size
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 50, default: 20 }
       responses:
         '200':
           description: OK
@@ -11844,8 +12138,16 @@ components:
       required: false
       schema: { type: integer, format: int64 }
       description: |
-        业务员代客下单时必填；服务端校验该客户归属当前业务员且状态为 approved。
-        缺失时按本人客户处理（§4.3）。客户侧调用该头无效。
+        业务员/员工代客（购物车读写、取价、报价、下单）时必填。服务端要求：
+        ① 登录身份非 `customer` 且持有现有权限码 `sales.edit`；
+        ② 目标客户状态为 approved 且归属当前业务员身份（`customers.salesperson_id == 当前身份`），
+           与 `customer_scope` 取值无关；并叠加 `salesperson_scope`（`self/assigned/all` 均不放宽归属）。
+        ③ **携带代客头但校验失败**（缺 `sales.edit`、客户不归属当前业务员、客户状态不可采购、
+           `salesperson_scope` 不符）统一返回 403 且无副作用（不写购物车/报价/订单/幂等键）。
+        客户侧调用该头无效（始终按登录客户本人处理）。
+        员工不带该头时：`GET /cart`、`POST /cart/items` 等购物车读写使用**该员工本人的用户购物车**
+        （`acting_customer_id` 为 null、`price_visible=false`、不展示客户价格）；报价/下单/取价
+        按非客户身份返回 403；目录/商品列表只返回基础价（StaffBase）。
     OrderNo:
       name: order_no
       in: path
@@ -12273,6 +12575,9 @@ components:
               product_name: { type: string }
               spec_text: { type: string }
               unit_name: { type: string }
+              cover_key:
+                type: [string, 'null']
+                description: 商品封面文件键（B-13；取 products.image_keys[1]，无图为 null；前端按公开文件路径拼图）
               factor_to_base: { type: integer }
               qty: { type: integer, format: int64 }
               unit_price_cent: { type: integer, format: int64 }
@@ -12400,6 +12705,19 @@ components:
           format: int64
           description: 当前 active 版本已确认出纸次数（补打次数 = print_count - 1）
         last_printed_at: { type: [string, 'null'], format: date-time }
+        items:
+          type: array
+          description: 商品明细行（B-04：订单卡展示；只含展示字段，不含成本/提成；与订单详情同源）
+          items:
+            type: object
+            properties:
+              order_item_id: { type: integer, format: int64 }
+              product_name: { type: string }
+              spec_text: { type: string }
+              unit_name: { type: string }
+              qty: { type: integer, format: int64 }
+              unit_price_cent: { type: integer, format: int64 }
+              line_amount_cent: { type: integer, format: int64 }
         allowed_actions:
           type: array
           items: { type: string }
@@ -12451,6 +12769,7 @@ components:
                   单位配送费（分）：**行合计 = 单位费 × 数量**，不是该行的配送费总额；
                   与配送员收益字段 `courier_fee_cent`（独立业务规则快照）口径不同，不得混用。
                   购物车与报价的配送费测算同此口径（M2-02/M2-03）。
+                  仅客户/后台订单详情可见；配送员任务详情与池内详情 `items[]` 不返回本字段。
               returned_qty: { type: integer, format: int64 }
               refunded_cent: { type: integer, format: int64 }
               qty_received:
@@ -12510,6 +12829,24 @@ components:
             collection_status:
               type: [string, 'null']
               enum: [pending, partial, cleared, null]
+        invoice:
+          type: object
+          nullable: true
+          description: |
+            发票申请摘要（B-05：最新一张申请 + 已开发票信息）。仅客户本人订单，或非客户本人路径
+            同时具备 `order.view` 数据范围与 `invoice.manage` 时返回；否则为 null（不泄露税号/抬头/金额/发票号/附件）。
+          properties:
+            application_no: { type: string }
+            status: { type: string, enum: [submitted, accepted, rejected, issued] }
+            title_type: { type: string, enum: [personal, company] }
+            title_name: { type: string }
+            tax_no: { type: [string, 'null'] }
+            amount_requested_cent: { type: integer, format: int64 }
+            reject_reason: { type: [string, 'null'] }
+            reviewed_at: { type: [string, 'null'], format: date-time }
+            invoice_no: { type: [string, 'null'] }
+            invoice_status: { type: [string, 'null'] }
+            invoice_file_id: { type: [integer, 'null'], format: int64 }
         after_sale_deadline_at:
           type: [string, 'null']
           format: date-time
@@ -13812,7 +14149,14 @@ components:
 
     CourierTaskDetail:
       type: object
-      description: 配送员任务详情（M3-14）；不含成本与预估配送费，收件资料按 C17 不脱敏
+      additionalProperties: false
+      description: 配送员任务详情（M3-14）；不含成本与预估配送费，收件资料按 C17 不脱敏；字段为精确闭集
+      required: [task_no, order_no, status, warehouse_name, customer_company, receiver,
+                 receiver_phone, receiver_address, delivery_area, expected_slot, box_count,
+                 estimated_weight_kg, distance_km, eta_minutes, receivable_cent, courier_fee_cent,
+                 recovery_cent, collected_cent, courier_id, courier_name, courier_phone,
+                 abnormal_reason, version, grab_published_at, started_at, signed_at,
+                 allowed_actions, items, history, transfers, sign, transfer_candidates]
       properties:
         task_no: { type: string }
         order_no: { type: string }
@@ -13853,20 +14197,48 @@ components:
           description: 当前任务状态允许的动作（与 409 顶层同源）
         items:
           type: array
-          description: 订单明细（签收页实收数量录入用；不含单价/成本）
+          description: |
+            订单明细（签收页实收数量录入 + B-16 货物行展示）；**仅展示字段**：
+            不含商品售价、行级/任务级配送费、成本、毛利、提成（成本红线：不得由明细还原
+            `estimated_delivery_fee_cent` 或任务成本列）。商家支付配送费仅以任务级收益快照
+            `courier_fee_cent` 提供。
           items:
             type: object
+            additionalProperties: false
+            required: [order_item_id, product_name, spec_text, unit_name, qty, image_key]
             properties:
               order_item_id: { type: integer, format: int64 }
               product_name: { type: string }
               spec_text: { type: string }
               unit_name: { type: string }
               qty: { type: integer, format: int64 }
+              image_key: { type: [string, 'null'], description: 商品封面键（B-16 货物行商品图） }
+        history:
+          type: array
+          description: |
+            状态变更历史（B-16：仅配送相关事件：grab_published / grab_withdrawn /
+            delivery_assigned / delivery_started / signed / rejected，按时间倒序）。
+          items:
+            type: object
+            additionalProperties: false
+            required: [at, event, result, operator]
+            properties:
+              at: { type: string, format: date-time }
+              event: { type: string }
+              result: { type: string }
+              operator:
+                type: [string, 'null']
+                description: |
+                  操作身份编码：优先按日志 `request_id` 关联审计日志的真实 `actor_identity`；
+                  无审计且该用户仅一个身份时回退该身份编码，否则 null（不按 user_id 任取第一条身份）。
         transfers:
           type: array
           description: 交接历史（转单申请按创建时间升序；无记录为空数组）
           items:
             type: object
+            additionalProperties: false
+            required: [request_id, task_no, from_courier_id, to_courier_id, initiated_by, status,
+                       reason, created_at, decided_at]
             properties:
               request_id: { type: integer, format: int64 }
               task_no: { type: string }
@@ -13880,6 +14252,9 @@ components:
         sign:
           type: object
           nullable: true
+          additionalProperties: false
+          required: [signer_name, courier_id, pay_channel, actual_collected_cent, proof_file_id,
+                     signed_at, items, recovery_items]
           description: 签收明细；未签收为 null
           properties:
             signer_name: { type: string }
@@ -13892,6 +14267,8 @@ components:
               type: array
               items:
                 type: object
+                additionalProperties: false
+                required: [order_item_id, qty_received]
                 properties:
                   order_item_id: { type: integer, format: int64 }
                   qty_received: { type: integer, format: int64 }
@@ -13899,6 +14276,8 @@ components:
               type: array
               items:
                 type: object
+                additionalProperties: false
+                required: [recovery_product_id, product_name, unit_price_cent, qty, amount_cent]
                 properties:
                   recovery_product_id: { type: integer, format: int64 }
                   product_name: { type: string }
@@ -13910,9 +14289,132 @@ components:
           description: 可转单对象（在用配送员，排除当前责任人；仅 id 与姓名，不含手机号）
           items:
             type: object
+            additionalProperties: false
+            required: [courier_id, name]
             properties:
               courier_id: { type: integer, format: int64 }
               name: { type: string }
+
+    ClaimableCoupon:
+      type: object
+      description: 可领券列表行（B-01；领券中心）
+      required: [coupon_id, name, kind, face_cent, threshold_cent, total_qty, issued_qty,
+                 remaining_qty, per_user_limit, valid_from, valid_to, claimed_count, can_claim]
+      properties:
+        coupon_id: { type: integer, format: int64 }
+        name: { type: string }
+        kind: { type: string, enum: [threshold, no_threshold] }
+        face_cent: { type: integer, format: int64 }
+        threshold_cent: { type: integer, format: int64 }
+        total_qty: { type: integer }
+        issued_qty: { type: integer }
+        remaining_qty: { type: integer }
+        per_user_limit: { type: integer }
+        claim_start_at: { type: [string, 'null'], format: date-time }
+        claim_end_at: { type: [string, 'null'], format: date-time }
+        valid_from: { type: string, format: date-time }
+        valid_to: { type: string, format: date-time }
+        claimed_count: { type: integer, format: int64, description: 当前客户名下非作废实例数 }
+        can_claim: { type: boolean }
+        unavailable_reason: { type: [string, 'null'], description: 不可领原因（已领完/已达每人限领） }
+
+    SalespersonPerformance:
+      type: object
+      description: 业务员本人业绩汇总（B-02；仅本人，排除 cancelled/closed）
+      required: [as_of, month, today_sales_cent, today_order_count, today_new_customer_count,
+                 month_sales_cent, month_order_count, month_new_customer_count]
+      properties:
+        as_of: { type: string, format: date-time }
+        month: { type: string, example: '2026-12' }
+        today_sales_cent: { type: integer, format: int64 }
+        today_order_count: { type: integer, format: int64 }
+        today_new_customer_count: { type: integer, format: int64 }
+        month_sales_cent: { type: integer, format: int64 }
+        month_order_count: { type: integer, format: int64 }
+        month_new_customer_count: { type: integer, format: int64 }
+
+    CourierCashCollections:
+      type: object
+      description: 配送员代收货款待上交（B-06；仅本人）
+      required: [outstanding_cent, items]
+      properties:
+        outstanding_cent: { type: integer, format: int64 }
+        items:
+          type: array
+          items:
+            type: object
+            properties:
+              task_no: { type: string }
+              order_no: { type: string }
+              signed_at: { type: [string, 'null'], format: date-time }
+              receivable_cent: { type: integer, format: int64 }
+              confirmed_cent: { type: integer, format: int64 }
+              outstanding_cent: { type: integer, format: int64 }
+              status: { type: string, enum: [pending, partial, cleared] }
+
+    PoolTaskDetail:
+      type: object
+      additionalProperties: false
+      description: |
+        抢单大厅池内任务详情（B-07；仅 `pending_grab`）；用显式白名单 DTO 构造：
+        领取前脱敏，门店/联系人/电话/详细地址固定为 null；**永不输出** `courier_id` /
+        `courier_name` / `courier_phone` / `abnormal_reason` / `version` 等字段；
+        不含成本/毛利/预估配送费与任何行级/任务级成本配送费字段。
+      required: [task_no, order_no, status, warehouse_name, customer_company, receiver,
+                 receiver_phone, receiver_address, delivery_area, expected_slot, box_count,
+                 estimated_weight_kg, receivable_cent, courier_fee_cent, allowed_actions, items]
+      properties:
+        task_no: { type: string }
+        order_no: { type: string }
+        status: { type: string, enum: [pending_grab] }
+        warehouse_name: { type: string }
+        customer_company: { type: 'null', description: 领取前脱敏固定为 null }
+        receiver: { type: 'null', description: 领取前脱敏固定为 null }
+        receiver_phone: { type: 'null', description: 领取前脱敏固定为 null }
+        receiver_address: { type: 'null', description: 领取前脱敏固定为 null }
+        delivery_area: { type: [string, 'null'] }
+        expected_slot: { type: [string, 'null'], enum: [am, pm, null] }
+        box_count: { type: integer }
+        estimated_weight_kg: { type: [number, 'null'] }
+        receivable_cent: { type: integer, format: int64 }
+        courier_fee_cent: { type: [integer, 'null'], format: int64 }
+        allowed_actions:
+          type: array
+          items: { type: string }
+        items:
+          type: array
+          description: 仅展示字段；不含任何行级配送费/成本字段
+          items:
+            type: object
+            additionalProperties: false
+            required: [order_item_id, product_name, spec_text, unit_name, qty, image_key]
+            properties:
+              order_item_id: { type: integer, format: int64 }
+              product_name: { type: string }
+              spec_text: { type: string }
+              unit_name: { type: string }
+              qty: { type: integer, format: int64 }
+              image_key: { type: [string, 'null'] }
+
+    PublicShopInfo:
+      type: object
+      additionalProperties: false
+      description: |
+        公开店铺信息与客服配置（B-12；匿名只读）。字段为**精确闭集**（`additionalProperties: false`）：
+        仅下发展示字段，不含密钥、商户号、回调地址、小程序 app_id/app_secret 等敏感或内部配置。
+      required: [shop_name, service_phone, service_note, logo_key, address, business_hours,
+                 notice, min_order_cent, cod_enabled, online_pay_enabled]
+      properties:
+        shop_name: { type: string }
+        service_phone: { type: string }
+        service_note: { type: string }
+        logo_key: { type: string }
+        address: { type: string }
+        business_hours: { type: string }
+        notice: { type: string }
+        min_order_cent: { type: integer, format: int64 }
+        cod_enabled: { type: boolean }
+        online_pay_enabled: { type: boolean }
 
     IncomingTransferRequest:
       type: object
@@ -13971,7 +14473,9 @@ components:
           format: int64
           description: |
             配送员单笔收益（独立来源：任务上的可空业务规则快照）；未配置规则为 null，已取消为 0；
-            与签收试算/池/详情/我的配送收益一致。成本口径 `delivery_fee_cent` 仅后台可见，不在配送员响应中。
+            与签收试算/池/详情/我的配送收益一致。成本口径字段（`estimated_delivery_fee_cent` /
+            `delivery_fee_cent` / `line_delivery_fee_cent` 等）仅后台 `cost.view` + `can_view_cost`
+            双条件可见，不在任何配送员响应（含任务详情/池内详情 `items[]` 与我的配送费）中出现。
         billable_qty:
           type: array
           items:

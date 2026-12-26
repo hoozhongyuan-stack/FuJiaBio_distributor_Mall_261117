@@ -22,13 +22,11 @@ use b2b_core::{
 };
 use b2b_modules::payment::{NotificationResult, PaymentRecord};
 use b2b_modules::{
-    CashLedgerFacade, CouponFacade, CustomerFacade, IdempotencyOutcome, PaymentFacade,
-    PlatformFacade, SessionView, TradeFacade,
+    CashLedgerFacade, CouponFacade, CustomerFacade, IdempotencyOutcome, IdentityKind,
+    PaymentFacade, PlatformFacade, SessionView, TradeFacade,
 };
 use serde_json::{Value, json};
 use tracing::warn;
-
-use crate::viewer::ViewerResolver;
 
 /// 幂等作用域（与契约 `payment.create` 一致）。
 pub const CREATE_PAYMENT_SCOPE: &str = "payment.create";
@@ -82,8 +80,25 @@ impl PaymentWorkflow {
         }
     }
 
-    fn viewer(&self) -> ViewerResolver {
-        ViewerResolver::new(Arc::clone(&self.customer))
+    /// 客户本人判定：只有登录身份是 `customer` 且客户档案归属该身份才通过；
+    /// 忽略 `X-Acting-Customer-Id`（支付三接口契约仅客户本人，不开放代客头）。
+    async fn own_customer_id(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        session: &SessionView,
+    ) -> Result<CustomerId, AppError> {
+        if session.session.identity_kind != IdentityKind::Customer {
+            return Err(AppError::Forbidden);
+        }
+        let profile = self
+            .customer
+            .find_by_identity(tx, session.session.identity_id)
+            .await?
+            .ok_or(AppError::Forbidden)?;
+        if !profile.status.can_purchase() {
+            return Err(AppError::Forbidden);
+        }
+        Ok(profile.customer_id)
     }
 
     /// 资金用例依赖的门面（入账逻辑在 `crate::funds`）。
@@ -106,7 +121,6 @@ impl PaymentWorkflow {
     pub async fn create(
         &self,
         session: Option<&SessionView>,
-        acting_customer_id: Option<CustomerId>,
         order_no: &str,
         idempotency_key: &str,
     ) -> Result<PaymentPrepayResult, AppError> {
@@ -115,11 +129,7 @@ impl PaymentWorkflow {
         // --- 第一段：锁订单 → 授权 → 幂等 → 复用或新建支付单 ---
         let mut tx = self.uow.begin().await?;
         let opened = async {
-            let viewer = self
-                .viewer()
-                .resolve(&mut *tx, Some(session), acting_customer_id)
-                .await?;
-            let customer_id = viewer.customer_id().ok_or(AppError::Forbidden)?;
+            let customer_id = self.own_customer_id(&mut *tx, session).await?;
 
             // COD 与券后 0 元没有在线支付：返回 `prepay=null`，不建支付单（契约 `PaymentPrepay`）。
             let order = self
@@ -438,17 +448,12 @@ impl PaymentWorkflow {
     pub async fn get(
         &self,
         session: Option<&SessionView>,
-        acting_customer_id: Option<CustomerId>,
         payment_no: &str,
     ) -> Result<Value, AppError> {
         let session = session.ok_or(AppError::AuthRequired)?;
         let mut tx = self.uow.begin().await?;
         let result = async {
-            let viewer = self
-                .viewer()
-                .resolve(&mut *tx, Some(session), acting_customer_id)
-                .await?;
-            let customer_id = viewer.customer_id().ok_or(AppError::Forbidden)?;
+            let customer_id = self.own_customer_id(&mut *tx, session).await?;
             let payment = self
                 .payment
                 .find_by_no(&mut *tx, payment_no)
@@ -467,7 +472,6 @@ impl PaymentWorkflow {
     pub async fn sync(
         &self,
         session: Option<&SessionView>,
-        acting_customer_id: Option<CustomerId>,
         payment_no: &str,
         request_id: Option<&str>,
     ) -> Result<Value, AppError> {
@@ -476,11 +480,7 @@ impl PaymentWorkflow {
 
         let mut tx = self.uow.begin().await?;
         let payment = async {
-            let viewer = self
-                .viewer()
-                .resolve(&mut *tx, Some(session), acting_customer_id)
-                .await?;
-            let customer_id = viewer.customer_id().ok_or(AppError::Forbidden)?;
+            let customer_id = self.own_customer_id(&mut *tx, session).await?;
             let payment = self
                 .payment
                 .find_by_no(&mut *tx, payment_no)

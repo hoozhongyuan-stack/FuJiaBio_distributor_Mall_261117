@@ -62,6 +62,16 @@ pub struct UpdateMapBody {
     pub confirm: bool,
 }
 
+/// `GET /api/v1/shop-info`（公开店铺信息/客服配置，匿名只读，B-12）
+pub async fn public_shop_info(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
+    let body = state
+        .settings_admin_workflow()
+        .public_shop_info()
+        .await
+        .map_err(ApiError)?;
+    Ok(Json(body))
+}
+
 /// `GET /api/v1/admin/settings/shop?group=shop|trade|payment`
 pub async fn get_shop_settings(
     State(state): State<AppState>,

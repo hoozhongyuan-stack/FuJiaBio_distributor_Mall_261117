@@ -3,9 +3,9 @@
 //! 开启方式：
 //! ```bash
 //! B2B_TEST_DATABASE_URL='postgres://b2b_login:local_login@127.0.0.1:5432/b2b_dev' \
-//!   cargo test -p b2b-app --test m2_features -- --nocapture
+//!   cargo test -p b2b-app --test m2_features -- --include-ignored --nocapture
 //! ```
-//! 未设置时整条测试跳过（CI 的 sqlx job 会显式注入）。
+//! 必须设置 `B2B_TEST_DATABASE_URL`；未设置直接 panic（fail-closed，CI 的 sqlx job 会显式注入）。
 //!
 //! M2-00 只建立入口与 0004 基线证据，业务用例（U05/U06/U09/U23/U27/U33/U41–U70）
 //! 随切片 M2-02 起逐条补进本文件；此处先守住「迁移到位的结构事实」，
@@ -48,27 +48,23 @@ async fn lock_settings() -> tokio::sync::MutexGuard<'static, ()> {
         .await
 }
 
-fn database_url() -> Option<String> {
+fn database_url() -> String {
     match std::env::var("B2B_TEST_DATABASE_URL") {
-        Ok(url) if !url.trim().is_empty() => Some(url),
-        _ => {
-            eprintln!("跳过：未设置 B2B_TEST_DATABASE_URL");
-            None
-        }
+        Ok(url) if !url.trim().is_empty() => url,
+        _ => panic!("m2_features 必须设置 B2B_TEST_DATABASE_URL（fail-closed，不得静默跳过）"),
     }
 }
 
-async fn connect() -> Option<PgPool> {
-    let url = database_url()?;
-    Some(PgPool::connect(&url).await.expect("连接测试库"))
+async fn connect() -> PgPool {
+    let url = database_url();
+    PgPool::connect(&url).await.expect("连接测试库")
 }
 
 /// 0004 基线：报价版本列、在途支付唯一索引、多券表与通知表。
 #[tokio::test]
+#[ignore = "需要真库（B2B_TEST_DATABASE_URL）"]
 async fn m2_0004_baseline_schema_is_in_place() {
-    let Some(pool) = connect().await else {
-        return;
-    };
+    let pool = connect().await;
 
     let version_hash_type: Option<String> = sqlx::query_scalar(
         "SELECT data_type FROM information_schema.columns
@@ -409,10 +405,9 @@ fn detail_unit(detail: &Value, factor: i64) -> &Value {
 
 /// M2-02 购物车写入 + M2-03 报价单据化（U41/U42/U51/U52/U58）。
 #[tokio::test]
+#[ignore = "需要真库（B2B_TEST_DATABASE_URL）"]
 async fn m2_cart_and_quote() {
-    let Some(url) = database_url() else {
-        return;
-    };
+    let url = database_url();
     let _settings = lock_settings().await;
     let _ = tracing_subscriber::fmt()
         .with_max_level(tracing::Level::ERROR)
@@ -1108,6 +1103,507 @@ async fn m2_cart_and_quote() {
         "409 不带 details：{body}"
     );
 
+    // ---------- U58 代客写路径授权收口（第四轮复核） ----------
+    // 非归属业务员 / all+self 业务员 / 零权限 Staff 带代客头：加购、取价、报价、下单全部 403，
+    // 且购物车行 / 报价 / 订单 / 幂等键增量为 0；归属业务员（sales.edit + 本人客户）正向通过。
+    let allself_group = seed_group(
+        &pool,
+        &format!("M2-sales-allself-{run}"),
+        &["sales.edit", "customer.view", "order.view"],
+        "all",
+    )
+    .await;
+    sqlx::query("UPDATE permission_groups SET salesperson_scope = 'self' WHERE id = $1")
+        .bind(allself_group)
+        .execute(&pool)
+        .await
+        .expect("all+self 权限组");
+    let allself_login = format!("m2_sales_c_{run}");
+    seed_login(
+        &pool,
+        &format!("m2_sales_c_{run}"),
+        &format!("M2YWY3{run}"),
+        "salesperson",
+        &allself_login,
+        SALES_PASSWORD,
+        allself_group,
+    )
+    .await;
+    let zero_group = seed_group(&pool, &format!("M2-zero-{run}"), &[], "all").await;
+    let zero_login = format!("m2_zero_{run}");
+    let zero_identity = seed_login(
+        &pool,
+        &format!("m2_zero_{run}"),
+        &format!("M2ZERO{run}"),
+        "staff",
+        &zero_login,
+        SALES_PASSWORD,
+        zero_group,
+    )
+    .await;
+    let allself_token = staff_login(&router, &allself_login, SALES_PASSWORD).await;
+    let zero_token = staff_login(&router, &zero_login, SALES_PASSWORD).await;
+
+    let sku_for_stock: i64 = sqlx::query_scalar("SELECT sku_id FROM sku_units WHERE id = $1")
+        .bind(box_unit)
+        .fetch_one(&pool)
+        .await
+        .expect("读销售单位所属 SKU");
+    sqlx::query(
+        "INSERT INTO stock_balances (warehouse_id, sku_id, on_hand, reserved, cost_value)
+         VALUES ($1, $2, 100, 0, 100.0)
+         ON CONFLICT (warehouse_id, sku_id) DO UPDATE
+           SET on_hand = GREATEST(stock_balances.on_hand, 100),
+               cost_value = GREATEST(stock_balances.cost_value, 100.0)",
+    )
+    .bind(warehouse_id)
+    .bind(sku_for_stock)
+    .execute(&pool)
+    .await
+    .expect("确保代客正向下单库存");
+
+    let count_cart_lines = |pool: &PgPool, customer_id: i64| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query_scalar::<_, i64>(
+                "SELECT count(*) FROM cart_items ci
+                   JOIN carts ca ON ca.id = ci.cart_id
+                  WHERE ca.acting_customer_id = $1",
+            )
+            .bind(customer_id)
+            .fetch_one(&pool)
+            .await
+            .expect("统计代客购物车行")
+        }
+    };
+    let count_quotes = |pool: &PgPool, customer_id: i64| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query_scalar::<_, i64>("SELECT count(*) FROM quotes WHERE customer_id = $1")
+                .bind(customer_id)
+                .fetch_one(&pool)
+                .await
+                .expect("统计客户报价")
+        }
+    };
+    let count_orders = |pool: &PgPool, customer_id: i64| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query_scalar::<_, i64>("SELECT count(*) FROM orders WHERE customer_id = $1")
+                .bind(customer_id)
+                .fetch_one(&pool)
+                .await
+                .expect("统计客户订单")
+        }
+    };
+    let cart_before = count_cart_lines(&pool, customer_a).await;
+    let quotes_before = count_quotes(&pool, customer_a).await;
+    let orders_before = count_orders(&pool, customer_a).await;
+
+    let mut bad_keys = Vec::new();
+    for (label, token) in [
+        ("sales-b", &sales_b),
+        ("all-self", &allself_token),
+        ("zero-staff", &zero_token),
+    ] {
+        let (status, _, body) = call(
+            &router,
+            Method::POST,
+            "/api/v1/cart/items",
+            Some(token),
+            Some(customer_a),
+            Some(json!({"sku_unit_id": box_unit, "qty": 1})),
+        )
+        .await;
+        assert_eq!(
+            status,
+            StatusCode::FORBIDDEN,
+            "{label} 代客加购应 403：{body}"
+        );
+        let (status, _, body) = call(
+            &router,
+            Method::POST,
+            "/api/v1/pricing/quote",
+            Some(token),
+            Some(customer_a),
+            Some(json!({"items": [{"sku_unit_id": box_unit, "qty": 1}]})),
+        )
+        .await;
+        assert_eq!(
+            status,
+            StatusCode::FORBIDDEN,
+            "{label} 代客取价应 403：{body}"
+        );
+        let (status, _, body) = call(
+            &router,
+            Method::POST,
+            "/api/v1/quotes",
+            Some(token),
+            Some(customer_a),
+            Some(json!({
+                "warehouse_id": warehouse_id,
+                "items": [{"sku_unit_id": box_unit, "qty": 1}]
+            })),
+        )
+        .await;
+        assert_eq!(
+            status,
+            StatusCode::FORBIDDEN,
+            "{label} 代客报价应 403：{body}"
+        );
+        let key = format!("m2-assist-deny-{label}-{run}");
+        let (status, _, body) = call_with_idem(
+            &router,
+            "/api/v1/orders",
+            token,
+            Some(customer_a),
+            &key,
+            Some(json!({"quote_id": 1, "payment_method": "cod"})),
+        )
+        .await;
+        assert_eq!(
+            status,
+            StatusCode::FORBIDDEN,
+            "{label} 代客下单应 403：{body}"
+        );
+        bad_keys.push(key);
+    }
+
+    // 零权限 Staff 即使是客户归属人也不得代客写（缺现有权限码 sales.edit，不得绕开）。
+    sqlx::query("UPDATE customers SET salesperson_id = $1 WHERE id = $2")
+        .bind(zero_identity)
+        .bind(customer_a)
+        .execute(&pool)
+        .await
+        .expect("客户临时归属零权限员工");
+    let (status, _, body) = call(
+        &router,
+        Method::POST,
+        "/api/v1/cart/items",
+        Some(&zero_token),
+        Some(customer_a),
+        Some(json!({"sku_unit_id": box_unit, "qty": 1})),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::FORBIDDEN,
+        "零权限归属 Staff 代客加购也应 403：{body}"
+    );
+    let zero_owner_key = format!("m2-assist-deny-zero-owner-{run}");
+    let (status, _, body) = call_with_idem(
+        &router,
+        "/api/v1/orders",
+        &zero_token,
+        Some(customer_a),
+        &zero_owner_key,
+        Some(json!({"quote_id": 1, "payment_method": "cod"})),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::FORBIDDEN,
+        "零权限归属 Staff 代客下单也应 403：{body}"
+    );
+    bad_keys.push(zero_owner_key);
+    sqlx::query("UPDATE customers SET salesperson_id = $1 WHERE id = $2")
+        .bind(sales_a)
+        .bind(customer_a)
+        .execute(&pool)
+        .await
+        .expect("恢复客户归属 sales_a");
+
+    assert_eq!(
+        count_cart_lines(&pool, customer_a).await,
+        cart_before,
+        "越权代客不得新增购物车行"
+    );
+    assert_eq!(
+        count_quotes(&pool, customer_a).await,
+        quotes_before,
+        "越权代客不得新增报价"
+    );
+    assert_eq!(
+        count_orders(&pool, customer_a).await,
+        orders_before,
+        "越权代客不得新增订单"
+    );
+    for key in &bad_keys {
+        let count: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM idempotency_keys WHERE scope = 'order.submit' AND key = $1",
+        )
+        .bind(key)
+        .fetch_one(&pool)
+        .await
+        .expect("统计越权下单幂等键");
+        assert_eq!(count, 0, "越权下单不得占幂等键 {key}");
+    }
+
+    // 归属业务员 A 正向：加购 / 报价 / 下单全链路通过。
+    let self_address = call(
+        &router,
+        Method::POST,
+        "/api/v1/customers/me/addresses",
+        Some(&token_a),
+        None,
+        Some(json!({
+            "receiver": "甲老板",
+            "phone": phone_a,
+            "province": "上海市",
+            "city": "上海市",
+            "district": "浦东新区",
+            "detail": "M2 代客路 1 号",
+            "is_default": true
+        })),
+    )
+    .await;
+    assert_eq!(
+        self_address.0,
+        StatusCode::OK,
+        "种客户地址失败：{}",
+        self_address.2
+    );
+    let self_address_id = self_address.2["address_id"].as_i64().expect("address_id");
+    let (status, _, cart_ok) = call(
+        &router,
+        Method::POST,
+        "/api/v1/cart/items",
+        Some(&sales_a_token),
+        Some(customer_a),
+        Some(json!({"sku_unit_id": box_unit, "qty": 1})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "归属业务员代客加购失败：{cart_ok}");
+    assert!(
+        !cart_ok["items"].as_array().expect("items").is_empty(),
+        "代客加购应写入目标客户的车：{cart_ok}"
+    );
+    let (status, _, quote_ok) = call(
+        &router,
+        Method::POST,
+        "/api/v1/quotes",
+        Some(&sales_a_token),
+        Some(customer_a),
+        Some(json!({
+            "warehouse_id": warehouse_id,
+            "address_id": self_address_id,
+            "items": [{"sku_unit_id": box_unit, "qty": 2}],
+            "expected_slot": "am"
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "归属业务员代客报价失败：{quote_ok}");
+    let quote_ok_id = quote_ok["quote_id"].as_i64().expect("quote_id");
+    let quote_ok_version = quote_ok["quote_version"]
+        .as_str()
+        .expect("version")
+        .to_owned();
+    let (status, _, order_ok) = call_with_idem(
+        &router,
+        "/api/v1/orders",
+        &sales_a_token,
+        Some(customer_a),
+        &format!("m2-assist-ok-{run}"),
+        Some(json!({
+            "quote_id": quote_ok_id,
+            "payment_method": "cod",
+            "quote_version": quote_ok_version,
+            "expected_slot": "am"
+        })),
+    )
+    .await;
+    assert!(
+        status == StatusCode::CREATED || status == StatusCode::OK,
+        "归属业务员代客下单失败：{order_ok}"
+    );
+    assert!(
+        order_ok["order_no"].is_string(),
+        "归属业务员代客下单应返回订单号：{order_ok}"
+    );
+    assert_eq!(
+        count_cart_lines(&pool, customer_a).await,
+        cart_before + 1,
+        "归属业务员代客应新增 1 条购物车行"
+    );
+    assert_eq!(
+        count_quotes(&pool, customer_a).await,
+        quotes_before + 1,
+        "归属业务员代客应新增 1 张报价"
+    );
+    assert_eq!(
+        count_orders(&pool, customer_a).await,
+        orders_before + 1,
+        "归属业务员代客应新增 1 张订单"
+    );
+
+    // 客户本人不受影响：自己的购物车与取价仍可用。
+    let (status, _, self_cart) = call(
+        &router,
+        Method::GET,
+        "/api/v1/cart",
+        Some(&token_a),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "客户本人读车失败：{self_cart}");
+    let (status, _, self_quote) = call(
+        &router,
+        Method::POST,
+        "/api/v1/pricing/quote",
+        Some(&token_a),
+        None,
+        Some(json!({"items": [{"sku_unit_id": box_unit, "qty": 1}]})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "客户本人取价失败：{self_quote}");
+
+    // ---------- /admin/orders 分页参数：非整数/重复键 JSON 422；越界夹紧 200 ----------
+    for (raw_query, field) in [
+        ("page=abc", "page"),
+        ("page=", "page"),
+        ("page=%201", "page"),
+        ("page_size=abc", "page_size"),
+        ("page=1&page=2", "page"),
+        ("page_size=1&page_size=2", "page_size"),
+    ] {
+        let (status, _, body) = call(
+            &router,
+            Method::GET,
+            &format!("/api/v1/admin/orders?{raw_query}"),
+            Some(&admin),
+            None,
+            None,
+        )
+        .await;
+        assert_eq!(
+            status,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "/admin/orders?{raw_query} 应为 JSON 422：{body}"
+        );
+        assert_eq!(body["code"].as_str(), Some("VALIDATION_FAILED"), "{body}");
+        assert_eq!(
+            body["details"][0]["field"].as_str(),
+            Some(field),
+            "/admin/orders?{raw_query} 字段定位：{body}"
+        );
+        assert!(
+            body.get("request_id").is_some(),
+            "必须为统一错误信封：{body}"
+        );
+    }
+    let (status, _, clamped) = call(
+        &router,
+        Method::GET,
+        "/api/v1/admin/orders?page=0&page_size=999",
+        Some(&admin),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "越界分页应夹紧为 200：{clamped}");
+    assert_eq!(clamped["page"]["page"], 1);
+    assert_eq!(clamped["page"]["page_size"], 50);
+
+    // ---------- /admin/orders status / placed_from / placed_to 过滤（手工解析与 serde 同行为） ----------
+    let filter_order_no = order_ok["order_no"].as_str().expect("订单号");
+    let filter_status = order_ok["status"].as_str().expect("订单状态");
+    let now = Utc::now();
+    let next_day = (now + chrono::Duration::days(1))
+        .format("%Y-%m-%dT%H:%M:%SZ")
+        .to_string();
+    let prev_day = (now - chrono::Duration::days(1))
+        .format("%Y-%m-%dT%H:%M:%SZ")
+        .to_string();
+    let future_day = (now + chrono::Duration::days(3))
+        .format("%Y-%m-%dT%H:%M:%SZ")
+        .to_string();
+    let past_day = (now - chrono::Duration::days(3))
+        .format("%Y-%m-%dT%H:%M:%SZ")
+        .to_string();
+
+    // 合法值命中：status、placed_from/placed_to、与 order_no 叠加。
+    for raw_query in [
+        format!("order_no={filter_order_no}&status={filter_status}"),
+        format!("order_no={filter_order_no}&placed_from={prev_day}&placed_to={next_day}"),
+        format!(
+            "order_no={filter_order_no}&status={filter_status}&placed_from={prev_day}&placed_to={next_day}"
+        ),
+    ] {
+        let (status, _, body) = call(
+            &router,
+            Method::GET,
+            &format!("/api/v1/admin/orders?{raw_query}"),
+            Some(&admin),
+            None,
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "合法过滤应 200：{raw_query} {body}");
+        assert_eq!(
+            body["page"]["total"], 1,
+            "合法过滤应命中：{raw_query} {body}"
+        );
+        assert_eq!(body["items"][0]["order_no"], filter_order_no);
+    }
+    // 无匹配为空：错误状态 / 未来起点 / 过去终点 / 叠加后无匹配。
+    for raw_query in [
+        format!("order_no={filter_order_no}&status=cancelled"),
+        format!("order_no={filter_order_no}&placed_from={future_day}"),
+        format!("order_no={filter_order_no}&placed_to={past_day}"),
+        format!(
+            "order_no={filter_order_no}&status=cancelled&placed_from={prev_day}&placed_to={next_day}"
+        ),
+    ] {
+        let (status, _, body) = call(
+            &router,
+            Method::GET,
+            &format!("/api/v1/admin/orders?{raw_query}"),
+            Some(&admin),
+            None,
+            None,
+        )
+        .await;
+        assert_eq!(
+            status,
+            StatusCode::OK,
+            "无匹配过滤应 200：{raw_query} {body}"
+        );
+        assert_eq!(body["page"]["total"], 0, "无匹配应为空：{raw_query} {body}");
+    }
+    // 任意 status 字符串按过滤值处理（与旧 serde 一致，不 422）。
+    let (status, _, unknown_status) = call(
+        &router,
+        Method::GET,
+        &format!("/api/v1/admin/orders?order_no={filter_order_no}&status=not_a_real_status"),
+        Some(&admin),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "未知 status 按过滤无匹配：{unknown_status}"
+    );
+    assert_eq!(unknown_status["page"]["total"], 0);
+    // 非法时间格式：统一 JSON 422 字段定位。
+    let (status, _, bad_date) = call(
+        &router,
+        Method::GET,
+        "/api/v1/admin/orders?placed_from=not-a-date",
+        Some(&admin),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{bad_date}");
+    assert_eq!(bad_date["code"].as_str(), Some("VALIDATION_FAILED"));
+    assert_eq!(
+        bad_date["details"][0]["field"].as_str(),
+        Some("placed_from")
+    );
+
     pool.close().await;
 }
 
@@ -1123,10 +1619,9 @@ const ORDER_PASSWORD: &str = "M3-order-pass";
 /// U52（过期 → `QUOTE_EXPIRED`）、U63（同键并发只出一单）、U65（同键不同参 409）、
 /// U67（`order_coupons` 落库与 `sort_no`）。
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "需要真库（B2B_TEST_DATABASE_URL）"]
 async fn m2_submit_order() {
-    let Some(url) = database_url() else {
-        return;
-    };
+    let url = database_url();
     let _settings = lock_settings().await;
     let _ = tracing_subscriber::fmt()
         .with_max_level(tracing::Level::ERROR)

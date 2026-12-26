@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 use b2b_core::{AppError, CustomerId, TransactionHandle};
-use b2b_modules::{CustomerFacade, CustomerScope, IdentityKind, SessionView};
+use b2b_modules::{CustomerFacade, IdentityKind, SessionView};
 
 /// 价格受众。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -116,6 +116,12 @@ impl ViewerResolver {
             });
         };
 
+        // 代客（含价格受众/写路径）以现有权限码 `sales.edit` 表达（M2 §4.2：S = sales.edit + 本人客户范围）；
+        // 不新增权限码。零权限员工即便带代客头也一律 403。
+        if !session.group.has_permission("sales.edit") {
+            return Err(AppError::Forbidden);
+        }
+
         let profile = self
             .customer
             .find_by_id(tx, customer_id)
@@ -126,10 +132,9 @@ impl ViewerResolver {
             return Err(AppError::CustomerDisabled);
         }
 
-        // 数据范围「本人客户」时，代客必须归属当前身份（§4.3、U02）。
-        if session.group.data.customer_scope == CustomerScope::Own
-            && profile.salesperson_id != Some(session.session.identity_id)
-        {
+        // 代客必须归属当前业务员身份：与 `customer_scope` 取值无关（own/all 均不放宽），
+        // 并叠加 `salesperson_scope`（self/assigned/all 都不豁免归属校验）。
+        if profile.salesperson_id != Some(session.session.identity_id) {
             return Err(AppError::Forbidden);
         }
 

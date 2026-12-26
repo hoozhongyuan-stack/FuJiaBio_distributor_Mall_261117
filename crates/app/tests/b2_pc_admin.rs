@@ -37,10 +37,13 @@ fn database_url() -> String {
 }
 
 fn run_suffix() -> String {
-    std::time::SystemTime::now()
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map(|duration| duration.as_nanos().to_string())
-        .unwrap_or_else(|_| "0".to_owned())
+        .map(|duration| duration.as_nanos())
+        .unwrap_or(0);
+    format!("{nanos}{}", SEQ.fetch_add(1, Ordering::Relaxed))
 }
 
 fn chrome_bin() -> String {

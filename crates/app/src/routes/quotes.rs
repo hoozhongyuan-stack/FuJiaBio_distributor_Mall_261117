@@ -112,12 +112,11 @@ pub async fn create(
 pub async fn get(
     State(state): State<AppState>,
     OptionalSession(session): OptionalSession,
-    ActingCustomer(acting): ActingCustomer,
     Path(quote_id): Path<i64>,
 ) -> Result<Json<QuoteResponse>, ApiError> {
     let quote = state
         .quote_workflow()
-        .get(session.as_ref(), acting, QuoteId::new(quote_id))
+        .get(session.as_ref(), QuoteId::new(quote_id))
         .await
         .map_err(ApiError)?;
     Ok(Json(quote_response(quote)))

@@ -70,6 +70,8 @@ pub struct InvoiceApplicationRecord {
     /// 数据范围事实（来自订单/客户）。
     pub warehouse_id: WarehouseId,
     pub customer_salesperson_id: Option<IdentityId>,
+    /// 订单归属业务员快照（`salesperson_scope` 判定用）。
+    pub order_salesperson_id: Option<IdentityId>,
     pub order_placed_at: DateTime<Utc>,
 }
 
@@ -102,6 +104,8 @@ pub struct InvoiceRecord {
     pub file_version: i32,
     pub warehouse_id: WarehouseId,
     pub customer_salesperson_id: Option<IdentityId>,
+    /// 订单归属业务员快照（`salesperson_scope` 判定用）。
+    pub order_salesperson_id: Option<IdentityId>,
     pub order_placed_at: DateTime<Utc>,
     pub red_flushes: Vec<InvoiceRedFlushRecord>,
 }
@@ -168,10 +172,16 @@ pub struct FileAuthRecord {
     pub invoice_id: Option<i64>,
     pub invoice_customer_id: Option<CustomerId>,
     pub invoice_warehouse_id: Option<WarehouseId>,
+    /// 客户当前归属业务员（`customer_scope=own` 判定）。
+    pub invoice_customer_salesperson_id: Option<IdentityId>,
+    /// 订单归属快照业务员（`salesperson_scope=self/assigned` 判定）。
     pub invoice_salesperson_id: Option<IdentityId>,
     pub invoice_placed_at: Option<DateTime<Utc>>,
     pub after_sale_customer_id: Option<CustomerId>,
     pub after_sale_warehouse_id: Option<WarehouseId>,
+    /// 客户当前归属业务员（`customer_scope=own` 判定）。
+    pub after_sale_customer_salesperson_id: Option<IdentityId>,
+    /// 订单归属快照业务员（`salesperson_scope=self/assigned` 判定）。
     pub after_sale_salesperson_id: Option<IdentityId>,
     pub after_sale_placed_at: Option<DateTime<Utc>>,
     /// M5-04：导出产物归属（`export_jobs.file_id`），仅任务创建人且具 `export.execute` 可下载。
@@ -273,12 +283,40 @@ pub trait InvoiceRepository: Send + Sync + std::fmt::Debug {
         &'a self,
         _tx: &'a mut dyn TransactionHandle,
         _customer_id: CustomerId,
+        _status: Option<&'a str>,
+        _order_no: Option<&'a str>,
         _page: i64,
         _page_size: i64,
     ) -> BoxFuture<'a, Result<(Vec<InvoiceApplicationRecord>, i64), AppError>> {
         Box::pin(async {
             Err(AppError::NotImplemented(
                 "invoice::list_applications_customer",
+            ))
+        })
+    }
+
+    /// 订单最新一张发票申请（订单详情摘要用；无申请返回 `None`）。
+    fn find_latest_application_by_order<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _order_no: &'a str,
+    ) -> BoxFuture<'a, Result<Option<InvoiceApplicationRecord>, AppError>> {
+        Box::pin(async {
+            Err(AppError::NotImplemented(
+                "invoice::find_latest_application_by_order",
+            ))
+        })
+    }
+
+    /// 某发票申请对应的最新发票（订单详情摘要用；未开票返回 `None`）。
+    fn find_latest_invoice_by_application<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _application_id: i64,
+    ) -> BoxFuture<'a, Result<Option<InvoiceRecord>, AppError>> {
+        Box::pin(async {
+            Err(AppError::NotImplemented(
+                "invoice::find_latest_invoice_by_application",
             ))
         })
     }
@@ -595,15 +633,38 @@ impl InvoiceFacade {
         self.repo.lock_application_by_no(tx, application_no).await
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub async fn list_applications_customer(
         &self,
         tx: &mut dyn TransactionHandle,
         customer_id: CustomerId,
+        status: Option<&str>,
+        order_no: Option<&str>,
         page: i64,
         page_size: i64,
     ) -> Result<(Vec<InvoiceApplicationRecord>, i64), AppError> {
         self.repo
-            .list_applications_customer(tx, customer_id, page, page_size)
+            .list_applications_customer(tx, customer_id, status, order_no, page, page_size)
+            .await
+    }
+
+    pub async fn find_latest_application_by_order(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        order_no: &str,
+    ) -> Result<Option<InvoiceApplicationRecord>, AppError> {
+        self.repo
+            .find_latest_application_by_order(tx, order_no)
+            .await
+    }
+
+    pub async fn find_latest_invoice_by_application(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        application_id: i64,
+    ) -> Result<Option<InvoiceRecord>, AppError> {
+        self.repo
+            .find_latest_invoice_by_application(tx, application_id)
             .await
     }
 
