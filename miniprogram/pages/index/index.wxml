@@ -175,7 +175,7 @@
         <view class="entry-icon">券</view>
         <view class="entry-name">领券中心</view>
       </view>
-      <view class="entry" bindtap="onComingSoon">
+      <view class="entry" bindtap="goFrequent">
         <view class="entry-icon">常</view>
         <view class="entry-name">常购清单</view>
       </view>

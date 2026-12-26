@@ -5,12 +5,20 @@
  * 页面不存在/已下线/草稿（404）时降级为默认空页。
  */
 
-import { downloadPublicImage, fetchPublishedPage } from '../../../utils/api'
-import { buildRenderBlocks, hydrateBlockImages, RenderBlock } from '../../../utils/marketing'
+import { addCartItem, downloadPublicImage, fetchProducts, fetchPublishedPage } from '../../../utils/api'
+import {
+  buildRenderBlocks,
+  hydrateBlockImages,
+  hydrateProductGridImages,
+  ProductGridCard,
+  RenderBlock,
+  resolveProductGrids,
+} from '../../../utils/marketing'
 import { getReduceMotion } from '../../../utils/reduceMotion'
 import { describeError, isApiError } from '../../../utils/request'
 import { hasToken } from '../../../utils/session'
 import { skeletonGateFor, SkeletonHostPage } from '../../../utils/skeleton'
+import { setCartBadge } from '../../../utils/tabbar'
 
 Page({
   data: {
@@ -25,6 +33,7 @@ Page({
     title: '',
     versionNo: 0,
     blocks: [] as RenderBlock[],
+    addingProductId: 0,
     reduceMotion: false,
     skeletonState: 'loading',
     skeletonSlow: false,
@@ -92,7 +101,15 @@ Page({
     try {
       const page = await fetchPublishedPage(slug)
       if (showSkeleton && gate.isTimedOut()) return
-      const blocks = await hydrateBlockImages(buildRenderBlocks(page.components), downloadPublicImage)
+      // `/pages/{slug}` 只回装修配置；product_grid.ref_ids 再经 `/products?ids=` 按会话批量取商品卡。
+      const resolvedBlocks = await resolveProductGrids(
+        buildRenderBlocks(page.components),
+        async (ids) => (await fetchProducts({ ids })).items,
+      )
+      if (showSkeleton && gate.isTimedOut()) return
+      const imageBlocks = await hydrateBlockImages(resolvedBlocks, downloadPublicImage)
+      if (showSkeleton && gate.isTimedOut()) return
+      const blocks = await hydrateProductGridImages(imageBlocks, downloadPublicImage, hasToken())
       if (showSkeleton && gate.isTimedOut()) return
       this.setData({
         loading: false,
@@ -159,6 +176,45 @@ Page({
 
   retry() {
     if (this.data.slug !== '') void this.load(this.data.slug)
+  },
+
+  /** 商品网格卡：点击跳商品详情。 */
+  onProductTap(event: { currentTarget: { dataset: { id?: number } } }) {
+    const id = Number(event.currentTarget.dataset.id)
+    if (!Number.isInteger(id) || id <= 0) return
+    wx.navigateTo({ url: `/pages/product/detail/index?productId=${id}` })
+  },
+
+  /** 商品网格卡快捷加购：按后端返回的默认销售单位与起订量加入购物车。 */
+  async onAddProduct(event: { currentTarget: { dataset: { id?: number } } }) {
+    const id = Number(event.currentTarget.dataset.id)
+    if (!Number.isInteger(id) || id <= 0 || this.data.addingProductId !== 0) return
+    const product = this.findGridProduct(id)
+    if (product === undefined) return
+    if (!product.can_add_to_cart || product.sku_unit_id === null) {
+      wx.showToast({ title: '该商品暂不可加购', icon: 'none' })
+      return
+    }
+    this.setData({ addingProductId: id })
+    try {
+      const cart = await addCartItem(product.sku_unit_id, product.min_order_qty)
+      const count = cart.items.reduce((sum, item) => sum + item.qty, 0)
+      setCartBadge(count)
+      wx.showToast({ title: '已加入购物车', icon: 'success' })
+    } catch (error) {
+      wx.showToast({ title: describeError(error).message, icon: 'none' })
+    } finally {
+      this.setData({ addingProductId: 0 })
+    }
+  },
+
+  findGridProduct(productId: number): ProductGridCard | undefined {
+    for (const block of this.data.blocks) {
+      for (const product of block.products ?? []) {
+        if (product.product_id === productId) return product
+      }
+    }
+    return undefined
   },
 
   goLogin() {

@@ -14,6 +14,7 @@
     "pages/order/detail/index",
     "pages/coupon/list/index",
     "pages/coupon/center/index",
+    "pages/frequent/index",
     "pages/invoice/list/index",
     "pages/marketing/home/index",
     "pages/marketing/page/index",

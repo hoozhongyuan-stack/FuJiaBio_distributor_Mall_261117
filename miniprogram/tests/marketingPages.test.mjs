@@ -170,6 +170,8 @@ test('营销纯逻辑：微页面渲染块排序、sanitize 与图片去重', ()
     'banner',
   ])
   assert.equal(blocks[0].columns, null, 'columns 超出 1..6 应丢弃')
+  assert.deepEqual(blocks[0].product_ids, [5], 'product_grid 保留 ref_ids 供 /products?ids= 批量解析')
+  assert.deepEqual(blocks[0].products, [])
   assert.deepEqual([...blocks[1].image_file_ids], [21, 22])
   assert.equal(blocks[1].text, 'x说明')
   assert.equal(blocks[2].text, '加粗\n第二行')

@@ -329,8 +329,8 @@ test('V2-B-04 路由：首页与我的入口无死链，Tab 页用 switchTab', (
   assert.equal(wxState.switchTab.at(-1).url, '/pages/category/index')
   indexPage.goCouponCenter()
   indexPage.goOrders()
-  indexPage.onComingSoon()
-  assert.match(wxState.toast.at(-1).title, /常购清单/)
+  indexPage.goFrequent()
+  assert.equal(wxState.navigateTo.at(-1).url, '/pages/frequent/index')
   indexPage.goSalesman()
   indexPage.goDelivery()
   for (const call of wxState.navigateTo) {

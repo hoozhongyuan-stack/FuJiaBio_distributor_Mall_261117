@@ -1,0 +1,173 @@
+.frequent-page {
+  padding-bottom: calc(var(--layout-page-gutter) + env(safe-area-inset-bottom));
+}
+
+.frequent-head {
+  align-items: flex-end;
+  margin-bottom: var(--space-2);
+}
+
+.frequent-title {
+  margin-bottom: 0;
+}
+
+.frequent-cart {
+  min-height: var(--layout-tap-target-min);
+  display: flex;
+  align-items: center;
+  padding-left: 16rpx;
+  color: var(--color-text-link);
+  font-size: var(--font-caption-size);
+  line-height: var(--font-caption-line-height);
+}
+
+.frequent-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16rpx;
+  margin-bottom: var(--layout-section-gap);
+}
+
+.frequent-card {
+  min-width: 0;
+  background: var(--color-bg-card);
+  border-radius: var(--radius-card);
+  padding: 20rpx;
+  box-sizing: border-box;
+}
+
+.frequent-cover {
+  width: 100%;
+  height: 220rpx;
+  border-radius: var(--radius-input);
+  background: var(--color-bg-inset);
+}
+
+.frequent-cover--empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--empty-icon-color);
+  font-size: 48rpx;
+  font-weight: var(--font-weight-medium);
+}
+
+.frequent-name {
+  margin-top: 12rpx;
+  font-size: var(--font-body-size);
+  line-height: var(--font-body-line-height);
+  font-weight: var(--font-body-strong-weight);
+  color: var(--color-text-primary);
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+
+.frequent-spec {
+  margin-top: 4rpx;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.frequent-meta {
+  margin-top: 4rpx;
+  font-size: var(--font-micro-size);
+  line-height: var(--font-micro-line-height);
+}
+
+.frequent-foot {
+  margin-top: 12rpx;
+  align-items: flex-end;
+  gap: 8rpx;
+}
+
+.frequent-price {
+  min-width: 0;
+  font-size: var(--font-body-strong-size);
+  line-height: var(--font-body-strong-line-height);
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text-primary);
+}
+
+.frequent-add {
+  position: relative;
+  width: 56rpx;
+  height: 56rpx;
+  flex: none;
+  border-radius: var(--radius-pill);
+  background: var(--color-action-primary-bg);
+  color: var(--color-action-primary-text);
+  font-size: var(--font-section-title-size);
+  line-height: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.frequent-add--disabled {
+  background: var(--color-action-disabled-bg);
+  color: var(--color-action-disabled-text);
+}
+
+/* 热区 ≥88rpx（视觉圆钮仍 56rpx） */
+.frequent-add::after {
+  content: '';
+  position: absolute;
+  left: -16rpx;
+  right: -16rpx;
+  top: -16rpx;
+  bottom: -16rpx;
+}
+
+.frequent-tip {
+  text-align: center;
+  padding: 16rpx 0;
+}
+
+.load-error-detail {
+  margin-top: var(--space-2);
+  word-break: break-all;
+}
+
+/* 骨架与真实商品卡同构 */
+.sk-line-wrap {
+  display: flex;
+  align-items: center;
+}
+
+.sk-cover {
+  width: 100%;
+  height: 220rpx;
+}
+
+.sk-name {
+  height: 42rpx;
+  margin-top: 12rpx;
+}
+
+.sk-name-bar {
+  width: 76%;
+  height: 28rpx;
+}
+
+.sk-spec {
+  height: 34rpx;
+  margin-top: 4rpx;
+}
+
+.sk-spec-bar {
+  width: 56%;
+  height: 24rpx;
+}
+
+.sk-price {
+  height: 42rpx;
+  margin-top: 12rpx;
+}
+
+.sk-price-bar {
+  width: 48%;
+  height: 28rpx;
+}

@@ -1,0 +1,114 @@
+<view class="page-plain frequent-page {{reduceMotion ? 'reduce-motion' : ''}}">
+  <!-- E4：游客态（端点仅客户本人可读，无 token 零请求） -->
+  <view class="empty empty--inline" wx:if="{{guest}}">
+    <view class="empty__icon empty-glyph">常</view>
+    <view class="empty__title">登录后查看常购清单</view>
+    <view class="empty__desc">常购清单按您的历史订单整理，仅对已登录客户开放</view>
+    <view class="empty__action" bindtap="goLogin">立即登录</view>
+    <view class="empty__link" bindtap="goCategory">先逛逛分类</view>
+  </view>
+
+  <!-- 首屏骨架：2 列商品卡（封面块 + 名称/规格/价格条） -->
+  <view
+    class="skeleton-host {{skeletonState === 'loading' ? 'skeleton-host--loading' : ''}} {{skeletonState === 'exiting' ? 'skeleton-host--exiting' : ''}}"
+    wx:elif="{{!loaded && !forbidden && !timedOut && !errorMessage && skeletonState !== 'done'}}"
+    data-skeleton-slow="{{skeletonSlow}}"
+  >
+    <view class="frequent-grid">
+      <view class="frequent-card" wx:for="{{[1, 2, 3, 4]}}" wx:key="*this">
+        <view class="skeleton skeleton--block sk-cover"></view>
+        <view class="sk-line-wrap sk-name"><view class="skeleton sk-name-bar"></view></view>
+        <view class="sk-line-wrap sk-spec"><view class="skeleton sk-spec-bar"></view></view>
+        <view class="sk-line-wrap sk-price"><view class="skeleton sk-price-bar"></view></view>
+      </view>
+    </view>
+  </view>
+
+  <!-- E6：加载失败 / 8s 超时 -->
+  <view
+    class="empty"
+    wx:elif="{{!loaded && !forbidden && (timedOut || (errorMessage && errorKind !== 'offline'))}}"
+  >
+    <view class="empty__icon empty-glyph">!</view>
+    <view class="empty__title">内容没加载出来</view>
+    <view class="empty__desc">网络正常时重试一次通常能恢复</view>
+    <view class="empty__action" bindtap="retry">重新加载</view>
+    <view class="muted load-error-detail" wx:if="{{errorMessage}}">{{errorMessage}}</view>
+    <view class="empty__link" wx:if="{{requestId}}" bindtap="copyRequestId">复制 request_id：{{requestId}}</view>
+  </view>
+
+  <!-- E7：网络断开（顶部条 + 单动作空态） -->
+  <block wx:elif="{{!loaded && !forbidden && errorKind === 'offline'}}">
+    <view class="notice-bar">
+      <view class="notice-bar__text">网络已断开</view>
+    </view>
+    <view class="empty">
+      <view class="empty__icon empty-glyph">!</view>
+      <view class="empty__title">网络已断开</view>
+      <view class="empty__desc">检查网络后下拉刷新，已加载的内容仍可查看</view>
+      <view class="empty__action" bindtap="retry">重新加载</view>
+    </view>
+  </block>
+
+  <!-- E3：非客户身份 / 无权限 -->
+  <view class="empty" wx:elif="{{forbidden}}">
+    <view class="empty__icon empty-glyph">常</view>
+    <view class="empty__title">当前身份不能查看常购清单</view>
+    <view class="empty__desc">常购清单仅对客户账号开放，请切换客户账号后重试</view>
+    <view class="empty__action" bindtap="goHome">回到首页</view>
+  </view>
+
+  <!-- E1：还没有常购商品 -->
+  <view class="empty" wx:elif="{{loaded && items.length === 0}}">
+    <view class="empty__icon empty-glyph">常</view>
+    <view class="empty__title">还没有常购商品</view>
+    <view class="empty__desc">完成订单后，常买商品会显示在这里</view>
+    <view class="empty__action" bindtap="goCategory">去下单</view>
+  </view>
+
+  <block wx:elif="{{loaded}}">
+    <!-- 有内容时静默刷新失败：保留列表 + 顶部提示条 -->
+    <view class="notice-bar" wx:if="{{errorMessage}}">
+      <view class="notice-bar__text">{{errorKind === 'offline' ? '网络已断开，已加载的内容仍可查看' : '刷新失败：' + errorMessage}}</view>
+      <view class="notice-bar__action" bindtap="retry">重试</view>
+    </view>
+
+    <view class="row frequent-head">
+      <view class="col">
+        <view class="card-title frequent-title">常购清单</view>
+        <view class="muted">近 {{windowDays}} 天有效订单汇总 · 共 {{total}} 项</view>
+      </view>
+      <view class="frequent-cart" bindtap="goCart">购物车{{cartCount > 0 ? ' · ' + cartCount + ' 件' : ''}} ›</view>
+    </view>
+
+    <view class="frequent-grid">
+      <view
+        class="frequent-card"
+        wx:for="{{items}}"
+        wx:key="sku_unit_id"
+        data-id="{{item.product_id}}"
+        bindtap="onProductTap"
+      >
+        <image wx:if="{{item.cover_url}}" class="frequent-cover" src="{{item.cover_url}}" mode="aspectFill" />
+        <view wx:else class="frequent-cover frequent-cover--empty">常</view>
+        <view class="frequent-name">{{item.name}}</view>
+        <view class="muted frequent-spec" wx:if="{{item.spec_text}}">{{item.spec_text}}</view>
+        <view class="muted frequent-meta">已购 {{item.order_count}} 单 · 累计 {{item.total_qty}}{{item.unit_name}}</view>
+        <view class="muted frequent-meta">最近 {{item.last_ordered_text}}</view>
+        <view class="row frequent-foot">
+          <view class="frequent-price num">{{item.price_text}}</view>
+          <view
+            class="frequent-add {{addingSkuUnitId === item.sku_unit_id ? 'frequent-add--disabled' : ''}}"
+            wx:if="{{item.can_add_to_cart}}"
+            data-sku-unit-id="{{item.sku_unit_id}}"
+            catchtap="onAdd"
+          >+</view>
+        </view>
+      </view>
+    </view>
+
+    <view class="muted frequent-tip" wx:if="{{finished && items.length >= total}}">没有更多了</view>
+    <view class="muted frequent-tip" wx:elif="{{loadingMore}}">正在加载更多…</view>
+    <view class="muted frequent-tip" wx:else>上拉加载更多</view>
+  </block>
+</view>
