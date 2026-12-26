@@ -1367,7 +1367,7 @@ async fn m2_cart_and_quote() {
         Some(customer_a),
         Some(json!({
             "warehouse_id": warehouse_id,
-            "items": [{"sku_unit_id": box_unit, "qty": 1}],
+            "items": [{"sku_unit_id": box_unit, "qty": 2}],
             "expected_slot": "am"
         })),
     )
