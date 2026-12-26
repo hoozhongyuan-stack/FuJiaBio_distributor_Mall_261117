@@ -2335,3 +2335,54 @@ test('MP-B2 静态：路由/定位权限、骨架/空态/错误/无权限锚点�
     assert.ok(!wxss.includes('text-overflow: ellipsis'), `${rel} 指标金额不得省略`)
   }
 })
+
+test('order/result：业务员代客结算隐藏去支付并提示，客户本人不受影响', async (t) => {
+  setupTimers(t)
+  resetWx()
+  const staff = loadPage(
+    'pages/order/result/index.ts',
+    {
+      fetchOrder: async () =>
+        makeOrder({
+          status: 'pending_payment',
+          customer_status: 'pending_payment',
+          payment_method: 'online',
+        }),
+      createPayment: async () => {
+        throw new Error('员工不得代付')
+      },
+    },
+    { kind: 'salesperson', acting: 5 },
+  )
+  staff.page.onLoad({ orderNo: 'SO-2026-0001' })
+  await settle(t)
+  assert.equal(staff.page.data.staffViewer, true)
+  assert.equal(staff.page.data.canPay, false, '员工代客不得展示可支付')
+  assert.match(staff.page.data.payDisabledHint, /客户本人/)
+  await staff.page.onPay()
+  assert.equal(staff.calls.createPayment || 0, 0, '员工不得调用发起支付')
+  assert.match(wxState.toast.at(-1).title, /客户本人/)
+  const wxml = readFileSync(path.join(ROOT, 'pages/order/result/index.wxml'), 'utf8')
+  assert.ok(wxml.includes('canPay && !staffViewer'))
+  assert.ok(wxml.includes('payDisabledHint'))
+
+  resetWx()
+  const customer = loadPage(
+    'pages/order/result/index.ts',
+    {
+      fetchOrder: async () =>
+        makeOrder({
+          status: 'pending_payment',
+          customer_status: 'pending_payment',
+          payment_method: 'online',
+        }),
+      createPayment: async () => ({ prepay: null, payment: null }),
+    },
+    { kind: 'customer' },
+  )
+  customer.page.onLoad({ orderNo: 'SO-2026-0001' })
+  await settle(t)
+  assert.equal(customer.page.data.staffViewer, false)
+  assert.equal(customer.page.data.canPay, true, '客户本人在线待付款仍可支付')
+  assert.equal(customer.page.data.payDisabledHint, '')
+})

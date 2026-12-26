@@ -162,6 +162,8 @@ pub struct AfterSaleAdminFilter {
     pub scope_warehouse_ids: Option<Vec<i64>>,
     /// 客户归属业务员（`customer_scope=own` 收敛为本人）。
     pub owner_salesperson: Option<i64>,
+    /// 订单归属快照业务员（`salesperson_scope=self/assigned` 收敛为本人；NULL 快照排除）。
+    pub order_salesperson: Option<i64>,
     /// 下单时间下限（近 N 月）。
     pub placed_after: Option<DateTime<Utc>>,
     pub page: i64,

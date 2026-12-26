@@ -387,13 +387,10 @@ async fn staff_login(router: &Router, login_name: &str) -> String {
     body["token"].as_str().expect("token").to_owned()
 }
 
-async fn fixture(tag: &str) -> Option<Fixture> {
+async fn fixture(tag: &str) -> Fixture {
     let url = match std::env::var("B2B_TEST_DATABASE_URL") {
         Ok(url) if !url.trim().is_empty() => url,
-        _ => {
-            eprintln!("跳过：未设置 B2B_TEST_DATABASE_URL");
-            return None;
-        }
+        _ => panic!("m4_02_after_sale 必须设置 B2B_TEST_DATABASE_URL（fail-closed，不得静默跳过）"),
     };
     let pool = PgPool::connect(&url).await.expect("连接测试库");
     let adapter = Arc::new(PgAdapter::connect(&url, 8).await.expect("连接测试库适配器"));
@@ -548,7 +545,7 @@ async fn fixture(tag: &str) -> Option<Fixture> {
     let restricted = staff_login(&router, &restricted).await;
     let recent_only = staff_login(&router, &recent_only).await;
 
-    Some(Fixture {
+    Fixture {
         tag: tag.to_owned(),
         pool,
         router,
@@ -567,15 +564,14 @@ async fn fixture(tag: &str) -> Option<Fixture> {
         no_perm,
         restricted,
         recent_only,
-    })
+    }
 }
 
 #[tokio::test]
+#[ignore = "需要真库（B2B_TEST_DATABASE_URL / FILE_STORAGE_DIR）"]
 async fn u127_u128_u130_u143_u186_after_sale_create_review_withdraw_reject() {
     let tag = format!("m402{}", run_suffix());
-    let Some(fx) = fixture(&tag).await else {
-        return;
-    };
+    let fx = fixture(&tag).await;
     let within = Utc::now() - chrono::Duration::days(1);
     let order = fx
         .seed_order("ok", "completed", Some(within), fx.customer_id)
@@ -1050,11 +1046,10 @@ async fn u127_u128_u130_u143_u186_after_sale_create_review_withdraw_reject() {
 }
 
 #[tokio::test]
+#[ignore = "需要真库（B2B_TEST_DATABASE_URL / FILE_STORAGE_DIR）"]
 async fn u181_concurrent_review_only_one_occupies_remaining_qty() {
     let tag = format!("m402c{}", run_suffix());
-    let Some(fx) = fixture(&tag).await else {
-        return;
-    };
+    let fx = fixture(&tag).await;
     let order = fx
         .seed_order("c", "completed", Some(Utc::now()), fx.customer_id)
         .await;
@@ -1161,11 +1156,10 @@ async fn get_raw(router: &Router, uri: &str, token: &str) -> (StatusCode, Vec<u8
 
 /// U144（M4-10）：举证文件 id 在详情/列表/后台列表可见，`GET /files/{id}` 按本人/员工权限鉴权。
 #[tokio::test]
+#[ignore = "需要真库（B2B_TEST_DATABASE_URL / FILE_STORAGE_DIR）"]
 async fn u144_proof_files_visible_and_download_auth() {
     let tag = format!("m402pf{}", run_suffix());
-    let Some(fx) = fixture(&tag).await else {
-        return;
-    };
+    let fx = fixture(&tag).await;
     // 复评 P3：本用例断言真实落盘字节，缺少 FILE_STORAGE_DIR 时显式失败（不得静默 return 假通过）。
     let storage_dir = std::env::var("FILE_STORAGE_DIR")
         .expect("u144 举证下载用例需要 FILE_STORAGE_DIR（CI 在 M4-02 步骤注入）");
@@ -1312,11 +1306,10 @@ async fn u144_proof_files_visible_and_download_auth() {
 
 /// P1-3（M4-10）：`bind_proof_files` 为原子条件认领——并发抢同一举证文件只有一单成功。
 #[tokio::test]
+#[ignore = "需要真库（B2B_TEST_DATABASE_URL / FILE_STORAGE_DIR）"]
 async fn p1_3_concurrent_proof_claim_is_atomic() {
     let tag = format!("m402pc{}", run_suffix());
-    let Some(fx) = fixture(&tag).await else {
-        return;
-    };
+    let fx = fixture(&tag).await;
     let within = Utc::now() - chrono::Duration::days(1);
     let order_a = fx
         .seed_order("pca", "completed", Some(within), fx.customer_id)
@@ -1450,11 +1443,10 @@ async fn p1_3_concurrent_proof_claim_is_atomic() {
 
 /// P1-1（M4-10）：历史售后超过一页（>100 条）时，按订单号过滤仍返回目标订单全部售后（占用计算不被截断）。
 #[tokio::test]
+#[ignore = "需要真库（B2B_TEST_DATABASE_URL / FILE_STORAGE_DIR）"]
 async fn p1_1_order_filter_survives_more_than_one_page_of_history() {
     let tag = format!("m402pg{}", run_suffix());
-    let Some(fx) = fixture(&tag).await else {
-        return;
-    };
+    let fx = fixture(&tag).await;
     let within = Utc::now() - chrono::Duration::days(1);
     let target = fx
         .seed_order("tgt", "completed", Some(within), fx.customer_id)
@@ -1553,11 +1545,10 @@ async fn upload_raw(router: &Router, token: &str, bytes: Vec<u8>) -> (StatusCode
 /// 复评 B1（M4-10）：员工用自己会话上传的举证文件可用于代客发起（U129），
 /// 归属售后单/客户；本人与有权限客服可下载，他人 403；无关员工认领 403/422。
 #[tokio::test]
+#[ignore = "需要真库（B2B_TEST_DATABASE_URL / FILE_STORAGE_DIR）"]
 async fn u129_staff_uploaded_proof_is_claimable_and_downloadable() {
     let tag = format!("m402sp{}", run_suffix());
-    let Some(fx) = fixture(&tag).await else {
-        return;
-    };
+    let fx = fixture(&tag).await;
     assert!(
         std::env::var("FILE_STORAGE_DIR").is_ok(),
         "本用例断言真实上传/下载，需要 FILE_STORAGE_DIR"
@@ -1777,11 +1768,10 @@ async fn u129_staff_uploaded_proof_is_claimable_and_downloadable() {
 /// M4-10 复评（方案 A）：0 元售后提交直接 422（字段 `items[0].refund_cent`）且不落库、不进 `refund_pending`；
 /// 1 分售后可走完 审核 → 收货 → 发起退款；客户 `is_complaint=true` → 422（字段 `is_complaint`）。
 #[tokio::test]
+#[ignore = "需要真库（B2B_TEST_DATABASE_URL / FILE_STORAGE_DIR）"]
 async fn b1_zero_refund_is_422_and_one_cent_completes_review_receive_refund() {
     let tag = format!("m402z{}", run_suffix());
-    let Some(fx) = fixture(&tag).await else {
-        return;
-    };
+    let fx = fixture(&tag).await;
     let within = Utc::now() - chrono::Duration::days(1);
     let order = fx
         .seed_order("z", "completed", Some(within), fx.customer_id)
@@ -2053,15 +2043,28 @@ async fn add_staff_scoped(
     identity_id
 }
 
+async fn count_after_sale_denied(pool: &PgPool, actor_identity: &str, permission: &str) -> i64 {
+    sqlx::query_scalar(
+        "SELECT count(*) FROM audit_logs
+          WHERE action = 'access.denied'
+            AND actor_identity = $1
+            AND after_data->>'permission' = $2",
+    )
+    .bind(actor_identity)
+    .bind(permission)
+    .fetch_one(pool)
+    .await
+    .expect("统计售后越权审计")
+}
+
 /// 第三轮质量返工：售后发起/详情/审核统一走共享四维范围（含 `salesperson_scope`
 /// 与订单快照 `orders.salesperson_id`）；`customer_scope=all + salesperson_scope=self`
 /// 跨业务员与快照不一致均拒绝，本人/`all` 正向可用。
 #[tokio::test]
+#[ignore = "需要真库（B2B_TEST_DATABASE_URL / FILE_STORAGE_DIR）"]
 async fn after_sale_scope_salesperson_and_order_snapshot() {
     let tag = format!("m402sp{}", run_suffix());
-    let Some(fx) = fixture(&tag).await else {
-        return;
-    };
+    let fx = fixture(&tag).await;
     let owner_user: i64 = sqlx::query_scalar("INSERT INTO users (openid) VALUES ($1) RETURNING id")
         .bind(format!("m4_owner_{tag}"))
         .fetch_one(&fx.pool)
@@ -2096,6 +2099,11 @@ async fn after_sale_scope_salesperson_and_order_snapshot() {
     .fetch_one(&fx.pool)
     .await
     .expect("读 self 员工身份");
+    let self_actor = format!("staff:M4SCself{tag}");
+    let manage_denied_before =
+        count_after_sale_denied(&fx.pool, &self_actor, "after_sale.manage").await;
+    let view_denied_before =
+        count_after_sale_denied(&fx.pool, &self_actor, "after_sale.view").await;
 
     sqlx::query("UPDATE customers SET salesperson_id = $1 WHERE id = $2")
         .bind(owner_identity)
@@ -2171,6 +2179,46 @@ async fn after_sale_scope_salesperson_and_order_snapshot() {
         StatusCode::FORBIDDEN,
         "跨业务员售后审核应 403：{body}"
     );
+    assert_eq!(
+        count_after_sale_denied(&fx.pool, &self_actor, "after_sale.manage").await,
+        manage_denied_before + 2,
+        "跨业务员发起与审核 403 各写 1 条 access.denied(after_sale.manage)"
+    );
+    assert_eq!(
+        count_after_sale_denied(&fx.pool, &self_actor, "after_sale.view").await,
+        view_denied_before + 1,
+        "跨业务员详情 403 写 1 条 access.denied(after_sale.view)"
+    );
+
+    // 2b) all+self 跨业务员后台列表为空；all 范围列表可见。
+    let (status, scoped_list) = get(
+        &fx.router,
+        &format!(
+            "/api/v1/admin/after-sales?order_no={}",
+            order_other.order_no
+        ),
+        &self_token,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "列表请求应 200：{scoped_list}");
+    assert_eq!(
+        scoped_list["page"]["total"], 0,
+        "customer_scope=all + salesperson_scope=self 跨业务员列表应为空：{scoped_list}"
+    );
+    let (status, all_list) = get(
+        &fx.router,
+        &format!(
+            "/api/v1/admin/after-sales?order_no={}",
+            order_other.order_no
+        ),
+        &fx.staff,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "all 范围列表应 200：{all_list}");
+    assert_eq!(
+        all_list["page"]["total"], 1,
+        "salesperson_scope=all 应看到跨业务员售后：{all_list}"
+    );
 
     // 3) 客户归属 self 但订单快照仍归属他人：发起/详情/审核均须 403（读取 order_salesperson_id）。
     sqlx::query("UPDATE customers SET salesperson_id = $1 WHERE id = $2")
@@ -2217,6 +2265,125 @@ async fn after_sale_scope_salesperson_and_order_snapshot() {
         StatusCode::FORBIDDEN,
         "订单快照归属他人时售后审核应 403：{body}"
     );
+    assert_eq!(
+        count_after_sale_denied(&fx.pool, &self_actor, "after_sale.manage").await,
+        manage_denied_before + 4,
+        "快照不匹配时发起/审核 403 各写 1 条审计（累计跨业务员 2 次 + 快照 2 次）"
+    );
+    assert_eq!(
+        count_after_sale_denied(&fx.pool, &self_actor, "after_sale.view").await,
+        view_denied_before + 2,
+        "快照不匹配时详情 403 写 1 条审计"
+    );
+    let (status, snap_list) = get(
+        &fx.router,
+        &format!(
+            "/api/v1/admin/after-sales?order_no={}",
+            order_other.order_no
+        ),
+        &self_token,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{snap_list}");
+    assert_eq!(
+        snap_list["page"]["total"], 0,
+        "客户归属 self 但订单快照他人时列表也应排除：{snap_list}"
+    );
+
+    // 3b) own+self 划转快照：客户当前归属 ownself，但订单快照仍 owner → 列表排除。
+    let _ownself_identity = add_staff_scoped(
+        &fx.pool,
+        &tag,
+        "ownself",
+        vec!["after_sale.view".to_owned(), "after_sale.manage".to_owned()],
+        "self",
+        "own",
+    )
+    .await;
+    let ownself_login = format!("m4_02_ownself_{tag}");
+    let ownself_token = staff_login(&fx.router, &ownself_login).await;
+    let ownself_identity: i64 = sqlx::query_scalar(
+        "SELECT sc.identity_id FROM staff_credentials sc WHERE sc.login_name = $1",
+    )
+    .bind(&ownself_login)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("读 ownself 员工身份");
+    sqlx::query("UPDATE customers SET salesperson_id = $1 WHERE id = $2")
+        .bind(ownself_identity)
+        .bind(fx.customer_id)
+        .execute(&fx.pool)
+        .await
+        .expect("客户当前归属 ownself");
+    let (status, ownself_list) = get(
+        &fx.router,
+        &format!(
+            "/api/v1/admin/after-sales?order_no={}",
+            order_other.order_no
+        ),
+        &ownself_token,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{ownself_list}");
+    assert_eq!(
+        ownself_list["page"]["total"], 0,
+        "own+self 客户划转后历史快照订单售后不得出现在列表：{ownself_list}"
+    );
+    // 恢复客户归属 self，供后续正向用例。
+    sqlx::query("UPDATE customers SET salesperson_id = $1 WHERE id = $2")
+        .bind(self_identity)
+        .bind(fx.customer_id)
+        .execute(&fx.pool)
+        .await
+        .expect("恢复客户归属 self");
+
+    // 3c) 列表拿到 file_id 后越范围下载售后举证必须 403。
+    let cross_id: i64 = sqlx::query_scalar("SELECT id FROM after_sales WHERE after_sale_no = $1")
+        .bind(&cross_row)
+        .fetch_one(&fx.pool)
+        .await
+        .expect("读售后单 id");
+    let proof_file: i64 = sqlx::query_scalar(
+        "INSERT INTO files (storage_key, visibility, mime, size_bytes, sha256,
+                            owner_type, owner_id, created_by)
+         VALUES ($1, 'private', 'application/pdf', 32, $2, 'after_sale_proof', $3, $4)
+         RETURNING id",
+    )
+    .bind(format!("upload/m402/{tag}-proof.pdf"))
+    .bind(format!("sha-{tag}-proof"))
+    .bind(cross_id)
+    .bind(fx.customer_user_id)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("种售后举证文件");
+    let (status, all_with_file) = get(
+        &fx.router,
+        &format!(
+            "/api/v1/admin/after-sales?order_no={}",
+            order_other.order_no
+        ),
+        &fx.staff,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{all_with_file}");
+    let file_id = all_with_file["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .find(|item| item["after_sale_no"] == cross_row.as_str())
+        .and_then(|item| item["proof_file_ids"].as_array())
+        .and_then(|ids| ids.first())
+        .and_then(Value::as_i64)
+        .expect("列表应返回举证 file_id");
+    assert_eq!(file_id, proof_file);
+    let (status, download_body) =
+        get_raw(&fx.router, &format!("/api/v1/files/{file_id}"), &self_token).await;
+    assert_eq!(
+        status,
+        StatusCode::FORBIDDEN,
+        "列表拿到 file_id 后代客越范围下载举证应 403：{}",
+        String::from_utf8_lossy(&download_body)
+    );
 
     // 4) 正向本人：客户归属与订单快照均为 self → 发起 201、详情 200、审核 200。
     sqlx::query("UPDATE orders SET salesperson_id = $1 WHERE id = $2")
@@ -2252,6 +2419,24 @@ async fn after_sale_scope_salesperson_and_order_snapshot() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "本人范围审核应 200：{reviewed}");
+    let (status, self_list) = get(
+        &fx.router,
+        &format!(
+            "/api/v1/admin/after-sales?order_no={}",
+            order_other.order_no
+        ),
+        &self_token,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "本人范围列表应 200：{self_list}");
+    assert!(
+        self_list["items"]
+            .as_array()
+            .expect("items")
+            .iter()
+            .any(|item| item["after_sale_no"] == self_after_sale_no.as_str()),
+        "本人范围列表应包含本人快照售后单：{self_list}"
+    );
 
     // 5) 正向 all：salesperson_scope=all + customer_scope=all 可代客发起/详情/审核他人快照订单。
     sqlx::query("UPDATE customers SET salesperson_id = $1 WHERE id = $2")

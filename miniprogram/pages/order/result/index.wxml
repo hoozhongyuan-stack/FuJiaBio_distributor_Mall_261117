@@ -63,9 +63,10 @@
     </view>
 
     <view class="pay-hint" wx:if="{{payHint}}">{{payHint}}</view>
+    <view class="pay-hint" wx:if="{{payDisabledHint}}">{{payDisabledHint}}</view>
 
     <view class="actions">
-      <view class="btn btn-primary {{canPay && !paying ? '' : 'btn-disabled'}}" wx:if="{{canPay}}" bindtap="onPay">
+      <view class="btn btn-primary {{canPay && !paying ? '' : 'btn-disabled'}}" wx:if="{{canPay && !staffViewer}}" bindtap="onPay">
         {{paying ? '支付中…' : '去支付'}}
       </view>
       <view class="btn btn-plain" bindtap="goDetail">查看订单</view>

@@ -23,7 +23,7 @@ use chrono::{DateTime, NaiveDate, Utc};
 use serde_json::{Value, json};
 use tracing::warn;
 
-use crate::collection::{ensure_finance_scope, finance_scope_of};
+use crate::collection::{ensure_finance_scope, ensure_finance_scope_with_order, finance_scope_of};
 
 pub const INVOICE_APPLY_SCOPE: &str = "invoice.apply";
 pub const INVOICE_REVIEW_SCOPE: &str = "invoice.review";
@@ -641,11 +641,12 @@ impl InvoiceWorkflow {
                 .lock_order_by_id(&mut *tx, probe.order_id)
                 .await?
                 .ok_or(AppError::NotFound)?;
-            ensure_finance_scope(
+            ensure_finance_scope_with_order(
                 session,
                 "invoice.manage",
                 order.warehouse_id.get(),
                 order.customer_salesperson_id,
+                order.salesperson_id,
                 Some(order.placed_at),
                 now,
             )?;
@@ -791,11 +792,12 @@ impl InvoiceWorkflow {
                 .lock_order_by_id(&mut *tx, probe.order_id)
                 .await?
                 .ok_or(AppError::NotFound)?;
-            ensure_finance_scope(
+            ensure_finance_scope_with_order(
                 session,
                 "invoice.manage",
                 order.warehouse_id.get(),
                 order.customer_salesperson_id,
+                order.salesperson_id,
                 Some(order.placed_at),
                 now,
             )?;
@@ -1079,11 +1081,12 @@ impl InvoiceWorkflow {
                 .lock_order_by_id(&mut *tx, probe.order_id)
                 .await?
                 .ok_or(AppError::NotFound)?;
-            ensure_finance_scope(
+            ensure_finance_scope_with_order(
                 session,
                 "invoice.manage",
                 order.warehouse_id.get(),
                 order.customer_salesperson_id,
+                order.salesperson_id,
                 Some(order.placed_at),
                 now,
             )?;
@@ -1507,10 +1510,11 @@ impl InvoiceWorkflow {
                     let Some(placed_at) = record.invoice_placed_at else {
                         return Err(AppError::Forbidden);
                     };
-                    ensure_finance_scope(
+                    ensure_finance_scope_with_order(
                         session,
                         "invoice.manage",
                         warehouse_id.get(),
+                        record.invoice_customer_salesperson_id,
                         record.invoice_salesperson_id,
                         Some(placed_at),
                         now,
@@ -1533,10 +1537,11 @@ impl InvoiceWorkflow {
                     let Some(placed_at) = record.after_sale_placed_at else {
                         return Err(AppError::Forbidden);
                     };
-                    ensure_finance_scope(
+                    ensure_finance_scope_with_order(
                         session,
                         permission,
                         warehouse_id.get(),
+                        record.after_sale_customer_salesperson_id,
                         record.after_sale_salesperson_id,
                         Some(placed_at),
                         now,

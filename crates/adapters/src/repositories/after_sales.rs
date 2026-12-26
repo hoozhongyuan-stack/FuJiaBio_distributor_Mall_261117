@@ -574,6 +574,11 @@ fn push_admin_filters(builder: &mut QueryBuilder<'_, Postgres>, filter: &AfterSa
     if let Some(owner) = filter.owner_salesperson {
         builder.push(" AND c.salesperson_id = ").push_bind(owner);
     }
+    if let Some(order_owner) = filter.order_salesperson {
+        builder
+            .push(" AND o.salesperson_id = ")
+            .push_bind(order_owner);
+    }
     if let Some(after) = filter.placed_after {
         builder.push(" AND o.placed_at >= ").push_bind(after);
     }

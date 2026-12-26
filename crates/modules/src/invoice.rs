@@ -168,10 +168,16 @@ pub struct FileAuthRecord {
     pub invoice_id: Option<i64>,
     pub invoice_customer_id: Option<CustomerId>,
     pub invoice_warehouse_id: Option<WarehouseId>,
+    /// 客户当前归属业务员（`customer_scope=own` 判定）。
+    pub invoice_customer_salesperson_id: Option<IdentityId>,
+    /// 订单归属快照业务员（`salesperson_scope=self/assigned` 判定）。
     pub invoice_salesperson_id: Option<IdentityId>,
     pub invoice_placed_at: Option<DateTime<Utc>>,
     pub after_sale_customer_id: Option<CustomerId>,
     pub after_sale_warehouse_id: Option<WarehouseId>,
+    /// 客户当前归属业务员（`customer_scope=own` 判定）。
+    pub after_sale_customer_salesperson_id: Option<IdentityId>,
+    /// 订单归属快照业务员（`salesperson_scope=self/assigned` 判定）。
     pub after_sale_salesperson_id: Option<IdentityId>,
     pub after_sale_placed_at: Option<DateTime<Utc>>,
     /// M5-04：导出产物归属（`export_jobs.file_id`），仅任务创建人且具 `export.execute` 可下载。

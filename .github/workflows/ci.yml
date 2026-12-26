@@ -392,7 +392,7 @@ jobs:
           FILE_STORAGE_DIR: /tmp/b2b-files
         run: |
           mkdir -p /tmp/b2b-files
-          cargo test -p b2b-app --test m4_02_after_sale -- --nocapture
+          cargo test -p b2b-app --test m4_02_after_sale -- --include-ignored --nocapture
 
       # M4-03 售后收货与退货回库成本（真库）：U131 / U133 / U146 / U184 / U26。
       - name: M4-03 售后收货与退货回库（真库）

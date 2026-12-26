@@ -13,14 +13,14 @@ use std::sync::Arc;
 
 use b2b_core::ports::UnitOfWork;
 use b2b_core::quote::quote_version_hash;
-use b2b_core::{AppError, Clock, CustomerId, FieldError, IdentityId, ShopTimeZone};
+use b2b_core::{AppError, Clock, CustomerId, FieldError, ShopTimeZone};
 use b2b_modules::{
-    AfterSaleAdminFilter, AfterSaleCustomerFilter, AfterSaleFacade, AfterSaleReceiveItemUpdate,
-    AfterSaleReceiveUpdate, AfterSaleRecord, AfterSaleRestockLine, AuditEntry, AuditResult,
-    CustomerFacade, CustomerScope, DeliveryFacade, IdempotencyOutcome, IdentityFacade,
-    IdentityKind, InventoryFacade, InvoiceFacade, NewAfterSale, NewAfterSaleItem, NewOutboxEvent,
-    OutboundFacade, PlatformFacade, RefundExecutionFacade, SessionView, TradeFacade,
-    after_sale_allowed_actions, after_sale_json,
+    AccessEntry, AfterSaleAdminFilter, AfterSaleCustomerFilter, AfterSaleFacade,
+    AfterSaleReceiveItemUpdate, AfterSaleReceiveUpdate, AfterSaleRecord, AfterSaleRestockLine,
+    AuditEntry, AuditResult, CustomerFacade, CustomerScope, DeliveryFacade, IdempotencyOutcome,
+    IdentityFacade, IdentityKind, InventoryFacade, InvoiceFacade, NewAfterSale, NewAfterSaleItem,
+    NewOutboxEvent, OutboundFacade, PlatformFacade, RefundExecutionFacade, SalespersonScope,
+    SessionView, TradeFacade, after_sale_allowed_actions, after_sale_json,
 };
 use chrono::{Duration, Months};
 use rust_decimal::Decimal;
@@ -252,9 +252,31 @@ impl AfterSaleWorkflow {
             }
 
             let is_staff = session.session.identity_kind != IdentityKind::Customer;
-            let (customer_id, proof_owner_user_id) = self
+            let denial_permission = if is_staff {
+                "after_sale.manage"
+            } else {
+                "after_sale.view"
+            };
+            let (customer_id, proof_owner_user_id) = match self
                 .resolve_customer(&mut *tx, session, request.acting_customer_id)
-                .await?;
+                .await
+            {
+                Ok(value) => value,
+                Err(err) => {
+                    if matches!(err, AppError::Forbidden | AppError::CustomerDisabled) {
+                        self.record_access_denied(
+                            session,
+                            denial_permission,
+                            AccessEntry::Detail,
+                            "after_sale",
+                            None,
+                            request.request_id.as_deref(),
+                        )
+                        .await;
+                    }
+                    return Err(err);
+                }
+            };
             if !is_staff && request.is_complaint == Some(true) {
                 return Err(AppError::Validation(vec![FieldError::new(
                     "is_complaint",
@@ -275,12 +297,21 @@ impl AfterSaleWorkflow {
                 .await?
                 .ok_or(AppError::NotFound)?;
             if order.customer_id != customer_id {
+                self.record_access_denied(
+                    session,
+                    denial_permission,
+                    AccessEntry::Detail,
+                    "order",
+                    Some(order.order_id.get()),
+                    request.request_id.as_deref(),
+                )
+                .await;
                 return Err(AppError::Forbidden);
             }
             if is_staff {
                 // P2-1：后台代客发起与详情/审核同口径，统一走共享四维范围
                 // （仓库 / customer_scope / salesperson_scope 含订单快照 / 近 N 月）。
-                crate::order::ensure_staff_scope(
+                if let Err(err) = crate::order::ensure_staff_scope(
                     session,
                     "after_sale.manage",
                     order.warehouse_id.get(),
@@ -288,7 +319,20 @@ impl AfterSaleWorkflow {
                     order.salesperson_id,
                     order.placed_at,
                     now,
-                )?;
+                ) {
+                    if matches!(err, AppError::Forbidden) {
+                        self.record_access_denied(
+                            session,
+                            "after_sale.manage",
+                            AccessEntry::Detail,
+                            "order",
+                            Some(order.order_id.get()),
+                            request.request_id.as_deref(),
+                        )
+                        .await;
+                    }
+                    return Err(err);
+                }
             }
 
             // 订单状态与自助时限（C19 / U129）。
@@ -542,21 +586,43 @@ impl AfterSaleWorkflow {
                 let profile = self
                     .customer
                     .find_by_identity(&mut *tx, session.session.identity_id)
-                    .await?
-                    .ok_or(AppError::Forbidden)?;
-                if profile.customer_id != record.customer_id {
+                    .await?;
+                let allowed = profile
+                    .as_ref()
+                    .is_some_and(|profile| profile.customer_id == record.customer_id);
+                if !allowed {
+                    self.record_access_denied(
+                        session,
+                        "after_sale.view",
+                        AccessEntry::Detail,
+                        "after_sale",
+                        Some(record.after_sale_id),
+                        None,
+                    )
+                    .await;
                     return Err(AppError::Forbidden);
                 }
-            } else {
-                crate::order::ensure_staff_scope(
-                    session,
-                    "after_sale.view",
-                    record.scope_warehouse_id,
-                    record.customer_salesperson_id,
-                    record.order_salesperson_id,
-                    record.order_placed_at,
-                    now,
-                )?;
+            } else if let Err(err) = crate::order::ensure_staff_scope(
+                session,
+                "after_sale.view",
+                record.scope_warehouse_id,
+                record.customer_salesperson_id,
+                record.order_salesperson_id,
+                record.order_placed_at,
+                now,
+            ) {
+                if matches!(err, AppError::Forbidden) {
+                    self.record_access_denied(
+                        session,
+                        "after_sale.view",
+                        AccessEntry::Detail,
+                        "after_sale",
+                        Some(record.after_sale_id),
+                        None,
+                    )
+                    .await;
+                }
+                return Err(err);
             }
             let mut body = self
                 .json_with_proofs(&mut *tx, &record, response_cost_visible(session))
@@ -594,6 +660,15 @@ impl AfterSaleWorkflow {
         if session.session.identity_kind == IdentityKind::Customer
             || !session.group.has_permission("after_sale.view")
         {
+            self.record_access_denied(
+                session,
+                "after_sale.view",
+                AccessEntry::List,
+                "after_sale",
+                None,
+                None,
+            )
+            .await;
             return Err(AppError::Forbidden);
         }
         validate_status_filter(request.status.as_deref())?;
@@ -601,9 +676,16 @@ impl AfterSaleWorkflow {
         let now = self.clock.now();
         let data = &session.group.data;
         let scope_warehouse_ids = data.visible_warehouses().map(<[i64]>::to_vec);
-        let owner_salesperson = data
-            .customer_owner_filter(session.session.identity_id)
-            .map(IdentityId::get);
+        // 与共享 `ensure_staff_scope` 同口径：salesperson_scope=self/assigned 同时约束
+        // 客户当前归属与订单快照 `o.salesperson_id`（NULL 快照被等值条件排除，保持 fail-closed）。
+        let salesperson_limited = !matches!(data.salesperson_scope, SalespersonScope::All);
+        let owner_salesperson =
+            if salesperson_limited || matches!(data.customer_scope, CustomerScope::Own) {
+                Some(session.session.identity_id.get())
+            } else {
+                None
+            };
+        let order_salesperson = salesperson_limited.then(|| session.session.identity_id.get());
         let placed_after = match data.months_limit {
             Some(months) => {
                 let limit = u32::try_from(months).unwrap_or(u32::MAX);
@@ -621,6 +703,7 @@ impl AfterSaleWorkflow {
                 .map(str::to_owned),
             scope_warehouse_ids,
             owner_salesperson,
+            order_salesperson,
             placed_after,
             page,
             page_size,
@@ -819,7 +902,18 @@ impl AfterSaleWorkflow {
                 IdempotencyOutcome::Proceed => {}
             }
 
-            ensure_staff_permission(session, "after_sale.manage")?;
+            if let Err(err) = ensure_staff_permission(session, "after_sale.manage") {
+                self.record_access_denied(
+                    session,
+                    "after_sale.manage",
+                    AccessEntry::Detail,
+                    "after_sale",
+                    None,
+                    request.request_id.as_deref(),
+                )
+                .await;
+                return Err(err);
+            }
             let found = self
                 .after_sales
                 .find_by_no(&mut *tx, &request.after_sale_no)
@@ -832,7 +926,7 @@ impl AfterSaleWorkflow {
                 .lock_order_by_no(&mut *tx, &found.order_no)
                 .await?
                 .ok_or(AppError::NotFound)?;
-            crate::order::ensure_staff_scope(
+            if let Err(err) = crate::order::ensure_staff_scope(
                 session,
                 "after_sale.manage",
                 order.warehouse_id.get(),
@@ -840,7 +934,20 @@ impl AfterSaleWorkflow {
                 order.salesperson_id,
                 order.placed_at,
                 now,
-            )?;
+            ) {
+                if matches!(err, AppError::Forbidden) {
+                    self.record_access_denied(
+                        session,
+                        "after_sale.manage",
+                        AccessEntry::Detail,
+                        "after_sale",
+                        Some(found.after_sale_id),
+                        request.request_id.as_deref(),
+                    )
+                    .await;
+                }
+                return Err(err);
+            }
 
             let locked = self
                 .after_sales
@@ -1392,6 +1499,43 @@ impl AfterSaleWorkflow {
             )
             .await?;
         Ok(())
+    }
+
+    /// 售后越权拒绝审计（独立事务）：主事务回滚不影响 403 留痕；失败仅记日志。
+    #[allow(clippy::too_many_arguments)]
+    async fn record_access_denied(
+        &self,
+        session: &SessionView,
+        permission: &str,
+        entry: AccessEntry,
+        object_type: &str,
+        object_id: Option<i64>,
+        request_id: Option<&str>,
+    ) {
+        let Ok(mut tx) = self.uow.begin().await else {
+            return;
+        };
+        let mut audit = AuditEntry::ok("access.denied", object_type, object_id);
+        audit.result = AuditResult::Failed;
+        audit.actor_user_id = Some(session.session.user_id);
+        audit.actor_identity = Some(format!(
+            "{}:{}",
+            session.session.identity_kind.as_str(),
+            session.session.identity_code
+        ));
+        audit.after_data = Some(json!({
+            "permission": permission,
+            "entry": entry.as_str(),
+        }));
+        audit.request_id = request_id.map(str::to_owned);
+        if let Err(err) = self.platform.append_audit(&mut *tx, &audit).await {
+            tracing::warn!(error = %err, permission, "售后越权审计写入失败");
+            let _ = tx.rollback().await;
+            return;
+        }
+        if let Err(err) = tx.commit().await {
+            tracing::warn!(error = %err, "售后越权审计提交失败");
+        }
     }
 
     async fn append_audit(

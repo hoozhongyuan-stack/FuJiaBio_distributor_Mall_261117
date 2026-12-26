@@ -634,6 +634,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Quote'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '409':
           description: 报价已过期或已被消费
           content:
@@ -718,6 +720,8 @@ paths:
         或 `access.denied` 审计；员工未传 `customer_id` 且无代客头返回 403；两者同时传入且不一致返回 422。
         `customer_id` 按 `^[0-9]+$` 严格解析：空串/纯空白/`+12`/前后空白/重复参数（`customer_id=1&customer_id=2`）
         均返回统一 JSON 422 `VALIDATION_FAILED`（`field=customer_id`），不忽略空串。
+        `salesperson_id IS NULL` 的订单在 `salesperson_scope=self/assigned` 下由范围等值过滤排除
+        （200 过滤、不写 `access.denied`；详情/取消/售后等单对象接口仍 403）。
       parameters:
         - name: customer_status
           in: query
@@ -746,11 +750,11 @@ paths:
         - name: page
           in: query
           description: 页码（越界夹紧：`page < 1` 按 1 处理，不返回 422）
-          schema: { type: integer, minimum: 1, default: 1 }
+          schema: { type: integer, default: 1 }
         - name: page_size
           in: query
           description: 每页条数（越界夹紧：`≤ 0` 按 20、`> 50` 按 50，不返回 422）
-          schema: { type: integer, minimum: 1, maximum: 50, default: 20 }
+          schema: { type: integer, default: 20 }
         - $ref: '#/components/parameters/ActingCustomerId'
       responses:
         '200':
@@ -1073,6 +1077,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/PaymentPrepay'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '409':
           $ref: '#/components/responses/StateConflict'
         '422':
@@ -1097,6 +1103,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Payment'
+        '403':
+          $ref: '#/components/responses/Forbidden'
 
   /payments/{payment_no}/sync:
     post:
@@ -1117,6 +1125,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Payment'
+        '403':
+          $ref: '#/components/responses/Forbidden'
 
   /callbacks/wechatpay/order:
     post:
@@ -1725,6 +1735,7 @@ paths:
             application/json:
               schema:
                 type: object
+                additionalProperties: false
                 required: [month, total_cent, settled_cent, pending_settle_cent, pending_sign_cent,
                            pending_sign_count, items, pending_items]
                 properties:
@@ -4502,11 +4513,11 @@ paths:
         - name: page
           in: query
           description: 页码（越界夹紧：`page < 1` 按 1 处理，不返回 422）
-          schema: { type: integer, minimum: 1, default: 1 }
+          schema: { type: integer, default: 1 }
         - name: page_size
           in: query
           description: 每页条数（越界夹紧：`≤ 0` 按 20、`> 50` 按 50，不返回 422）
-          schema: { type: integer, minimum: 1, maximum: 50, default: 20 }
+          schema: { type: integer, default: 20 }
       responses:
         '200':
           description: OK
@@ -7251,6 +7262,12 @@ paths:
     post:
       tags: [aftersale]
       summary: 提交售后（M4，客户本人或客服 after_sale.manage 代客发起；C19）
+      description: |
+        权限：客户本人，或员工 `after_sale.manage` + 共享四维范围（仓库 / `customer_scope` /
+        `salesperson_scope` 同时约束客户当前归属与订单快照 `orders.salesperson_id` / 近 N 月；
+        `self/assigned` 下订单快照为 NULL 一律拒绝）。
+        口径：订单不存在返回 404；越权（跨客户/越范围/缺权限）返回 403 且不返回对象摘要，
+        并以独立事务写 `access.denied` 审计（`after_data.permission=after_sale.manage`）。
       parameters:
         - $ref: '#/components/parameters/OrderNo'
         - $ref: '#/components/parameters/IdempotencyKey'
@@ -7347,6 +7364,11 @@ paths:
     get:
       tags: [aftersale]
       summary: 售后详情（M4，客户本人或后台 after_sale.view）
+      description: |
+        权限：客户本人，或员工 `after_sale.view` + 共享四维范围（`salesperson_scope=self/assigned`
+        同时约束客户当前归属与订单快照 `orders.salesperson_id`，NULL 快照拒绝）。
+        口径：售后单不存在返回 404；越权（跨客户/越范围/缺权限）返回 403 且不返回摘要，
+        并以独立事务写 `access.denied` 审计（`after_data.permission=after_sale.view`）。
       parameters:
         - name: after_sale_no
           in: path
@@ -7385,6 +7407,11 @@ paths:
     get:
       tags: [aftersale, admin]
       summary: 后台售后列表（M4，after_sale.view + 四维范围）
+      description: |
+        四维范围：仓库 / 客户归属（`customer_scope`）/ 业务员范围（`salesperson_scope=self/assigned`
+        同时约束客户当前归属与订单快照 `o.salesperson_id`，NULL 快照排除）/ 近 N 月；仓库范围为空
+        fail-closed 返回空页。缺 `after_sale.view` 或客户身份返回 403 并写 `access.denied`
+        （`after_data.permission=after_sale.view`、`entry=list`）。
       parameters:
         - name: status
           in: query
@@ -7417,6 +7444,10 @@ paths:
     post:
       tags: [aftersale, admin]
       summary: 审核售后（M4，after_sale.manage；全量审核 C19）
+      description: |
+        权限：员工 `after_sale.manage` + 共享四维范围（含 `salesperson_scope` 与订单快照
+        `orders.salesperson_id`，NULL 快照拒绝）。口径：售后单不存在返回 404；越权返回 403
+        且不返回对象摘要，并以独立事务写 `access.denied`（`after_data.permission=after_sale.manage`）。
       parameters:
         - name: after_sale_no
           in: path

@@ -257,6 +257,29 @@ pub(crate) fn ensure_finance_scope(
     event_at: Option<DateTime<Utc>>,
     now: DateTime<Utc>,
 ) -> Result<(), AppError> {
+    ensure_finance_scope_with_order(
+        session,
+        permission,
+        warehouse_id,
+        customer_salesperson_id,
+        None,
+        event_at,
+        now,
+    )
+}
+
+/// 同 [`ensure_finance_scope`]，并叠加 `salesperson_scope` 与订单归属快照
+/// `o.salesperson_id`（`self/assigned` 同时约束客户当前归属与快照；NULL 快照 fail-closed）。
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn ensure_finance_scope_with_order(
+    session: &SessionView,
+    permission: &str,
+    warehouse_id: i64,
+    customer_salesperson_id: Option<IdentityId>,
+    order_salesperson_id: Option<IdentityId>,
+    event_at: Option<DateTime<Utc>>,
+    now: DateTime<Utc>,
+) -> Result<(), AppError> {
     if session.session.identity_kind == IdentityKind::Customer
         || !session.group.has_permission(permission)
     {
@@ -268,8 +291,12 @@ pub(crate) fn ensure_finance_scope(
             return Err(AppError::Forbidden);
         }
     }
-    if data.customer_scope == b2b_modules::CustomerScope::Own
-        && customer_salesperson_id != Some(session.session.identity_id)
+    let viewer = Some(session.session.identity_id);
+    if data.customer_scope == b2b_modules::CustomerScope::Own && customer_salesperson_id != viewer {
+        return Err(AppError::Forbidden);
+    }
+    if !matches!(data.salesperson_scope, b2b_modules::SalespersonScope::All)
+        && (customer_salesperson_id != viewer || order_salesperson_id != viewer)
     {
         return Err(AppError::Forbidden);
     }

@@ -843,11 +843,13 @@ impl InvoiceRepository for PgInvoices {
                        inv.id AS invoice_id,
                        inv.customer_id AS invoice_customer_id,
                        inv.warehouse_id AS invoice_warehouse_id,
+                       inv.customer_salesperson_id AS invoice_customer_salesperson_id,
                        inv.salesperson_id AS invoice_salesperson_id,
                        inv.placed_at AS invoice_placed_at,
                        a.customer_id AS after_sale_customer_id,
                        ao.warehouse_id AS after_sale_warehouse_id,
-                       acu.salesperson_id AS after_sale_salesperson_id,
+                       acu.salesperson_id AS after_sale_customer_salesperson_id,
+                       ao.salesperson_id AS after_sale_salesperson_id,
                        ao.placed_at AS after_sale_placed_at,
                        ej.created_by AS export_job_created_by,
                        ej.id AS export_job_id,
@@ -855,7 +857,8 @@ impl InvoiceRepository for PgInvoices {
                   FROM files f
                   LEFT JOIN LATERAL (
                     SELECT i.id, i.customer_id, o.warehouse_id,
-                           cu.salesperson_id, o.placed_at
+                           cu.salesperson_id AS customer_salesperson_id,
+                           o.salesperson_id, o.placed_at
                       FROM invoices i
                       JOIN orders o ON o.id = i.order_id
                       JOIN customers cu ON cu.id = i.customer_id
@@ -904,6 +907,9 @@ impl InvoiceRepository for PgInvoices {
                         .try_get::<Option<i64>, _>("invoice_warehouse_id")
                         .map_err(map_sqlx_error)?
                         .map(WarehouseId::new),
+                    invoice_customer_salesperson_id: opt_identity(
+                        "invoice_customer_salesperson_id",
+                    )?,
                     invoice_salesperson_id: opt_identity("invoice_salesperson_id")?,
                     invoice_placed_at: row.try_get("invoice_placed_at").map_err(map_sqlx_error)?,
                     after_sale_customer_id: opt_customer("after_sale_customer_id")?,
@@ -911,6 +917,9 @@ impl InvoiceRepository for PgInvoices {
                         .try_get::<Option<i64>, _>("after_sale_warehouse_id")
                         .map_err(map_sqlx_error)?
                         .map(WarehouseId::new),
+                    after_sale_customer_salesperson_id: opt_identity(
+                        "after_sale_customer_salesperson_id",
+                    )?,
                     after_sale_salesperson_id: opt_identity("after_sale_salesperson_id")?,
                     after_sale_placed_at: row
                         .try_get("after_sale_placed_at")

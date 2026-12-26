@@ -2995,6 +2995,37 @@ async fn mp_b3_payment_acting_header_denied_and_customer_self() {
             "{label} 无代客头查支付单必须 403：{no_header}"
         );
 
+        // 无代客头 sync/create 也必须 403（员工不是客户本人）。
+        let (status, no_header_sync) = post_with_key(
+            &fx.router,
+            &sync_uri,
+            token,
+            &format!("mp3-pay-sync-nh-{label}-{tag}"),
+            json!({}),
+        )
+        .await;
+        assert_eq!(
+            status,
+            StatusCode::FORBIDDEN,
+            "{label} 无代客头主动查单必须 403：{no_header_sync}"
+        );
+        let no_header_key = format!("mp3-pay-create-nh-{label}-{tag}");
+        let (status, no_header_create) =
+            post_with_key(&fx.router, &create_uri, token, &no_header_key, json!({})).await;
+        assert_eq!(
+            status,
+            StatusCode::FORBIDDEN,
+            "{label} 无代客头发起支付必须 403：{no_header_create}"
+        );
+        let no_header_idem: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM idempotency_keys WHERE scope = 'payment.create' AND key = $1",
+        )
+        .bind(&no_header_key)
+        .fetch_one(&fx.pool)
+        .await
+        .expect("统计无头支付幂等键");
+        assert_eq!(no_header_idem, 0, "{label} 无代客头越权不得占幂等");
+
         // sync：不得触发渠道查单/入账。
         let (status, body) = post_acting_with_key(
             &fx.router,
@@ -3059,8 +3090,205 @@ async fn mp_b3_payment_acting_header_denied_and_customer_self() {
             .expect("统计渠道通知");
     assert_eq!(notifications, 0, "越权 sync 不得写入渠道通知/入账记录");
 
-    // 正向：客户本人可查自己的支付单。
+    // 正向：客户本人可查自己的支付单；带他人代客头也忽略该头（仍按登录身份）。
     let (status, self_body) = get(&fx.router, &get_uri, &fx.customer_token).await;
     assert_eq!(status, StatusCode::OK, "客户本人查支付单失败：{self_body}");
     assert_eq!(self_body["payment_no"], payment_no.as_str());
+    let (status, ignored_body) = get_acting(
+        &fx.router,
+        &get_uri,
+        &fx.customer_token,
+        fx.customer_id + 999_999,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "客户带他人代客头仍按本人登录身份处理：{ignored_body}"
+    );
+    assert_eq!(ignored_body["payment_no"], payment_no.as_str());
+
+    // 双身份用例：同一用户同时挂员工身份（激活）与客户档案，锁死 identity_kind != Customer 早退。
+    let dual_user_id: i64 =
+        sqlx::query_scalar("INSERT INTO users (openid, phone) VALUES ($1, $2) RETURNING id")
+            .bind(format!("m3_14_dual_{tag}"))
+            .bind(unique_mobile("137"))
+            .fetch_one(&fx.pool)
+            .await
+            .expect("种双身份用户");
+    let dual_customer_identity: i64 = sqlx::query_scalar(
+        "INSERT INTO identities (user_id, kind, code) VALUES ($1, 'customer', $2) RETURNING id",
+    )
+    .bind(dual_user_id)
+    .bind(format!("M3DUALC{tag}"))
+    .fetch_one(&fx.pool)
+    .await
+    .expect("种双身份客户身份");
+    let dual_customer_id: i64 = sqlx::query_scalar(
+        "INSERT INTO customers (identity_id, company_name, phone, status, approved_at)
+         VALUES ($1, $2, $3, 'approved', now()) RETURNING id",
+    )
+    .bind(dual_customer_identity)
+    .bind(format!("M14 双身份客户{tag}"))
+    .bind(unique_mobile("138"))
+    .fetch_one(&fx.pool)
+    .await
+    .expect("种双身份客户档案");
+    let dual_staff_identity: i64 = sqlx::query_scalar(
+        "INSERT INTO identities (user_id, kind, code) VALUES ($1, 'staff', $2) RETURNING id",
+    )
+    .bind(dual_user_id)
+    .bind(format!("M3DUALS{tag}"))
+    .fetch_one(&fx.pool)
+    .await
+    .expect("种双身份员工身份");
+    let dual_group: i64 = sqlx::query_scalar(
+        "INSERT INTO permission_groups
+           (name, all_warehouses, warehouse_ids, salesperson_scope, customer_scope,
+            permissions, can_view_cost, months_limit)
+         VALUES ($1, true, '{}', 'all', 'all', ARRAY['order.view','order.edit','sales.edit'],
+                 false, NULL)
+         RETURNING id",
+    )
+    .bind(format!("M14PG-{tag}-dual"))
+    .fetch_one(&fx.pool)
+    .await
+    .expect("种双身份权限组");
+    sqlx::query(
+        "INSERT INTO staff_credentials (identity_id, login_name, password_hash, group_id)
+         VALUES ($1, $2, '$argon2id$placeholder', $3)",
+    )
+    .bind(dual_staff_identity)
+    .bind(format!("m14_dual_staff_{tag}"))
+    .bind(dual_group)
+    .execute(&fx.pool)
+    .await
+    .expect("种双身份员工凭据");
+    let dual_staff_token = format!("m3-14-{tag}-dualstaff");
+    let dual_customer_token = format!("m3-14-{tag}-dualcust");
+    for (token, identity_id) in [
+        (&dual_staff_token, dual_staff_identity),
+        (&dual_customer_token, dual_customer_identity),
+    ] {
+        sqlx::query(
+            "INSERT INTO sessions (user_id, token_hash, channel, active_identity_id,
+                                   auth_version, expires_at)
+             VALUES ($1, $2, 'mini', $3, 1, now() + interval '1 day')",
+        )
+        .bind(dual_user_id)
+        .bind(session_token_hash(token))
+        .bind(identity_id)
+        .execute(&fx.pool)
+        .await
+        .expect("种双身份会话");
+    }
+
+    // 双身份员工激活态：即便同一用户挂客户档案，支付/报价仍按员工 403。
+    let (status, dual_body) =
+        get_acting(&fx.router, &get_uri, &dual_staff_token, fx.customer_id).await;
+    assert_eq!(
+        status,
+        StatusCode::FORBIDDEN,
+        "双身份用户激活员工身份查支付单必须 403：{dual_body}"
+    );
+    assert!(dual_body.get("payment_no").is_none(), "{dual_body}");
+    let dual_key = format!("mp3-pay-dual-{tag}");
+    let (status, dual_create) = post_acting_with_key(
+        &fx.router,
+        &create_uri,
+        &dual_staff_token,
+        fx.customer_id,
+        &dual_key,
+        json!({}),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::FORBIDDEN,
+        "双身份用户激活员工身份发起支付必须 403：{dual_create}"
+    );
+    let dual_sync_key = format!("mp3-pay-dual-sync-{tag}");
+    let (status, dual_sync) = post_acting_with_key(
+        &fx.router,
+        &sync_uri,
+        &dual_staff_token,
+        fx.customer_id,
+        &dual_sync_key,
+        json!({}),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::FORBIDDEN,
+        "双身份用户激活员工身份主动查单必须 403：{dual_sync}"
+    );
+
+    // 报价详情四组合：本人 200 / 本人+他人代客头 200（忽略头）/ 他人客户 403 / 员工+代客头 403。
+    let quote_fx: i64 = sqlx::query_scalar(
+        "INSERT INTO quotes (customer_id, channel, warehouse_id, goods_amount_cent, discount_cent,
+                             payable_cent, version_hash, expires_at)
+         VALUES ($1, 'self', $2, 4800, 0, 4800, $3, now() + interval '1 day') RETURNING id",
+    )
+    .bind(fx.customer_id)
+    .bind(fx.warehouse_id)
+    .bind(format!("v-{tag}-fx"))
+    .fetch_one(&fx.pool)
+    .await
+    .expect("种客户报价");
+    let quote_dual: i64 = sqlx::query_scalar(
+        "INSERT INTO quotes (customer_id, channel, warehouse_id, goods_amount_cent, discount_cent,
+                             payable_cent, version_hash, expires_at)
+         VALUES ($1, 'self', $2, 4800, 0, 4800, $3, now() + interval '1 day') RETURNING id",
+    )
+    .bind(dual_customer_id)
+    .bind(fx.warehouse_id)
+    .bind(format!("v-{tag}-dual"))
+    .fetch_one(&fx.pool)
+    .await
+    .expect("种双身份客户报价");
+    let quote_uri = format!("/api/v1/quotes/{quote_fx}");
+    let (status, quote_self) = get(&fx.router, &quote_uri, &fx.customer_token).await;
+    assert_eq!(status, StatusCode::OK, "客户本人查报价应 200：{quote_self}");
+    assert_eq!(quote_self["quote_id"], quote_fx);
+    let (status, quote_ignored) =
+        get_acting(&fx.router, &quote_uri, &fx.customer_token, dual_customer_id).await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "客户带他人代客头查自己报价应 200（忽略头）：{quote_ignored}"
+    );
+    assert_eq!(quote_ignored["quote_id"], quote_fx);
+    for (label, token) in [
+        ("other-customer", &dual_customer_token),
+        ("priv-staff", &priv_token),
+        ("zero-staff", &zero_token),
+        ("dual-staff", &dual_staff_token),
+    ] {
+        let (status, body) = get_acting(&fx.router, &quote_uri, token, fx.customer_id).await;
+        assert_eq!(
+            status,
+            StatusCode::FORBIDDEN,
+            "{label} 查他人报价必须 403：{body}"
+        );
+        assert!(
+            body.get("quote_id").is_none()
+                && body.get("goods_amount_cent").is_none()
+                && body.get("payable_cent").is_none()
+                && body.get("items").is_none(),
+            "{label} 403 不得泄露报价字段：{body}"
+        );
+    }
+    // 双身份客户激活客户身份：自己的报价可查（证明双身份档案真实存在）。
+    let (status, dual_quote) = get(
+        &fx.router,
+        &format!("/api/v1/quotes/{quote_dual}"),
+        &dual_customer_token,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "双身份客户激活客户身份查自己报价应 200：{dual_quote}"
+    );
+    assert_eq!(dual_quote["quote_id"], quote_dual);
 }

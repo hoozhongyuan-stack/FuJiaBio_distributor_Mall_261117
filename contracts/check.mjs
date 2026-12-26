@@ -2398,6 +2398,15 @@ for (const path of M5_05_PATHS) {
     'margin_cent',
     'cost_visible',
     'cost_value',
+    'total_cost',
+    'total_cost_cent',
+    'line_cost',
+    'line_cost_cent',
+    'cost_total',
+    'total_delivery_cost',
+    'total_delivery_cost_cent',
+    'total_delivery_fee',
+    'total_delivery_fee_cent',
   ]
   const assertNoCostFields = (schema, label) => {
     const names = collectPropertyNames(schema)
@@ -2729,6 +2738,29 @@ for (const path of M5_05_PATHS) {
     ],
     'GET /couriers/me/delivery-fees response',
   )
+  const feesRootFields = [
+    'month',
+    'total_cent',
+    'settled_cent',
+    'pending_settle_cent',
+    'pending_sign_cent',
+    'pending_sign_count',
+    'items',
+    'pending_items',
+  ]
+  check(
+    feesSchema?.additionalProperties === false,
+    'MP-B3 GET /couriers/me/delivery-fees 根响应必须声明 additionalProperties: false',
+  )
+  check(
+    typeof feesSchema?.$ref === 'undefined',
+    'MP-B3 GET /couriers/me/delivery-fees 根响应禁止使用业务 schema $ref',
+  )
+  check(
+    sameSet(Object.keys(feesSchema?.properties ?? {}), feesRootFields),
+    'MP-B3 GET /couriers/me/delivery-fees 根响应字段必须精确为 8 个字段',
+  )
+  assertNoCostFields(feesSchema, 'GET /couriers/me/delivery-fees response')
   const feesProps = feesSchema?.properties ?? {}
   expectTypes(feesProps.pending_sign_count, 'integer', 'delivery-fees.pending_sign_count')
   expectTypes(feesProps.pending_sign_cent, 'integer', 'delivery-fees.pending_sign_cent')
@@ -2908,6 +2940,24 @@ for (const path of M5_05_PATHS) {
     sameSet(Object.keys(transferItemSchema?.properties ?? {}), transferItemFields),
     'MP-B3 CourierTaskDetail.transfers[] 必须精确为 9 个字段',
   )
+  const transferTypes = {
+    request_id: 'integer',
+    task_no: 'string',
+    from_courier_id: 'integer',
+    to_courier_id: 'integer',
+    initiated_by: 'string',
+    status: 'string',
+    reason: 'string',
+    created_at: 'string',
+    decided_at: ['string', 'null'],
+  }
+  for (const [field, expected] of Object.entries(transferTypes)) {
+    expectTypes(
+      transferItemSchema?.properties?.[field],
+      expected,
+      `CourierTaskDetail.transfers[].${field}`,
+    )
+  }
 
   const signSchema = courierDetail?.properties?.sign
   const signFields = [
@@ -2929,6 +2979,17 @@ for (const path of M5_05_PATHS) {
     sameSet(Object.keys(signSchema?.properties ?? {}), signFields),
     'MP-B3 CourierTaskDetail.sign 必须精确为 8 个字段',
   )
+  const signTypes = {
+    signer_name: 'string',
+    courier_id: 'integer',
+    pay_channel: ['string', 'null'],
+    actual_collected_cent: 'integer',
+    proof_file_id: ['integer', 'null'],
+    signed_at: 'string',
+  }
+  for (const [field, expected] of Object.entries(signTypes)) {
+    expectTypes(signSchema?.properties?.[field], expected, `CourierTaskDetail.sign.${field}`)
+  }
   const signItemSchema = signSchema?.properties?.items?.items
   const signItemFields = ['order_item_id', 'qty_received']
   check(
@@ -2939,6 +3000,16 @@ for (const path of M5_05_PATHS) {
   check(
     sameSet(Object.keys(signItemSchema?.properties ?? {}), signItemFields),
     'MP-B3 CourierTaskDetail.sign.items[] 必须精确为 order_item_id/qty_received',
+  )
+  expectTypes(
+    signItemSchema?.properties?.order_item_id,
+    'integer',
+    'CourierTaskDetail.sign.items[].order_item_id',
+  )
+  expectTypes(
+    signItemSchema?.properties?.qty_received,
+    'integer',
+    'CourierTaskDetail.sign.items[].qty_received',
   )
   const recoveryItemSchema = signSchema?.properties?.recovery_items?.items
   const recoveryItemFields = [
@@ -2961,6 +3032,20 @@ for (const path of M5_05_PATHS) {
     sameSet(Object.keys(recoveryItemSchema?.properties ?? {}), recoveryItemFields),
     'MP-B3 CourierTaskDetail.sign.recovery_items[] 必须精确为 5 个字段',
   )
+  const recoveryTypes = {
+    recovery_product_id: 'integer',
+    product_name: 'string',
+    unit_price_cent: 'integer',
+    qty: 'integer',
+    amount_cent: 'integer',
+  }
+  for (const [field, expected] of Object.entries(recoveryTypes)) {
+    expectTypes(
+      recoveryItemSchema?.properties?.[field],
+      expected,
+      `CourierTaskDetail.sign.recovery_items[].${field}`,
+    )
+  }
   const candidateItemSchema = courierDetail?.properties?.transfer_candidates?.items
   const candidateItemFields = ['courier_id', 'name']
   check(
@@ -2975,6 +3060,16 @@ for (const path of M5_05_PATHS) {
   check(
     sameSet(Object.keys(candidateItemSchema?.properties ?? {}), candidateItemFields),
     'MP-B3 CourierTaskDetail.transfer_candidates[] 必须精确为 courier_id/name',
+  )
+  expectTypes(
+    candidateItemSchema?.properties?.courier_id,
+    'integer',
+    'CourierTaskDetail.transfer_candidates[].courier_id',
+  )
+  expectTypes(
+    candidateItemSchema?.properties?.name,
+    'string',
+    'CourierTaskDetail.transfer_candidates[].name',
   )
   assertNoCostFields(courierDetail, 'CourierTaskDetail')
   assertNoCostFields(poolSchema?.properties?.items, 'PoolTaskDetail.items[]')
@@ -3022,6 +3117,17 @@ for (const path of M5_05_PATHS) {
       `MP-B3 支付接口[${index}]契约必须写明仅客户本人、代客头不生效与 403`,
     )
   }
+  for (const [path, method] of [
+    ['/orders/{order_no}/payments', 'post'],
+    ['/payments/{payment_no}', 'get'],
+    ['/payments/{payment_no}/sync', 'post'],
+    ['/quotes/{quote_id}', 'get'],
+  ]) {
+    check(
+      Boolean(doc?.paths?.[path]?.[method]?.responses?.['403']),
+      `MP-B3 ${method.toUpperCase()} ${path} 必须声明 403 响应`,
+    )
+  }
   check(
     String(doc?.paths?.['/quotes/{quote_id}']?.get?.description ?? '').includes(
       'X-Acting-Customer-Id',
@@ -3036,6 +3142,12 @@ for (const path of M5_05_PATHS) {
       check(
         String(param?.description ?? '').includes('越界夹紧'),
         `MP-B3 ${path} ${name} 契约必须写明越界夹紧口径`,
+      )
+      check(
+        param?.schema?.type === 'integer' &&
+          typeof param?.schema?.minimum === 'undefined' &&
+          typeof param?.schema?.maximum === 'undefined',
+        `MP-B3 ${path} ${name} 必须仅声明 integer（删除 minimum/maximum，越界夹紧不 422）`,
       )
     }
   }

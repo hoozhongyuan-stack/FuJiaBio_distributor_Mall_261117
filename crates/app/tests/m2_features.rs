@@ -1108,6 +1108,336 @@ async fn m2_cart_and_quote() {
         "409 不带 details：{body}"
     );
 
+    // ---------- U58 代客写路径授权收口（第四轮复核） ----------
+    // 非归属业务员 / all+self 业务员 / 零权限 Staff 带代客头：加购、取价、报价、下单全部 403，
+    // 且购物车行 / 报价 / 订单 / 幂等键增量为 0；归属业务员（sales.edit + 本人客户）正向通过。
+    let allself_group = seed_group(
+        &pool,
+        &format!("M2-sales-allself-{run}"),
+        &["sales.edit", "customer.view", "order.view"],
+        "all",
+    )
+    .await;
+    sqlx::query("UPDATE permission_groups SET salesperson_scope = 'self' WHERE id = $1")
+        .bind(allself_group)
+        .execute(&pool)
+        .await
+        .expect("all+self 权限组");
+    let allself_login = format!("m2_sales_c_{run}");
+    seed_login(
+        &pool,
+        &format!("m2_sales_c_{run}"),
+        &format!("M2YWY3{run}"),
+        "salesperson",
+        &allself_login,
+        SALES_PASSWORD,
+        allself_group,
+    )
+    .await;
+    let zero_group = seed_group(&pool, &format!("M2-zero-{run}"), &[], "all").await;
+    let zero_login = format!("m2_zero_{run}");
+    let zero_identity = seed_login(
+        &pool,
+        &format!("m2_zero_{run}"),
+        &format!("M2ZERO{run}"),
+        "staff",
+        &zero_login,
+        SALES_PASSWORD,
+        zero_group,
+    )
+    .await;
+    let allself_token = staff_login(&router, &allself_login, SALES_PASSWORD).await;
+    let zero_token = staff_login(&router, &zero_login, SALES_PASSWORD).await;
+
+    let sku_for_stock: i64 = sqlx::query_scalar("SELECT sku_id FROM sku_units WHERE id = $1")
+        .bind(box_unit)
+        .fetch_one(&pool)
+        .await
+        .expect("读销售单位所属 SKU");
+    sqlx::query(
+        "INSERT INTO stock_balances (warehouse_id, sku_id, on_hand, reserved, cost_value)
+         VALUES ($1, $2, 100, 0, 100.0)
+         ON CONFLICT (warehouse_id, sku_id) DO UPDATE
+           SET on_hand = GREATEST(stock_balances.on_hand, 100),
+               cost_value = GREATEST(stock_balances.cost_value, 100.0)",
+    )
+    .bind(warehouse_id)
+    .bind(sku_for_stock)
+    .execute(&pool)
+    .await
+    .expect("确保代客正向下单库存");
+
+    let count_cart_lines = |pool: &PgPool, customer_id: i64| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query_scalar::<_, i64>(
+                "SELECT count(*) FROM cart_items ci
+                   JOIN carts ca ON ca.id = ci.cart_id
+                  WHERE ca.acting_customer_id = $1",
+            )
+            .bind(customer_id)
+            .fetch_one(&pool)
+            .await
+            .expect("统计代客购物车行")
+        }
+    };
+    let count_quotes = |pool: &PgPool, customer_id: i64| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query_scalar::<_, i64>("SELECT count(*) FROM quotes WHERE customer_id = $1")
+                .bind(customer_id)
+                .fetch_one(&pool)
+                .await
+                .expect("统计客户报价")
+        }
+    };
+    let count_orders = |pool: &PgPool, customer_id: i64| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query_scalar::<_, i64>("SELECT count(*) FROM orders WHERE customer_id = $1")
+                .bind(customer_id)
+                .fetch_one(&pool)
+                .await
+                .expect("统计客户订单")
+        }
+    };
+    let cart_before = count_cart_lines(&pool, customer_a).await;
+    let quotes_before = count_quotes(&pool, customer_a).await;
+    let orders_before = count_orders(&pool, customer_a).await;
+
+    let mut bad_keys = Vec::new();
+    for (label, token) in [
+        ("sales-b", &sales_b),
+        ("all-self", &allself_token),
+        ("zero-staff", &zero_token),
+    ] {
+        let (status, _, body) = call(
+            &router,
+            Method::POST,
+            "/api/v1/cart/items",
+            Some(token),
+            Some(customer_a),
+            Some(json!({"sku_unit_id": box_unit, "qty": 1})),
+        )
+        .await;
+        assert_eq!(
+            status,
+            StatusCode::FORBIDDEN,
+            "{label} 代客加购应 403：{body}"
+        );
+        let (status, _, body) = call(
+            &router,
+            Method::POST,
+            "/api/v1/pricing/quote",
+            Some(token),
+            Some(customer_a),
+            Some(json!({"items": [{"sku_unit_id": box_unit, "qty": 1}]})),
+        )
+        .await;
+        assert_eq!(
+            status,
+            StatusCode::FORBIDDEN,
+            "{label} 代客取价应 403：{body}"
+        );
+        let (status, _, body) = call(
+            &router,
+            Method::POST,
+            "/api/v1/quotes",
+            Some(token),
+            Some(customer_a),
+            Some(json!({
+                "warehouse_id": warehouse_id,
+                "items": [{"sku_unit_id": box_unit, "qty": 1}]
+            })),
+        )
+        .await;
+        assert_eq!(
+            status,
+            StatusCode::FORBIDDEN,
+            "{label} 代客报价应 403：{body}"
+        );
+        let key = format!("m2-assist-deny-{label}-{run}");
+        let (status, _, body) = call_with_idem(
+            &router,
+            "/api/v1/orders",
+            token,
+            Some(customer_a),
+            &key,
+            Some(json!({"quote_id": 1, "payment_method": "cod"})),
+        )
+        .await;
+        assert_eq!(
+            status,
+            StatusCode::FORBIDDEN,
+            "{label} 代客下单应 403：{body}"
+        );
+        bad_keys.push(key);
+    }
+
+    // 零权限 Staff 即使是客户归属人也不得代客写（缺现有权限码 sales.edit，不得绕开）。
+    sqlx::query("UPDATE customers SET salesperson_id = $1 WHERE id = $2")
+        .bind(zero_identity)
+        .bind(customer_a)
+        .execute(&pool)
+        .await
+        .expect("客户临时归属零权限员工");
+    let (status, _, body) = call(
+        &router,
+        Method::POST,
+        "/api/v1/cart/items",
+        Some(&zero_token),
+        Some(customer_a),
+        Some(json!({"sku_unit_id": box_unit, "qty": 1})),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::FORBIDDEN,
+        "零权限归属 Staff 代客加购也应 403：{body}"
+    );
+    let zero_owner_key = format!("m2-assist-deny-zero-owner-{run}");
+    let (status, _, body) = call_with_idem(
+        &router,
+        "/api/v1/orders",
+        &zero_token,
+        Some(customer_a),
+        &zero_owner_key,
+        Some(json!({"quote_id": 1, "payment_method": "cod"})),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::FORBIDDEN,
+        "零权限归属 Staff 代客下单也应 403：{body}"
+    );
+    bad_keys.push(zero_owner_key);
+    sqlx::query("UPDATE customers SET salesperson_id = $1 WHERE id = $2")
+        .bind(sales_a)
+        .bind(customer_a)
+        .execute(&pool)
+        .await
+        .expect("恢复客户归属 sales_a");
+
+    assert_eq!(
+        count_cart_lines(&pool, customer_a).await,
+        cart_before,
+        "越权代客不得新增购物车行"
+    );
+    assert_eq!(
+        count_quotes(&pool, customer_a).await,
+        quotes_before,
+        "越权代客不得新增报价"
+    );
+    assert_eq!(
+        count_orders(&pool, customer_a).await,
+        orders_before,
+        "越权代客不得新增订单"
+    );
+    for key in &bad_keys {
+        let count: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM idempotency_keys WHERE scope = 'order.submit' AND key = $1",
+        )
+        .bind(key)
+        .fetch_one(&pool)
+        .await
+        .expect("统计越权下单幂等键");
+        assert_eq!(count, 0, "越权下单不得占幂等键 {key}");
+    }
+
+    // 归属业务员 A 正向：加购 / 报价 / 下单全链路通过。
+    let (status, _, cart_ok) = call(
+        &router,
+        Method::POST,
+        "/api/v1/cart/items",
+        Some(&sales_a_token),
+        Some(customer_a),
+        Some(json!({"sku_unit_id": box_unit, "qty": 1})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "归属业务员代客加购失败：{cart_ok}");
+    assert!(
+        !cart_ok["items"].as_array().expect("items").is_empty(),
+        "代客加购应写入目标客户的车：{cart_ok}"
+    );
+    let (status, _, quote_ok) = call(
+        &router,
+        Method::POST,
+        "/api/v1/quotes",
+        Some(&sales_a_token),
+        Some(customer_a),
+        Some(json!({
+            "warehouse_id": warehouse_id,
+            "items": [{"sku_unit_id": box_unit, "qty": 1}],
+            "expected_slot": "am"
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "归属业务员代客报价失败：{quote_ok}");
+    let quote_ok_id = quote_ok["quote_id"].as_i64().expect("quote_id");
+    let quote_ok_version = quote_ok["quote_version"]
+        .as_str()
+        .expect("version")
+        .to_owned();
+    let (status, _, order_ok) = call_with_idem(
+        &router,
+        "/api/v1/orders",
+        &sales_a_token,
+        Some(customer_a),
+        &format!("m2-assist-ok-{run}"),
+        Some(json!({
+            "quote_id": quote_ok_id,
+            "payment_method": "cod",
+            "quote_version": quote_ok_version,
+            "expected_slot": "am"
+        })),
+    )
+    .await;
+    assert!(
+        status == StatusCode::CREATED || status == StatusCode::OK,
+        "归属业务员代客下单失败：{order_ok}"
+    );
+    assert!(
+        order_ok["order_no"].is_string(),
+        "归属业务员代客下单应返回订单号：{order_ok}"
+    );
+    assert_eq!(
+        count_cart_lines(&pool, customer_a).await,
+        cart_before + 1,
+        "归属业务员代客应新增 1 条购物车行"
+    );
+    assert_eq!(
+        count_quotes(&pool, customer_a).await,
+        quotes_before + 1,
+        "归属业务员代客应新增 1 张报价"
+    );
+    assert_eq!(
+        count_orders(&pool, customer_a).await,
+        orders_before + 1,
+        "归属业务员代客应新增 1 张订单"
+    );
+
+    // 客户本人不受影响：自己的购物车与取价仍可用。
+    let (status, _, self_cart) = call(
+        &router,
+        Method::GET,
+        "/api/v1/cart",
+        Some(&token_a),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "客户本人读车失败：{self_cart}");
+    let (status, _, self_quote) = call(
+        &router,
+        Method::POST,
+        "/api/v1/pricing/quote",
+        Some(&token_a),
+        None,
+        Some(json!({"items": [{"sku_unit_id": box_unit, "qty": 1}]})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "客户本人取价失败：{self_quote}");
+
     pool.close().await;
 }
 
