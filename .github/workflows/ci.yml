@@ -1297,7 +1297,9 @@ jobs:
         run: cargo test -p b2b-app --test m2_features -- --include-ignored --nocapture
 
       # M0 ②–⑦ + outbox 与 M1 九条验收的端到端证据：真实数据库 + 应用角色（b2b_login）。
-      # 该命令会重跑全部真库二进制（含 m4_05_invoice），因此同样注入 FILE_STORAGE_DIR。
+      # 该命令运行未标 ignore 的真库二进制；已标记 ignore 的真库套件由各自专步 --include-ignored 执行
+      # （m2_features / m3_10_finance / m4_04_refund_execution / m4_05_invoice），
+      # 仍注入 FILE_STORAGE_DIR 以覆盖其余需文件目录的真库用例。
       - name: M0 + M1 端到端（②③⑤⑦④⑥ + outbox + U01/U02/U04/U18/U19/U20/U24/U32/U39）
         if: matrix.suite == 'integration'
         env:
