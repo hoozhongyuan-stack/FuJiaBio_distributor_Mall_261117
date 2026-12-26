@@ -158,9 +158,6 @@
       <view class="row-line entry-row" bindtap="openAgreement" data-code="register">
         <view>注册协议与隐私协议</view><view class="muted">›</view>
       </view>
-      <view class="row-line entry-row" bindtap="goCategory">
-        <view>去分类选购</view><view class="muted">›</view>
-      </view>
     </view>
 
     <view class="logout" bindtap="onLogout">退出登录</view>

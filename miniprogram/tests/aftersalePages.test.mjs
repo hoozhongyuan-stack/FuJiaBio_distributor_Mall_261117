@@ -388,7 +388,6 @@ function setupCreateForSubmit(page, overrides = {}) {
 const CREATE_PAGE = 'packages/aftersale/pages/create/index.ts'
 const DETAIL_PAGE = 'packages/aftersale/pages/detail/index.ts'
 const HOME_PAGE = 'packages/aftersale/pages/home/index.ts'
-const INDEX_PAGE = 'pages/index/index.ts'
 const PROFILE_PAGE = 'pages/profile/index.ts'
 const ORDER_DETAIL_PAGE = 'pages/order/detail/index.ts'
 

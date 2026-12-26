@@ -280,7 +280,7 @@ test('V2-B-04 静态：「我的」页功能区收敛为单一列表并承接迁
   }
   assert.equal((profileWxml.match(/class="order-shortcut"/g) || []).length, 4)
 
-  // 单一功能区卡片：9 个入口行，采购类入口保持 approved 门控
+  // 单一功能区卡片：8 个入口行，采购类入口保持 approved 门控
   const entries = [
     ['优惠券/领券中心', 'goCoupons'],
     ['收货地址', 'goAddressList'],
@@ -290,7 +290,6 @@ test('V2-B-04 静态：「我的」页功能区收敛为单一列表并承接迁
     ['消息中心', 'goNotifications'],
     ['联系客服', 'onServiceTap'],
     ['注册协议与隐私协议', 'openAgreement'],
-    ['去分类选购', 'goCategory'],
   ]
   for (const [label, handler] of entries) {
     assert.ok(profileWxml.includes(label), `我的页缺少「${label}」入口`)
@@ -298,6 +297,10 @@ test('V2-B-04 静态：「我的」页功能区收敛为单一列表并承接迁
   }
   assert.equal((profileWxml.match(/class="row-line entry-row"/g) || []).length, entries.length)
   assert.equal((profileWxml.match(/<view class="card-title">更多功能<\/view>/g) || []).length, 1)
+
+  // D7 唯一归属：分类入口只保留 TabBar / 首页「快速订货」，我的页不再保留第三入口
+  assert.ok(!profileWxml.includes('去分类选购'), '我的页不应保留「去分类选购」行')
+  assert.ok(!profileWxml.includes('bindtap="goCategory"'), '我的页不应再绑定 goCategory')
 
   const approvedBlock = profileWxml.slice(
     profileWxml.indexOf('<block wx:if="{{approved}}">'),
@@ -341,7 +344,7 @@ test('V2-B-04 路由：首页与我的入口无死链，Tab 页用 switchTab', (
   assert.equal(indexPage.goCoupons, undefined)
   assert.equal(indexPage.goAfterSales, undefined)
 
-  // 我的页功能区：普通页 navigateTo + 分类 switchTab
+  // 我的页功能区：普通页 navigateTo；分类入口已按 D7 收敛（处理器同步删除）
   resetWx()
   const profilePage = loadPage('pages/profile/index.ts').page
   profilePage.goOrders()
@@ -351,7 +354,6 @@ test('V2-B-04 路由：首页与我的入口无死链，Tab 页用 switchTab', (
   profilePage.goAfterSales()
   profilePage.goMarketing()
   profilePage.goNotifications()
-  profilePage.goCategory()
   for (const call of wxState.navigateTo) {
     assert.ok(routes.has(routePath(call.url)), `我的页路由未注册：${call.url}`)
   }
@@ -364,7 +366,12 @@ test('V2-B-04 路由：首页与我的入口无死链，Tab 页用 switchTab', (
     'pages/marketing/home/index',
     'pages/notifications/index',
   ])
-  assert.equal(wxState.switchTab.at(-1).url, '/pages/category/index')
+  assert.equal(profilePage.goCategory, undefined, '我的页已删除 goCategory 处理器')
+  assert.equal(wxState.switchTab.length, 0, '我的页功能区不再有分类 Tab 跳转')
+
+  // goLogin 的 Tab 语义：回首页使用 switchTab
+  profilePage.goLogin()
+  assert.equal(wxState.switchTab.at(-1).url, '/pages/index/index')
   assert.ok(tabRoutes.has(routePath(wxState.switchTab.at(-1).url)))
 })
 
