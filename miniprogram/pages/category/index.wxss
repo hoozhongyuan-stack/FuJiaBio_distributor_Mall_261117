@@ -1,0 +1,299 @@
+.category-page {
+  padding-bottom: 220rpx;
+}
+
+.empty-glyph {
+  font-size: 64rpx;
+  font-weight: var(--font-weight-medium);
+  line-height: 1;
+}
+
+.search-bar {
+  display: flex;
+  align-items: center;
+  gap: 16rpx;
+  margin-bottom: var(--space-2);
+}
+
+.search-input {
+  flex: 1;
+}
+
+.cat-strip {
+  white-space: nowrap;
+  display: flex;
+  margin-bottom: var(--layout-section-gap);
+}
+
+.cat-tab {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: 132rpx;
+  min-height: var(--layout-tap-target-min);
+  padding: 12rpx 8rpx;
+  box-sizing: border-box;
+  color: var(--color-text-secondary);
+  border-radius: var(--radius-input);
+}
+
+.cat-tab--active {
+  color: var(--color-text-selected);
+  background: var(--color-bg-selected);
+}
+
+.cat-tab-icon {
+  width: 64rpx;
+  height: 64rpx;
+  border-radius: var(--radius-input);
+  background: var(--color-bg-inset);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: var(--font-body-strong-size);
+  line-height: 1;
+}
+
+.cat-tab-text {
+  margin-top: 8rpx;
+  font-size: var(--font-caption-size);
+  line-height: var(--font-caption-line-height);
+}
+
+.sk-strip {
+  height: 152rpx;
+  margin-bottom: var(--layout-section-gap);
+}
+
+.cat-body {
+  display: flex;
+  align-items: flex-start;
+  gap: 12rpx;
+}
+
+.cat-side {
+  position: sticky;
+  top: 12rpx;
+  width: 168rpx;
+  flex: none;
+  background: var(--color-bg-card);
+  border-radius: var(--radius-input);
+  padding: 8rpx 0;
+  box-sizing: border-box;
+}
+
+.cat-side-item {
+  min-height: var(--layout-tap-target-min);
+  display: flex;
+  align-items: center;
+  padding: 0 16rpx 0 24rpx;
+  font-size: var(--font-secondary-size);
+  line-height: var(--font-secondary-line-height);
+  color: var(--color-text-secondary);
+  box-sizing: border-box;
+}
+
+.cat-side-item--active {
+  background: var(--color-bg-selected);
+  color: var(--color-text-selected);
+  font-weight: var(--font-weight-medium);
+  border-left: 6rpx solid var(--color-border-focus);
+}
+
+.cat-main {
+  flex: 1;
+  min-width: 0;
+  min-height: 600rpx;
+}
+
+.cat-sort {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: var(--color-bg-card);
+  border-radius: var(--radius-input);
+  padding: 4rpx 8rpx;
+  margin-bottom: var(--space-2);
+}
+
+.cat-sort-btn {
+  flex: 1;
+  min-height: 72rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: var(--font-caption-size);
+  line-height: var(--font-caption-line-height);
+  color: var(--color-text-secondary);
+  text-align: center;
+  padding: 0 4rpx;
+}
+
+.cat-sort-btn--active {
+  color: var(--color-text-selected);
+  font-weight: var(--font-weight-medium);
+}
+
+.cat-sort-btn--muted {
+  color: var(--color-text-disabled);
+}
+
+.cat-product {
+  display: flex;
+  gap: 16rpx;
+  background: var(--color-bg-card);
+  border-radius: var(--radius-card);
+  padding: 20rpx;
+  margin-bottom: var(--space-2);
+  box-sizing: border-box;
+}
+
+.cat-product-cover {
+  width: 144rpx;
+  height: 144rpx;
+  flex: none;
+  border-radius: var(--radius-input);
+  background: var(--color-bg-inset);
+}
+
+.cat-product-cover--empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--empty-icon-color);
+  font-size: 48rpx;
+  font-weight: var(--font-weight-medium);
+}
+
+.cat-product-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.cat-product-name {
+  font-size: var(--font-body-size);
+  line-height: var(--font-body-line-height);
+  font-weight: var(--font-body-strong-weight);
+  color: var(--color-text-primary);
+}
+
+.cat-product-foot {
+  margin-top: 12rpx;
+  align-items: flex-end;
+}
+
+.cat-product-price {
+  font-size: var(--font-body-strong-size);
+  line-height: var(--font-body-strong-line-height);
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text-primary);
+}
+
+.cat-product-add {
+  width: 56rpx;
+  height: 56rpx;
+  flex: none;
+  border-radius: var(--radius-pill);
+  background: var(--color-action-primary-bg);
+  color: var(--color-action-primary-text);
+  font-size: var(--font-section-title-size);
+  line-height: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.list-tip {
+  text-align: center;
+  padding: 16rpx 0;
+}
+
+.list-loading {
+  text-align: center;
+  padding: 16rpx 0;
+  color: var(--color-text-tertiary);
+  font-size: var(--font-caption-size);
+}
+
+.cat-cart {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  min-height: var(--layout-sticky-bar-height);
+  padding: 16rpx 24rpx calc(16rpx + env(safe-area-inset-bottom));
+  box-sizing: border-box;
+  background: var(--color-bg-card);
+  box-shadow: var(--shadow-sticky-bar);
+  display: flex;
+  align-items: center;
+  gap: 16rpx;
+  z-index: 10;
+}
+
+.cat-cart-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 16rpx;
+}
+
+.cat-cart-glyph {
+  width: 72rpx;
+  height: 72rpx;
+  flex: none;
+  border-radius: var(--radius-input);
+  background: var(--color-bg-selected);
+  color: var(--color-action-primary-bg);
+  font-size: var(--font-body-strong-size);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.cat-cart-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.cat-cart-label {
+  font-size: var(--font-body-size);
+  line-height: var(--font-body-line-height);
+  color: var(--color-text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cat-cart-action {
+  flex: none;
+  min-width: 160rpx;
+}
+
+.pack-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.pack-option {
+  min-width: 150rpx;
+  min-height: var(--layout-tap-target-min);
+  padding: 0 24rpx;
+  border-radius: var(--radius-pill);
+  background: var(--color-bg-inset);
+  color: var(--color-text-secondary);
+  font-size: var(--font-body-size);
+  line-height: var(--layout-tap-target-min);
+  text-align: center;
+  box-sizing: border-box;
+}
+
+.pack-option--active {
+  background: var(--color-bg-selected);
+  color: var(--color-text-selected);
+  font-weight: var(--font-weight-medium);
+}

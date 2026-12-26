@@ -1,0 +1,52 @@
+.empty-glyph {
+  font-size: 64rpx;
+  font-weight: var(--font-weight-medium);
+  line-height: 1;
+}
+
+.state-loading {
+  padding: 64rpx 0;
+  text-align: center;
+  color: var(--color-text-tertiary);
+  font-size: var(--font-body-size);
+}
+
+.state-title {
+  font-size: var(--font-section-title-size);
+  line-height: var(--font-section-title-line-height);
+  font-weight: var(--font-section-title-weight);
+  color: var(--color-text-primary);
+}
+
+.state-desc {
+  margin: 12rpx 0 24rpx;
+  line-height: var(--font-body-line-height);
+}
+
+.state-info {
+  margin-bottom: 24rpx;
+}
+
+.state-btn {
+  width: 100%;
+  margin-top: 24rpx;
+}
+
+.agree-text {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--font-secondary-size);
+  line-height: var(--font-secondary-line-height);
+  color: var(--color-text-secondary);
+}
+
+.agree-link {
+  color: var(--color-text-link);
+}
+
+.agreement-html {
+  font-size: var(--font-secondary-size);
+  line-height: var(--font-secondary-line-height);
+  color: var(--color-text-secondary);
+  word-break: break-all;
+}

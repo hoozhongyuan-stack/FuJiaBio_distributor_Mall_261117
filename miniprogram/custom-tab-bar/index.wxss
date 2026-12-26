@@ -1,0 +1,68 @@
+.tab-bar {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  min-height: var(--layout-tab-bar-height);
+  padding-bottom: env(safe-area-inset-bottom);
+  background: var(--color-bg-tab-bar);
+  border-top: 1rpx solid var(--color-border-hairline);
+  box-sizing: border-box;
+  z-index: 20;
+}
+
+.tab-item {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: var(--layout-tap-target-min);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  color: var(--color-text-secondary);
+}
+
+.tab-item--active {
+  color: var(--color-text-selected);
+}
+
+.tab-glyph {
+  width: 48rpx;
+  height: 48rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-input);
+  background: var(--color-bg-inset);
+  font-size: var(--font-caption-size);
+  line-height: 1;
+  font-weight: var(--font-weight-medium);
+}
+
+.tab-item--active .tab-glyph {
+  background: var(--color-bg-selected);
+}
+
+.tab-text {
+  margin-top: 6rpx;
+  font-size: var(--font-micro-size);
+  line-height: var(--font-micro-line-height);
+}
+
+.tab-badge {
+  position: absolute;
+  top: 10rpx;
+  left: calc(50% + 12rpx);
+  min-width: 32rpx;
+  height: 32rpx;
+  padding: 0 6rpx;
+  border-radius: var(--radius-pill);
+  background: var(--color-action-danger-bg);
+  color: var(--color-action-primary-text);
+  font-size: var(--font-micro-size);
+  line-height: 32rpx;
+  text-align: center;
+  box-sizing: border-box;
+}

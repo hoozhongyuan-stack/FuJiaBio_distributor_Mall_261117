@@ -6,6 +6,7 @@
  */
 
 import {
+  addCartItem,
   downloadPublicImage,
   fetchHomeLayout,
   fetchMe,
@@ -29,6 +30,18 @@ import {
   hasToken,
   setToken,
 } from '../../utils/session'
+import { setCartBadge, syncTabBar } from '../../utils/tabbar'
+
+interface HomeProductView {
+  product_id: number
+  name: string
+  cover_url: string
+  price_text: string
+  sku_unit_id: number | null
+  min_order_qty: number
+  unit_name: string
+  can_add_to_cart: boolean
+}
 
 Page({
   data: {
@@ -49,9 +62,12 @@ Page({
     noticeRequestId: '',
     keyword: '',
     banners: [] as Array<SlotView & { image_path: string }>,
-    products: [] as Array<{ product_id: number; name: string; cover_url: string; price_text: string }>,
+    notices: [] as Array<SlotView & { image_path: string }>,
+    noticeVisible: false,
+    products: [] as HomeProductView[],
     productsLoading: false,
     productsError: '',
+    addingProductId: 0,
     devMock: false,
     devMockNotice: DEV_MOCK_NOTICE,
     reduceMotion: false,
@@ -63,6 +79,7 @@ Page({
 
   onShow() {
     this.setData({ devMock: isDevMockSession(), reduceMotion: getReduceMotion() })
+    syncTabBar(this, 0)
     void this.refresh()
   },
 
@@ -81,10 +98,11 @@ Page({
       const layout = await fetchHomeLayout()
       const view = buildHomeView(layout)
       const banners = await hydrateImages(view.banners, downloadPublicImage)
-      this.setData({ banners })
+      const notices = await hydrateImages(view.notices ?? [], downloadPublicImage)
+      this.setData({ banners, notices })
     } catch {
       // 营销位失败不阻断首页入口；搜索/热销独立加载。
-      this.setData({ banners: [] })
+      this.setData({ banners: [], notices: [] })
     }
   },
 
@@ -102,6 +120,13 @@ Page({
           name: item.name,
           cover_url: item.cover_url === null ? '' : item.cover_url,
           price_text: productPriceText(item),
+          sku_unit_id: item.sku_unit_id === undefined ? null : item.sku_unit_id,
+          min_order_qty:
+            item.min_order_qty === undefined || item.min_order_qty === null || item.min_order_qty < 1
+              ? 1
+              : item.min_order_qty,
+          unit_name: item.unit_name === undefined || item.unit_name === null ? '' : item.unit_name,
+          can_add_to_cart: item.can_add_to_cart === true,
         })),
         productsLoading: false,
       })
@@ -145,9 +170,61 @@ Page({
     }
   },
 
-  onProductTap() {
-    // 仓库无商品详情页（计划 §5.7 不新增页面），商品卡暂不跳转。
-    wx.showToast({ title: '商品详情暂未开放', icon: 'none' })
+  onProductTap(event: { currentTarget: { dataset: { id?: number } } }) {
+    const id = event.currentTarget.dataset.id
+    if (id === undefined || id <= 0) return
+    wx.navigateTo({ url: `/pages/product/detail/index?productId=${id}` })
+  },
+
+  /** 热销卡快捷加购：直接用列表返回的默认销售单位与起订量加入购物车。 */
+  async onQuickAdd(event: { currentTarget: { dataset: { id?: number } } }) {
+    const id = event.currentTarget.dataset.id
+    if (id === undefined || this.data.addingProductId !== 0) return
+    const product = this.data.products.find((item) => item.product_id === id)
+    if (product === undefined) return
+    if (!product.can_add_to_cart || product.sku_unit_id === null) {
+      wx.showToast({ title: '该商品暂不可加购', icon: 'none' })
+      return
+    }
+    this.setData({ addingProductId: id })
+    try {
+      const cart = await addCartItem(product.sku_unit_id, product.min_order_qty)
+      const count = cart.items.reduce((sum, item) => sum + item.qty, 0)
+      setCartBadge(count)
+      wx.showToast({ title: '已加入购物车', icon: 'success' })
+    } catch (error) {
+      wx.showToast({ title: describeError(error).message, icon: 'none' })
+    } finally {
+      this.setData({ addingProductId: 0 })
+    }
+  },
+
+  /** 公告条：打开公告弹层（内容来自 /home-layout notices 运营位）。 */
+  onNoticeTap() {
+    if (this.data.notices.length === 0) return
+    this.setData({ noticeVisible: true })
+  },
+
+  closeNotice() {
+    this.setData({ noticeVisible: false })
+  },
+
+  noop() {
+    // 阻止弹层内容区点击冒泡关闭
+  },
+
+  onNoticeItemTap(event: { currentTarget: { dataset: { index?: number } } }) {
+    const index = event.currentTarget.dataset.index
+    if (index === undefined) return
+    const notice = this.data.notices[index]
+    if (notice === undefined) return
+    this.setData({ noticeVisible: false })
+    this.openBannerLink(notice.link)
+  },
+
+  /** 常购清单（N-01）属 MP-B5 全新开发，这里只做占位提示，不造演示数据。 */
+  onComingSoon() {
+    wx.showToast({ title: '常购清单正在准备中，敬请期待', icon: 'none' })
   },
 
   /** 有令牌就拉一次 `/auth/me`，令牌失效时请求层会清令牌并回到本页。 */
@@ -298,11 +375,14 @@ Page({
       noticeRequestId: '',
       keyword: '',
       banners: [],
+      notices: [],
+      noticeVisible: false,
       products: [],
       productsLoading: false,
       productsError: '',
       devMock: isDevMockSession(),
     })
+    setCartBadge(0)
     wx.showToast({ title: '已退出登录', icon: 'none' })
   },
 
@@ -311,8 +391,12 @@ Page({
     wx.setClipboardData({ data: this.data.requestId })
   },
 
+  goCategory() {
+    wx.switchTab({ url: '/pages/category/index' })
+  },
+
   goCart() {
-    wx.navigateTo({ url: '/pages/cart/index' })
+    wx.switchTab({ url: '/pages/cart/index' })
   },
 
   goOrders() {
@@ -341,6 +425,14 @@ Page({
 
   goDelivery() {
     wx.navigateTo({ url: '/packages/delivery/pages/home/index' })
+  },
+
+  goProfile() {
+    wx.switchTab({ url: '/pages/profile/index' })
+  },
+
+  goRegister() {
+    wx.navigateTo({ url: '/pages/register/index' })
   },
 })
 

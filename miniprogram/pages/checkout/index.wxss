@@ -169,6 +169,25 @@
   line-height: 1.5;
 }
 
+.addr-foot {
+  align-items: flex-start;
+  gap: 16rpx;
+}
+
+.addr-foot .addr-detail {
+  flex: 1;
+  min-width: 0;
+  margin-top: 0;
+}
+
+.addr-manage {
+  flex: none;
+  color: var(--color-text-link);
+  font-size: var(--font-caption-size);
+  line-height: var(--font-caption-line-height);
+  padding: 8rpx 0 8rpx 16rpx;
+}
+
 .addr-hint {
   max-width: 460rpx;
   text-align: right;

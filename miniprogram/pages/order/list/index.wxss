@@ -2,6 +2,64 @@
   padding-bottom: 40rpx;
 }
 
+.tabs--six .tab {
+  font-size: var(--font-micro-size);
+  padding: 0 4rpx;
+}
+
+.filter-bar {
+  background: var(--color-bg-card);
+  border-radius: var(--radius-input);
+  padding: 16rpx 20rpx;
+  margin-bottom: var(--layout-section-gap);
+}
+
+.filter-row {
+  display: flex;
+  align-items: center;
+  gap: 12rpx;
+  margin-bottom: 12rpx;
+}
+
+.filter-row:last-child {
+  margin-bottom: 0;
+}
+
+.filter-picker {
+  flex: 1;
+  min-width: 0;
+}
+
+.filter-date {
+  height: 64rpx;
+  line-height: 64rpx;
+  padding: 0 16rpx;
+  border-radius: var(--radius-input);
+  background: var(--color-bg-inset);
+  color: var(--color-text-secondary);
+  font-size: var(--font-caption-size);
+  text-align: center;
+}
+
+.filter-clear {
+  flex: none;
+  padding: 12rpx 0 12rpx 8rpx;
+  color: var(--color-text-link);
+  font-size: var(--font-caption-size);
+}
+
+.filter-input {
+  flex: 1;
+  min-width: 0;
+  height: 64rpx;
+  padding: 0 20rpx;
+  font-size: var(--font-caption-size);
+}
+
+.order-summary {
+  margin-bottom: 8rpx;
+}
+
 .empty-glyph {
   font-size: 64rpx;
   font-weight: var(--font-weight-medium);

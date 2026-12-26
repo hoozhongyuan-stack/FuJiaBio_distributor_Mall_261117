@@ -1,11 +1,13 @@
 /**
- * 我的订单列表：5 个客户侧状态各一 Tab，页码与数据按 Tab 分开保存。
- *
- * 切 Tab 不丢各自的页码；下拉刷新只重置当前 Tab；上拉继续加载当前 Tab。
+ * 我的订单列表（MP-P11 / W-09）：
+ * - 6 个状态 Tab：全部 / 待付款 / 待发货 / 配送中 / 已完成 / 已取消（「全部」不传 customer_status）；
+ * - 筛选条：下单日期区间 date_from/date_to + 关键词 keyword（`GET /orders` 既有能力，设计稿疑点 #15 按后端真实能力补齐）；
+ * - 分页与数据按 Tab 分开保存；切 Tab 不丢各自页码；下拉刷新重置当前 Tab；上拉继续加载当前 Tab；
+ * - 空态区分 E1（正常无数据）与 E2（筛选无结果，清空筛选条件）。
  */
 
 import { fetchOrders, OrderSummary } from '../../../utils/api'
-import { DatasetEvent } from '../../../utils/events'
+import { DatasetEvent, InputEvent } from '../../../utils/events'
 import {
   channelText,
   customerStatusText,
@@ -32,6 +34,7 @@ interface OrderRowView {
   placed_text: string
   payment_text: string
   cod_overdue: boolean
+  summary_text: string
 }
 
 interface TabState {
@@ -50,6 +53,11 @@ type ListData = {
   errorMessage: string
   requestId: string
   emptyText: string
+  filteredEmpty: boolean
+  hasActiveFilters: boolean
+  dateFrom: string
+  dateTo: string
+  keyword: string
   finished: boolean
   reduceMotion: boolean
   skeletonState: string
@@ -58,6 +66,7 @@ type ListData = {
 }
 
 const TABS = [
+  { key: '', label: '全部' },
   { key: 'pending_payment', label: '待付款' },
   { key: 'pending_shipment', label: '待发货' },
   { key: 'shipping', label: '配送中' },
@@ -65,7 +74,16 @@ const TABS = [
   { key: 'cancelled', label: '已取消' },
 ]
 
+function emptyTextFor(tabKey: string, label: string): string {
+  return tabKey === '' ? '还没有订单' : `还没有${label}订单`
+}
+
 function toRow(summary: OrderSummary): OrderRowView {
+  const kindCount = summary.item_kind_count === undefined ? 0 : summary.item_kind_count
+  const totalQty = summary.total_qty === undefined ? 0 : summary.total_qty
+  const summaryParts: string[] = []
+  if (kindCount > 0) summaryParts.push(`${kindCount} 款`)
+  if (totalQty > 0) summaryParts.push(`${totalQty} 件`)
   return {
     order_no: summary.order_no,
     status_text: customerStatusText(summary.customer_status),
@@ -78,6 +96,7 @@ function toRow(summary: OrderSummary): OrderRowView {
     placed_text: formatDateTime(summary.placed_at),
     payment_text: paymentMethodText(summary.payment_method),
     cod_overdue: summary.cod_overdue,
+    summary_text: summaryParts.join(' · '),
   }
 }
 
@@ -98,7 +117,12 @@ Page({
     loading: false,
     errorMessage: '',
     requestId: '',
-    emptyText: '还没有待付款订单',
+    emptyText: '还没有订单',
+    filteredEmpty: false,
+    hasActiveFilters: false,
+    dateFrom: '',
+    dateTo: '',
+    keyword: '',
     finished: false,
     reduceMotion: false,
     skeletonState: 'loading',
@@ -106,8 +130,13 @@ Page({
     timedOut: false,
   } as ListData,
 
-  onLoad() {
-    void this.loadTab(0, true)
+  onLoad(query?: Record<string, string | undefined>) {
+    const status = query === undefined || query.status === undefined ? '' : query.status
+    const index = TABS.findIndex((tab) => tab.key === status)
+    const activeIndex = index >= 0 ? index : 0
+    const tab = TABS[activeIndex]
+    this.setData({ activeIndex, emptyText: emptyTextFor(tab.key, tab.label) })
+    void this.loadTab(activeIndex, true)
   },
 
   onShow() {
@@ -131,7 +160,7 @@ Page({
   },
 
   onTabTap(event: DatasetEvent<{ index: number }>) {
-    const index = event.currentTarget.dataset.index
+    const index = Number(event.currentTarget.dataset.index)
     const tab = this.data.tabs[index]
     if (tab === undefined || index === this.data.activeIndex) return
     const state = this.data.states[tab.key]
@@ -139,13 +168,58 @@ Page({
       activeIndex: index,
       items: state === undefined ? [] : state.items,
       finished: state === undefined ? false : state.finished,
-      emptyText: `还没有${tab.label}订单`,
+      emptyText: emptyTextFor(tab.key, tab.label),
+      filteredEmpty: false,
       errorMessage: '',
       requestId: '',
     })
     if (state === undefined || !state.loaded) {
       void this.loadTab(index, true)
     }
+  },
+
+  onDateFromChange(event: WechatMiniprogram.CustomEvent<{ value: string }>) {
+    this.setData({ dateFrom: event.detail.value })
+  },
+
+  onDateToChange(event: WechatMiniprogram.CustomEvent<{ value: string }>) {
+    this.setData({ dateTo: event.detail.value })
+  },
+
+  onKeywordInput(event: InputEvent) {
+    this.setData({ keyword: event.detail.value })
+  },
+
+  /** 应用筛选：清空各 Tab 缓存后按当前筛选重载当前 Tab。 */
+  onSearch() {
+    this.resetTabsAndReload()
+  },
+
+  onClearFilters() {
+    this.setData({ dateFrom: '', dateTo: '', keyword: '' })
+    this.resetTabsAndReload()
+  },
+
+  resetTabsAndReload() {
+    const tab = this.data.tabs[this.data.activeIndex]
+    if (tab === undefined) return
+    const hasActiveFilters = this.computeHasActiveFilters()
+    this.setData({
+      states: emptyStates(),
+      items: [],
+      finished: false,
+      hasActiveFilters,
+      filteredEmpty: false,
+      errorMessage: '',
+      requestId: '',
+      loading: false,
+      emptyText: emptyTextFor(tab.key, tab.label),
+    })
+    void this.loadTab(this.data.activeIndex, true)
+  },
+
+  computeHasActiveFilters(): boolean {
+    return this.data.dateFrom !== '' || this.data.dateTo !== '' || this.data.keyword.trim() !== ''
   },
 
   async loadTab(index: number, reset: boolean) {
@@ -173,10 +247,21 @@ Page({
       gate.cancel()
       this.setData({ skeletonState: 'done' })
     }
-    this.setData({ loading: true, timedOut: false, skeletonSlow: false, errorMessage: '', requestId: '' })
+    const hasActiveFilters = this.computeHasActiveFilters()
+    this.setData({
+      loading: true,
+      timedOut: false,
+      skeletonSlow: false,
+      errorMessage: '',
+      requestId: '',
+      hasActiveFilters,
+    })
     try {
       const response = await fetchOrders({
-        customer_status: tab.key,
+        customer_status: tab.key === '' ? undefined : tab.key,
+        date_from: this.data.dateFrom,
+        date_to: this.data.dateTo,
+        keyword: this.data.keyword,
         page,
         page_size: PAGE_SIZE,
       })
@@ -189,11 +274,13 @@ Page({
         [tab.key]: { page, items: merged, finished, loaded: true },
       }
       const isActive = this.data.activeIndex === index
+      const emptyNow = isActive ? merged.length === 0 : this.data.items.length === 0
       if (showSkeleton) {
         this.setData({
           states,
           items: isActive ? merged : this.data.items,
           finished: isActive ? finished : this.data.finished,
+          filteredEmpty: emptyNow && hasActiveFilters,
         })
         gate.finish()
       } else {
@@ -202,6 +289,7 @@ Page({
           loading: false,
           items: isActive ? merged : this.data.items,
           finished: isActive ? finished : this.data.finished,
+          filteredEmpty: emptyNow && hasActiveFilters,
         })
       }
     } catch (error) {
@@ -232,6 +320,6 @@ Page({
   },
 
   goIndex() {
-    wx.reLaunch({ url: '/pages/index/index' })
+    wx.switchTab({ url: '/pages/index/index' })
   },
 })

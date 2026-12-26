@@ -1,0 +1,188 @@
+<view class="page category-page {{reduceMotion ? 'reduce-motion' : ''}}">
+  <view class="cat-head">
+    <view class="search-bar">
+      <input
+        class="input search-input"
+        confirm-type="search"
+        placeholder="搜索商品名称或规格"
+        value="{{keywordInput}}"
+        bindinput="onKeywordInput"
+        bindconfirm="onSearch"
+      />
+      <view class="btn btn-primary btn-small" bindtap="onSearch">搜索</view>
+    </view>
+
+    <!-- 一级分类横条（全部商品 + 一级分类） -->
+    <scroll-view class="cat-strip" scroll-x enable-flex wx:if="{{parentTabs.length > 0}}">
+      <view
+        class="cat-tab {{item.id === selectedParentId ? 'cat-tab--active' : ''}}"
+        wx:for="{{parentTabs}}"
+        wx:key="id"
+        data-id="{{item.id}}"
+        bindtap="onParentTap"
+      >
+        <view class="cat-tab-icon">{{item.glyph}}</view>
+        <view class="cat-tab-text">{{item.name}}</view>
+      </view>
+    </scroll-view>
+  </view>
+
+  <!-- 首屏骨架：列表形态（分类条 + 缩略图行 + 右侧加购方块） -->
+  <view
+    class="skeleton-host {{skeletonState === 'loading' ? 'skeleton-host--loading' : ''}} {{skeletonState === 'exiting' ? 'skeleton-host--exiting' : ''}}"
+    wx:if="{{(loading || skeletonState !== 'done') && !loaded && !timedOut && !errorMessage}}"
+    data-skeleton-slow="{{skeletonSlow}}"
+  >
+    <view class="skeleton skeleton--block sk-strip"></view>
+    <view class="skeleton-list">
+      <view class="skeleton-list__row" wx:for="{{[1, 2, 3]}}" wx:key="*this">
+        <view class="skeleton skeleton--block skeleton-list__thumb"></view>
+        <view class="skeleton-list__main">
+          <view class="skeleton skeleton-list__line"></view>
+          <view class="skeleton skeleton-list__line skeleton-list__line--sm"></view>
+        </view>
+        <view class="skeleton skeleton--block skeleton-list__add"></view>
+      </view>
+    </view>
+  </view>
+
+  <!-- 8s 超时 / 首屏加载失败 E6 -->
+  <view class="empty" wx:elif="{{timedOut}}">
+    <view class="empty__icon empty-glyph">!</view>
+    <view class="empty__title">内容没加载出来</view>
+    <view class="empty__desc">网络正常时重试一次通常能恢复</view>
+    <view class="empty__action" bindtap="retry">重新加载</view>
+  </view>
+
+  <view class="error-box" wx:elif="{{errorMessage && items.length === 0}}">
+    <view>{{errorMessage}}</view>
+    <view class="error-actions">
+      <view bindtap="retry">重新加载</view>
+      <view wx:if="{{requestId}}" bindtap="copyRequestId">复制 request_id：{{requestId}}</view>
+    </view>
+  </view>
+
+  <!-- E2 筛选无结果（保留搜索/分类/排序，只替换列表区） -->
+  <view class="empty" wx:elif="{{emptyFiltered}}">
+    <view class="empty__icon empty-glyph">搜</view>
+    <view class="empty__title">没有符合条件的商品</view>
+    <view class="empty__desc">试试调整关键词、规格或每箱瓶数</view>
+    <view class="empty__action" bindtap="onClearFilters">清空筛选条件</view>
+  </view>
+
+  <view class="error-box" wx:elif="{{errorMessage}}">
+    <view>{{errorMessage}}</view>
+    <view class="error-actions">
+      <view bindtap="onSearch">重新加载</view>
+      <view wx:if="{{requestId}}" bindtap="copyRequestId">复制 request_id：{{requestId}}</view>
+    </view>
+  </view>
+
+  <block wx:else>
+    <view class="cat-body">
+      <view class="cat-side">
+        <view
+          class="cat-side-item {{item.id === selectedChildId ? 'cat-side-item--active' : ''}}"
+          wx:for="{{sideItems}}"
+          wx:key="id"
+          data-id="{{item.id}}"
+          bindtap="onChildTap"
+        >{{item.name}}</view>
+      </view>
+
+      <view class="cat-main">
+      <view class="cat-sort">
+        <view class="cat-sort-btn {{sortMode === 'default' ? 'cat-sort-btn--active' : ''}}" data-key="default" bindtap="onSortTap">综合</view>
+        <view class="cat-sort-btn cat-sort-btn--muted" data-key="sales" bindtap="onSortTap">销量</view>
+        <view class="cat-sort-btn {{sortPriceActive ? 'cat-sort-btn--active' : ''}}" data-key="price" bindtap="onSortTap">
+          价格{{sortMode === 'price_asc' ? ' ↑' : (sortMode === 'price_desc' ? ' ↓' : '')}}
+        </view>
+        <view class="cat-sort-btn {{packFilter !== 0 ? 'cat-sort-btn--active' : ''}}" data-key="pack" bindtap="onSortTap">
+          筛选{{packFilter !== 0 ? ' · ' + packFilter + ' 瓶' : ''}}
+        </view>
+      </view>
+
+      <view class="cat-list" wx:if="{{items.length > 0}}">
+        <view
+          class="cat-product"
+          wx:for="{{items}}"
+          wx:key="product_id"
+          data-id="{{item.product_id}}"
+          bindtap="onProductTap"
+        >
+          <image wx:if="{{item.cover_url}}" class="cat-product-cover" src="{{item.cover_url}}" mode="aspectFill" />
+          <view wx:else class="cat-product-cover cat-product-cover--empty">商</view>
+          <view class="cat-product-main">
+            <view class="cat-product-name">{{item.name}}</view>
+            <view class="muted" wx:if="{{item.spec_text}}">{{item.spec_text}}</view>
+            <view class="row cat-product-foot">
+              <view class="cat-product-price num">{{item.price_text}}</view>
+              <view
+                class="cat-product-add"
+                wx:if="{{item.can_add_to_cart}}"
+                data-id="{{item.product_id}}"
+                catchtap="onQuickPick"
+              >+</view>
+            </view>
+          </view>
+        </view>
+        <view class="muted list-tip" wx:if="{{finished && items.length >= total}}">没有更多了</view>
+        <view class="muted list-tip" wx:elif="{{loadingMore}}">正在加载更多…</view>
+        <view class="muted list-tip" wx:else>上拉加载更多</view>
+      </view>
+
+      <view class="empty empty--inline" wx:elif="{{!listLoading && items.length === 0}}">
+        <view class="empty__icon empty-glyph">类</view>
+        <view class="empty__title">还没有可订购商品</view>
+        <view class="empty__desc">商品上架后会显示在这里</view>
+        <view class="empty__action" bindtap="retry">重新加载</view>
+      </view>
+
+        <view class="list-loading" wx:if="{{listLoading && items.length > 0}}">正在加载…</view>
+      </view>
+    </view>
+  </block>
+
+  <!-- 底部购物车条（MP-M21） -->
+  <view class="cat-cart">
+    <view class="cat-cart-info" bindtap="goCart">
+      <view class="cat-cart-glyph">车</view>
+      <view class="cat-cart-text">
+        <block wx:if="{{cartBarMode === 'member'}}">
+          <view class="cat-cart-label">{{cartCount > 0 ? cartAmountText + ' · ' + cartCount + ' 件' : '购物车是空的'}}</view>
+          <view class="muted">查看购物车</view>
+        </block>
+        <block wx:elif="{{cartBarMode === 'pending'}}">
+          <view class="cat-cart-label">审核通过后查看采购价</view>
+          <view class="muted">当前采购账号审核中</view>
+        </block>
+        <block wx:else>
+          <view class="cat-cart-label">登录后采购</view>
+          <view class="muted">已审核客户可查看专属采购价</view>
+        </block>
+      </view>
+    </view>
+    <view class="btn btn-primary btn-small cat-cart-action" bindtap="onCartBarAction">
+      {{cartBarMode === 'member' ? (cartCount > 0 && cartCanCheckout ? '去结算' : '去购物车') : (cartBarMode === 'pending' ? '查看审核进度' : '去登录')}}
+    </view>
+  </view>
+
+  <!-- 每箱瓶数筛选弹层（MP-M03） -->
+  <view class="sheet-mask" wx:if="{{packSheetVisible}}" bindtap="closePackSheet">
+    <view class="sheet" catchtap="noop">
+      <view class="row sheet-head">
+        <view class="sheet-title">每箱瓶数</view>
+        <view class="sheet-close" bindtap="closePackSheet">关闭</view>
+      </view>
+      <view class="pack-options">
+        <view
+          class="pack-option {{packFilter === item.value ? 'pack-option--active' : ''}}"
+          wx:for="{{packOptions}}"
+          wx:key="value"
+          data-value="{{item.value}}"
+          bindtap="onPackSelect"
+        >{{item.label}}</view>
+      </view>
+    </view>
+  </view>
+</view>

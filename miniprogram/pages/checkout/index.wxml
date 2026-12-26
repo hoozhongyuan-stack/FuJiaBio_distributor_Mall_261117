@@ -104,11 +104,17 @@
             <view class="value">{{addressLabels[addressIndex]}} ›</view>
           </view>
         </picker>
-        <view class="muted addr-detail">{{addressDetailText}}</view>
+        <view class="row addr-foot">
+          <view class="muted addr-detail">{{addressDetailText}}</view>
+          <view class="addr-manage" bindtap="goAddressList">管理地址</view>
+        </view>
       </block>
       <view class="row-line" wx:else>
         <view class="label">收货地址</view>
-        <view class="muted addr-hint">{{addressHint}}</view>
+        <view class="row-gap">
+          <view class="muted addr-hint">{{addressHint}}</view>
+          <view class="addr-manage" wx:if="{{addressMode === 'none'}}" bindtap="goAddressList">新增地址</view>
+        </view>
       </view>
     </view>
 

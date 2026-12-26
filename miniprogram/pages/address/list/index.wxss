@@ -1,0 +1,66 @@
+.address-page {
+  padding-bottom: 180rpx;
+}
+
+.empty-glyph {
+  font-size: 64rpx;
+  font-weight: var(--font-weight-medium);
+  line-height: 1;
+}
+
+.sk-name {
+  width: 220rpx;
+  height: 32rpx;
+}
+
+.sk-tag {
+  width: 120rpx;
+  height: 36rpx;
+  border-radius: var(--radius-tag);
+}
+
+.sk-address {
+  width: 86%;
+  height: 28rpx;
+  margin: 24rpx 0;
+}
+
+.sk-actions {
+  width: 60%;
+  height: 56rpx;
+  margin-left: auto;
+}
+
+.address-contact {
+  display: flex;
+  align-items: baseline;
+  gap: 16rpx;
+}
+
+.address-phone {
+  font-size: var(--font-secondary-size);
+}
+
+.address-detail {
+  margin: 20rpx 0;
+  font-size: var(--font-body-size);
+  line-height: var(--font-body-line-height);
+  color: var(--color-text-primary);
+}
+
+.address-actions {
+  align-items: center;
+}
+
+.address-id {
+  font-size: var(--font-micro-size);
+}
+
+.address-delete {
+  color: var(--color-text-danger);
+  background: var(--color-bg-card);
+}
+
+.address-add {
+  width: 100%;
+}

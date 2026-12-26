@@ -432,3 +432,116 @@ page {
   color: var(--color-status-exception-fg);
   border-color: var(--color-status-exception-border);
 }
+
+/* 底部弹层（公告 / 选规格 / 协议 / 发票 / 客服等共用；只用语义 token） */
+.sheet-mask {
+  position: fixed;
+  left: 0;
+  right: 0;
+  top: 0;
+  bottom: 0;
+  background: var(--color-bg-mask);
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+}
+
+.sheet {
+  max-height: 86vh;
+  overflow-y: auto;
+  background: var(--color-bg-card);
+  border-radius: var(--radius-sheet) var(--radius-sheet) 0 0;
+  padding: 32rpx 32rpx calc(32rpx + env(safe-area-inset-bottom));
+  box-sizing: border-box;
+  box-shadow: var(--shadow-popup);
+}
+
+.sheet-head {
+  margin-bottom: 24rpx;
+}
+
+.sheet-title {
+  font-size: var(--font-section-title-size);
+  line-height: var(--font-section-title-line-height);
+  font-weight: var(--font-section-title-weight);
+  color: var(--color-text-primary);
+}
+
+.sheet-close {
+  min-height: var(--layout-tap-target-min);
+  display: flex;
+  align-items: center;
+  color: var(--color-text-tertiary);
+  font-size: var(--font-secondary-size);
+  line-height: var(--font-secondary-line-height);
+  padding-left: 24rpx;
+}
+
+.sheet-item {
+  min-height: var(--layout-tap-target-min);
+  display: flex;
+  align-items: center;
+  padding: 16rpx 0;
+  border-bottom: 1rpx solid var(--color-border-hairline);
+  font-size: var(--font-body-size);
+  line-height: var(--font-body-line-height);
+  color: var(--color-text-primary);
+}
+
+.sheet-item:last-child {
+  border-bottom: none;
+}
+
+/* 表单字段与校验提示 */
+.field {
+  margin-bottom: var(--space-3);
+}
+
+.field-label {
+  margin-bottom: 12rpx;
+  font-size: var(--font-secondary-size);
+  line-height: var(--font-secondary-line-height);
+  color: var(--color-text-secondary);
+}
+
+.field-control {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.field-error {
+  margin-top: 8rpx;
+  color: var(--color-text-danger);
+  font-size: var(--font-caption-size);
+  line-height: var(--font-caption-line-height);
+}
+
+/* 自定义勾选控件（替代原生 checkbox，避免默认绿色） */
+.check-box {
+  width: 40rpx;
+  height: 40rpx;
+  flex: none;
+  border-radius: var(--radius-tag);
+  border: 2rpx solid var(--color-border-strong);
+  background: var(--color-bg-card);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: var(--font-caption-size);
+  line-height: 1;
+  color: var(--color-text-inverse);
+  box-sizing: border-box;
+}
+
+.check-box--active {
+  background: var(--color-action-primary-bg);
+  border-color: var(--color-action-primary-bg);
+}
+
+.check-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--layout-tap-target-min);
+}

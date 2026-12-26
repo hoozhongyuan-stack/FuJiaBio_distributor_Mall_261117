@@ -1,8 +1,14 @@
 {
   "pages": [
     "pages/index/index",
+    "pages/category/index",
     "pages/cart/index",
+    "pages/profile/index",
     "pages/checkout/index",
+    "pages/product/detail/index",
+    "pages/address/list/index",
+    "pages/address/edit/index",
+    "pages/register/index",
     "pages/order/result/index",
     "pages/order/list/index",
     "pages/order/detail/index",
@@ -11,6 +17,27 @@
     "pages/marketing/page/index",
     "pages/notifications/index"
   ],
+  "tabBar": {
+    "custom": true,
+    "list": [
+      {
+        "pagePath": "pages/index/index",
+        "text": "首页"
+      },
+      {
+        "pagePath": "pages/category/index",
+        "text": "分类"
+      },
+      {
+        "pagePath": "pages/cart/index",
+        "text": "购物车"
+      },
+      {
+        "pagePath": "pages/profile/index",
+        "text": "我的"
+      }
+    ]
+  },
   "subPackages": [
     {
       "root": "packages/salesman",

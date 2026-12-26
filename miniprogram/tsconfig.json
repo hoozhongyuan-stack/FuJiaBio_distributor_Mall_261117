@@ -13,5 +13,5 @@
     "esModuleInterop": true,
     "types": ["miniprogram-api-typings"]
   },
-  "include": ["app.ts", "pages/**/*.ts", "packages/**/*.ts", "utils/**/*.ts", "typings/**/*.d.ts"]
+  "include": ["app.ts", "custom-tab-bar/**/*.ts", "pages/**/*.ts", "packages/**/*.ts", "utils/**/*.ts", "typings/**/*.d.ts"]
 }

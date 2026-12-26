@@ -56,50 +56,146 @@
   </block>
 
   <block wx:else>
-    <view class="cell" wx:for="{{rows}}" wx:key="item_id">
-      <view class="row">
-        <view class="col item-main">
-          <view class="item-name {{item.settleable ? '' : 'item-invalid'}}">{{item.product_name}}</view>
-          <view class="muted">{{item.spec_text}} · {{item.unit_name}}</view>
-          <view class="tag tag-warn item-reason" wx:if="{{item.invalid_reason}}">{{item.invalid_reason}}</view>
-        </view>
-        <view class="item-price">
-          <view class="price num" wx:if="{{priceVisible}}">¥{{item.line_amount_text}}</view>
-          <view class="muted" wx:else>价格未开放</view>
-          <view class="muted num">单价 ¥{{item.unit_price_text}}</view>
-        </view>
+    <view class="row cart-head">
+      <view class="strong">购物车</view>
+      <view class="cart-delete {{selectedCount > 0 && !deleting ? '' : 'cart-delete--disabled'}}" bindtap="onDeleteSelected">
+        {{deleting ? '删除中…' : '删除选中' + (selectedCount > 0 ? '（' + selectedCount + '）' : '')}}
       </view>
+    </view>
 
-      <view class="row item-foot">
-        <view class="muted" wx:if="{{item.price_source_text}}">{{item.price_source_text}}</view>
-        <view class="row-gap">
-          <view
-            class="stepper-btn {{(!item.settleable || updatingItemId !== 0) ? 'btn-disabled' : ''}}"
-            data-id="{{item.item_id}}"
-            data-delta="{{-1}}"
-            bindtap="onStep"
-          >−</view>
-          <view class="stepper-qty num">{{item.qty}}</view>
-          <view
-            class="stepper-btn {{(!item.settleable || updatingItemId !== 0) ? 'btn-disabled' : ''}}"
-            data-id="{{item.item_id}}"
-            data-delta="{{1}}"
-            bindtap="onStep"
-          >+</view>
-          <view class="remove" data-id="{{item.item_id}}" bindtap="onRemove">删除</view>
+    <view class="cell" wx:for="{{rows}}" wx:key="item_id">
+      <view class="cart-item">
+        <view
+          class="check-box {{item.selected ? 'check-box--active' : ''}} {{item.selectable ? '' : 'check-box--disabled'}}"
+          data-id="{{item.item_id}}"
+          bindtap="onToggleSelect"
+        >
+          <text wx:if="{{item.selected}}">✓</text>
+        </view>
+        <view class="cart-item-body">
+          <view class="row">
+            <view class="col item-main">
+              <view class="item-name {{item.settleable ? '' : 'item-invalid'}}">{{item.product_name}}</view>
+              <view
+                class="muted item-spec-link"
+                wx:if="{{item.settleable}}"
+                data-id="{{item.item_id}}"
+                bindtap="onOpenSpecEditor"
+              >{{item.spec_text}} · {{item.unit_name}} ﹀</view>
+              <view class="muted" wx:else>{{item.spec_text}} · {{item.unit_name}}</view>
+              <view class="tag tag-warn item-reason" wx:if="{{item.invalid_reason}}">{{item.invalid_reason}}</view>
+            </view>
+            <view class="item-price">
+              <view class="price num" wx:if="{{priceVisible}}">¥{{item.line_amount_text}}</view>
+              <view class="muted" wx:else>价格未开放</view>
+              <view class="muted num">单价 ¥{{item.unit_price_text}}</view>
+            </view>
+          </view>
+
+          <view class="row item-foot">
+            <view class="muted" wx:if="{{item.price_source_text}}">{{item.price_source_text}}</view>
+            <view class="row-gap">
+              <view
+                class="stepper-btn {{(!item.settleable || updatingItemId !== 0) ? 'btn-disabled' : ''}}"
+                data-id="{{item.item_id}}"
+                data-delta="{{-1}}"
+                bindtap="onStep"
+              >−</view>
+              <view class="stepper-qty num">{{item.qty}}</view>
+              <view
+                class="stepper-btn {{(!item.settleable || updatingItemId !== 0) ? 'btn-disabled' : ''}}"
+                data-id="{{item.item_id}}"
+                data-delta="{{1}}"
+                bindtap="onStep"
+              >+</view>
+              <view class="remove" data-id="{{item.item_id}}" bindtap="onRemove">删除</view>
+            </view>
+          </view>
         </view>
       </view>
+    </view>
+
+    <!-- 优惠券行与起送差额（W-04）：抵扣与用券在结算页选择，这里给入口与 /quotes 起送试算 -->
+    <view class="cell coupon-cell">
+      <view class="row-line coupon-row" bindtap="goCoupons">
+        <view class="coupon-label">优惠券</view>
+        <view class="muted">{{couponHint}}</view>
+      </view>
+      <view class="muted coupon-gap" wx:if="{{minOrderGapText}}">{{minOrderGapText}}</view>
     </view>
 
     <view class="muted blocked-tip" wx:if="{{blocked}}">{{blockReason}}</view>
   </block>
 
   <view class="bar" wx:if="{{itemCount > 0 && skeletonState === 'done' && !timedOut && !errorMessage}}">
+    <view class="check-row bar-check" bindtap="onToggleAll">
+      <view class="check-box {{allSelected ? 'check-box--active' : ''}}">
+        <text wx:if="{{allSelected}}">✓</text>
+      </view>
+      <view class="muted">全选</view>
+    </view>
     <view class="bar-total">
-      <view class="muted">合计（不含运费）</view>
-      <view class="price total num" wx:if="{{priceVisible}}">¥{{goodsAmountText}}</view>
+      <view class="muted">选中合计（不含运费）</view>
+      <view class="price total num" wx:if="{{priceVisible}}">¥{{selectedAmountText}}</view>
       <view class="muted total" wx:else>价格未开放</view>
     </view>
     <view class="btn btn-primary {{canCheckout ? '' : 'btn-disabled'}}" bindtap="goCheckout">去结算</view>
+  </view>
+
+  <!-- 改规格/单位弹层（MP-M02 确认修改 → PATCH /cart/items/{item_id} 换单位） -->
+  <view class="sheet-mask" wx:if="{{editSheetVisible}}" bindtap="closeEditSheet">
+    <view class="sheet" catchtap="noop">
+      <view class="row sheet-head">
+        <view class="sheet-title">选择规格</view>
+        <view class="sheet-close" bindtap="closeEditSheet">关闭</view>
+      </view>
+      <view class="muted" wx:if="{{editLoading}}">正在加载规格…</view>
+      <view class="error-box" wx:elif="{{editError && !editDetail}}">{{editError}}</view>
+      <block wx:elif="{{editDetail}}">
+        <view class="sku-name">{{editProductName}}</view>
+        <view class="sku-meta num">{{editUnitPriceText}} · 可购 {{editStockText}}</view>
+
+        <view class="field-label">规格</view>
+        <view class="sku-options">
+          <view
+            class="sku-option {{item.active ? 'sku-option--active' : ''}}"
+            wx:for="{{editSpecOptions}}"
+            wx:key="sku_id"
+            data-id="{{item.sku_id}}"
+            bindtap="onEditSpecTap"
+          >{{item.spec_text}}</view>
+        </view>
+
+        <view class="field-label">销售单位</view>
+        <view class="sku-options">
+          <view
+            class="sku-option {{item.active ? 'sku-option--active' : ''}}"
+            wx:for="{{editUnitOptions}}"
+            wx:key="sku_unit_id"
+            data-id="{{item.sku_unit_id}}"
+            bindtap="onEditUnitTap"
+          >{{item.label}}</view>
+        </view>
+
+        <view class="row sku-qty-row">
+          <view class="field-label">数量（{{editMinQty}}–{{editMaxQty}}）</view>
+          <view class="row-gap">
+            <view class="stepper-btn {{editQty <= editMinQty ? 'btn-disabled' : ''}}" bindtap="onEditQtyMinus">−</view>
+            <view class="stepper-qty num">{{editQty}}</view>
+            <view class="stepper-btn {{editQty >= editMaxQty ? 'btn-disabled' : ''}}" bindtap="onEditQtyPlus">+</view>
+          </view>
+        </view>
+        <view class="row sku-subtotal">
+          <view class="muted">小计</view>
+          <view class="price num">{{editSubtotalText}}</view>
+        </view>
+        <view class="error-box" wx:if="{{editFieldError}}">{{editFieldError}}</view>
+        <view class="error-box" wx:if="{{editError}}">{{editError}}</view>
+        <view
+          class="btn btn-primary btn-full {{editCanAdd && !editModifying ? '' : 'btn-disabled'}}"
+          bindtap="onConfirmEdit"
+        >{{editModifying ? '修改中…' : '确认修改'}}</view>
+      </block>
+    </view>
   </view>
 </view>

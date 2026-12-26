@@ -101,6 +101,9 @@ type CheckoutData = {
   slotLabels: string[]
   slotIndex: number
   remark: string
+  /** 从购物车勾选带入的行 item_id（空数组表示全部可结算行，兼容代客购物车入口）。 */
+  selectedItemIds: number[]
+  needsAddressRefresh: boolean
   submitting: boolean
   quoting: boolean
   fieldErrors: Array<{ field: string; reason: string }>
@@ -155,6 +158,8 @@ const initialData: CheckoutData = {
   slotLabels: ['不限', '上午', '下午'],
   slotIndex: 0,
   remark: '',
+  selectedItemIds: [],
+  needsAddressRefresh: false,
   submitting: false,
   quoting: false,
   fieldErrors: [],
@@ -169,12 +174,34 @@ const initialData: CheckoutData = {
 Page({
   data: initialData,
 
-  onLoad() {
+  onLoad(query?: Record<string, string | undefined>) {
+    const rawIds = query === undefined || query.item_ids === undefined ? '' : query.item_ids
+    const selectedItemIds = rawIds
+      .split(',')
+      .map((part) => Number(part))
+      .filter((id) => Number.isFinite(id) && id > 0)
+    this.setData({ selectedItemIds })
     void this.init()
   },
 
   onShow() {
     this.setData({ reduceMotion: getReduceMotion() })
+    if (this.data.needsAddressRefresh) {
+      this.setData({ needsAddressRefresh: false })
+      if (this.data.cart !== null) {
+        void this.refreshAddressesAndQuote()
+      }
+    }
+  },
+
+  async refreshAddressesAndQuote() {
+    await this.loadAddresses()
+    await this.requestQuote()
+  },
+
+  goAddressList() {
+    this.setData({ needsAddressRefresh: true })
+    wx.navigateTo({ url: '/pages/address/list/index' })
   },
 
   async init() {
@@ -225,7 +252,20 @@ Page({
         gate.finish()
         return
       }
-      this.setData({ cart, items: summary.rows })
+      const selectedRows =
+        this.data.selectedItemIds.length === 0
+          ? summary.rows
+          : summary.rows.filter((row) => this.data.selectedItemIds.indexOf(row.item_id) >= 0)
+      if (selectedRows.length === 0) {
+        this.setData({
+          loadError: '购物车没有勾选可结算商品',
+          loadErrorKind: 'empty-cart',
+          loadErrorTitle: '购物车没有可结算商品',
+        })
+        gate.finish()
+        return
+      }
+      this.setData({ cart, items: selectedRows })
 
       const warehouses = await fetchWarehouses()
       if (gate.isTimedOut()) return
@@ -418,7 +458,9 @@ Page({
   async requestQuote() {
     const cart = this.data.cart
     if (cart === null) return
-    const lines = cartQuoteLines(cart)
+    const selected =
+      this.data.selectedItemIds.length === 0 ? undefined : this.data.selectedItemIds
+    const lines = cartQuoteLines(cart, selected)
     if (lines.length === 0) return
 
     const seq = this.data.quoteSeq + 1

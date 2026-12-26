@@ -1,0 +1,160 @@
+<view class="page detail-page {{reduceMotion ? 'reduce-motion' : ''}}">
+  <!-- 首屏骨架：详情形态（主图区 480rpx + 标题条 + 字段行） -->
+  <view
+    class="skeleton-host {{skeletonState === 'loading' ? 'skeleton-host--loading' : ''}} {{skeletonState === 'exiting' ? 'skeleton-host--exiting' : ''}}"
+    wx:if="{{(loading || skeletonState !== 'done') && !loaded && !timedOut && !notFound && !errorMessage}}"
+    data-skeleton-slow="{{skeletonSlow}}"
+  >
+    <view class="skeleton skeleton--block sk-hero"></view>
+    <view class="card">
+      <view class="skeleton sk-title"></view>
+      <view class="skeleton-detail__fields">
+        <view class="skeleton-detail__field" wx:for="{{[1, 2, 3]}}" wx:key="*this">
+          <view class="skeleton sk-label"></view>
+          <view class="skeleton sk-value"></view>
+        </view>
+      </view>
+    </view>
+    <view class="card">
+      <view class="skeleton sk-title sk-title--short"></view>
+      <view class="skeleton sk-line"></view>
+    </view>
+  </view>
+
+  <!-- E6 加载失败 / 8s 超时 -->
+  <view class="empty" wx:elif="{{timedOut}}">
+    <view class="empty__icon empty-glyph">!</view>
+    <view class="empty__title">内容没加载出来</view>
+    <view class="empty__desc">网络正常时重试一次通常能恢复</view>
+    <view class="empty__action" bindtap="retry">重新加载</view>
+  </view>
+
+  <!-- 商品不存在/已下架 -->
+  <view class="empty" wx:elif="{{notFound}}">
+    <view class="empty__icon empty-glyph">商</view>
+    <view class="empty__title">商品不存在或已下架</view>
+    <view class="empty__desc">可以回首页看看其他在售商品</view>
+    <view class="empty__action" bindtap="goIndex">回到首页</view>
+  </view>
+
+  <view class="error-box" wx:elif="{{errorMessage && !detail}}">
+    <view>{{errorMessage}}</view>
+    <view class="error-actions">
+      <view bindtap="retry">重新加载</view>
+      <view wx:if="{{requestId}}" bindtap="copyRequestId">复制 request_id：{{requestId}}</view>
+    </view>
+  </view>
+
+  <block wx:elif="{{detail}}">
+    <view class="notice-bar" wx:if="{{errorMessage}}">
+      <view class="notice-bar__text">刷新失败：{{errorMessage}}</view>
+      <view class="notice-bar__action" bindtap="retry">重试</view>
+    </view>
+
+    <view class="detail-hero">
+      <image wx:if="{{cover_url}}" class="detail-hero-image" src="{{cover_url}}" mode="aspectFill" />
+      <view wx:else class="detail-hero-image detail-hero-empty">商</view>
+    </view>
+
+    <view class="card">
+      <view class="row">
+        <view class="detail-name">{{name}}</view>
+        <view class="tag detail-tag" wx:if="{{priceVisible}}">客户专享价</view>
+      </view>
+      <view class="detail-price num {{priceVisible ? '' : 'detail-price--muted'}}">{{priceText}}</view>
+      <view class="muted detail-spec">{{specSummary}}</view>
+    </view>
+
+    <view class="card card-tight">
+      <view class="row-line detail-row" bindtap="openSkuSheet">
+        <view class="detail-row-label">选择规格和单位</view>
+        <view class="muted">{{selectedUnitName || '请选择规格'}} ›</view>
+      </view>
+      <view class="divider"></view>
+      <view class="row-line detail-row" bindtap="goCoupons">
+        <view class="detail-row-label">优惠券</view>
+        <view class="muted">查看我的券 ›</view>
+      </view>
+    </view>
+
+    <view class="card">
+      <view class="card-title">采购说明</view>
+      <view class="muted detail-note">起订量以所选规格和销售单位为准，单笔上限 {{maxQty}} 件；起送金额与券抵扣以结算页试算为准；签收时请核对数量及包装。</view>
+    </view>
+
+    <view class="card" wx:if="{{detailHtml}}">
+      <view class="card-title">商品详情</view>
+      <rich-text class="detail-html" nodes="{{detailHtml}}"></rich-text>
+    </view>
+  </block>
+
+  <!-- 底部操作条 -->
+  <view class="detail-bar" wx:if="{{detail}}">
+    <view class="btn btn-plain btn-small detail-cart" bindtap="goCart">购物车</view>
+    <view class="btn btn-primary detail-main" bindtap="onMainAction">{{mainActionText}}</view>
+  </view>
+
+  <!-- 选择规格弹层（MP-M02） -->
+  <view class="sheet-mask" wx:if="{{sheetVisible}}" bindtap="closeSkuSheet">
+    <view class="sheet" catchtap="noop">
+      <view class="row sheet-head">
+        <view class="sheet-title">选择规格</view>
+        <view class="sheet-close" bindtap="closeSkuSheet">关闭</view>
+      </view>
+
+      <view class="sku-summary">
+        <image wx:if="{{cover_url}}" class="sku-thumb" src="{{cover_url}}" mode="aspectFill" />
+        <view wx:else class="sku-thumb sku-thumb--empty">商</view>
+        <view class="sku-summary-main">
+          <view class="sku-name">{{name}}</view>
+          <view class="sku-price num">{{unitPriceText}}</view>
+          <view class="muted">可购 {{stockText}} · {{minOrderQty}} {{selectedUnitName}}起订</view>
+        </view>
+      </view>
+
+      <view class="field-label">规格</view>
+      <view class="sku-options">
+        <view
+          class="sku-option {{item.active ? 'sku-option--active' : ''}}"
+          wx:for="{{specOptions}}"
+          wx:key="sku_id"
+          data-id="{{item.sku_id}}"
+          bindtap="onSpecTap"
+        >{{item.spec_text}}</view>
+      </view>
+
+      <view class="field-label">销售单位</view>
+      <view class="sku-options">
+        <view
+          class="sku-option {{item.active ? 'sku-option--active' : ''}}"
+          wx:for="{{unitOptions}}"
+          wx:key="sku_unit_id"
+          data-id="{{item.sku_unit_id}}"
+          bindtap="onUnitTap"
+        >{{item.label}}</view>
+      </view>
+      <view class="muted sku-factor" wx:if="{{factorText}}">{{factorText}}</view>
+
+      <view class="row sku-qty-row">
+        <view class="field-label">数量（{{minOrderQty}}–{{maxQty}}）</view>
+        <view class="stepper">
+          <view class="stepper-btn {{qty <= minOrderQty ? 'btn-disabled' : ''}}" bindtap="onQtyMinus">−</view>
+          <input class="stepper-input num" type="number" value="{{qty}}" bindblur="onQtyInput" />
+          <view class="stepper-btn {{qty >= maxQty ? 'btn-disabled' : ''}}" bindtap="onQtyPlus">+</view>
+        </view>
+      </view>
+
+      <view class="row sku-subtotal">
+        <view class="muted">小计</view>
+        <view class="price num">{{subtotalText}}</view>
+      </view>
+
+      <view class="error-box" wx:if="{{fieldError}}">{{fieldError}}</view>
+      <view class="error-box" wx:if="{{submitError}}">{{submitError}}</view>
+
+      <view class="btn btn-primary btn-full {{canAddNow && !adding ? '' : 'btn-disabled'}}" bindtap="onAddToCart">
+        {{adding ? '加入中…' : '加入购物车'}}
+      </view>
+    </view>
+  </view>
+</view>
