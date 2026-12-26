@@ -1,0 +1,85 @@
+<view class="page-plain {{reduceMotion ? 'reduce-motion' : ''}}">
+  <!-- 首屏骨架：CARD 指标 4 格 -->
+  <view
+    class="skeleton-host {{skeletonState === 'loading' ? 'skeleton-host--loading' : ''}} {{skeletonState === 'exiting' ? 'skeleton-host--exiting' : ''}}"
+    wx:if="{{!loaded && !forbidden && !timedOut && !errorMessage && skeletonState !== 'done'}}"
+    data-skeleton-slow="{{skeletonSlow}}"
+  >
+    <view class="card">
+      <view class="sk-line-wrap sk-title-row"><view class="skeleton sk-title-bar"></view></view>
+      <view class="skeleton-card__metrics metrics">
+        <view class="skeleton-card__metric" wx:for="{{[1, 2, 3, 4]}}" wx:key="*this">
+          <view class="skeleton skeleton-card__metric-value"></view>
+          <view class="skeleton skeleton-card__metric-label"></view>
+        </view>
+      </view>
+    </view>
+  </view>
+
+  <!-- E6：加载失败 / 8s 超时 -->
+  <view class="empty" wx:elif="{{!loaded && !forbidden && (timedOut || (errorMessage && errorKind !== 'offline'))}}">
+    <view class="empty__icon empty-glyph">!</view>
+    <view class="empty__title">内容没加载出来</view>
+    <view class="empty__desc">网络正常时重试一次通常能恢复</view>
+    <view class="empty__action" bindtap="retry">重新加载</view>
+    <view class="muted load-error-detail" wx:if="{{errorMessage}}">{{errorMessage}}</view>
+    <view class="empty__link" wx:if="{{requestId}}" bindtap="copyRequestId">复制 request_id：{{requestId}}</view>
+  </view>
+
+  <!-- E7：网络断开 -->
+  <block wx:elif="{{!loaded && !forbidden && errorKind === 'offline'}}">
+    <view class="notice-bar">
+      <view class="notice-bar__text">网络已断开</view>
+    </view>
+    <view class="empty">
+      <view class="empty__icon empty-glyph">!</view>
+      <view class="empty__title">网络已断开</view>
+      <view class="empty__desc">检查网络后下拉刷新，已加载的内容仍可查看</view>
+      <view class="empty__action" bindtap="retry">重新加载</view>
+    </view>
+  </block>
+
+  <!-- E3：非业务员 / 无权限 -->
+  <view class="empty" wx:elif="{{forbidden}}">
+    <view class="empty__icon empty-glyph">业</view>
+    <view class="empty__title">当前身份不能查看销售业绩</view>
+    <view class="empty__desc">销售业绩仅对业务员本人开放，请切换业务员账号后重试</view>
+    <view class="empty__action" bindtap="goWorkbench">回到工作台</view>
+  </view>
+
+  <block wx:elif="{{loaded}}">
+    <view class="notice-bar" wx:if="{{errorMessage}}">
+      <view class="notice-bar__text" wx:if="{{errorKind === 'offline'}}">网络已断开</view>
+      <view class="notice-bar__text" wx:else>刷新失败：{{errorMessage}}</view>
+      <view class="notice-bar__action" bindtap="retry">重试</view>
+    </view>
+
+    <view class="card">
+      <view class="row head-row">
+        <view class="card-title head-title">销售业绩</view>
+        <view class="muted num">{{month}}</view>
+      </view>
+      <view class="hero-label muted">本月销售</view>
+      <view class="hero-value price num">{{monthSalesText}}</view>
+      <view class="metrics">
+        <view class="metric">
+          <view class="metric-value num">{{todaySalesText}}</view>
+          <view class="metric-label">今日销售</view>
+        </view>
+        <view class="metric">
+          <view class="metric-value num">{{monthOrderCount}}</view>
+          <view class="metric-label">订单数量</view>
+        </view>
+        <view class="metric">
+          <view class="metric-value num">{{monthNewCustomerCount}}</view>
+          <view class="metric-label">新增客户</view>
+        </view>
+        <view class="metric">
+          <view class="metric-value num">{{todayOrderCount}}</view>
+          <view class="metric-label">今日订单</view>
+        </view>
+      </view>
+      <view class="muted tip">今日新增客户 {{todayNewCustomerCount}} 家；统计排除已取消/已关闭订单，截至 {{asOfText}}。</view>
+    </view>
+  </block>
+</view>

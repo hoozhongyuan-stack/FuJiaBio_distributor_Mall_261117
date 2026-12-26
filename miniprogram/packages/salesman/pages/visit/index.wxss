@@ -1,0 +1,129 @@
+.picker-row {
+  min-height: var(--layout-tap-target-min);
+  display: flex;
+  align-items: center;
+}
+
+.picker-value {
+  color: var(--color-text-link);
+  font-size: var(--font-body-size);
+  line-height: var(--font-body-line-height);
+}
+
+.customer-line {
+  margin-top: 8rpx;
+}
+
+.card-head {
+  min-height: 44rpx;
+}
+
+.card-head-title {
+  margin-bottom: 0;
+}
+
+.location-line {
+  margin-top: 12rpx;
+  line-height: var(--font-body-line-height);
+}
+
+.location-error,
+.photo-error {
+  margin-top: 8rpx;
+  color: var(--color-text-danger);
+  font-size: var(--font-caption-size);
+  line-height: var(--font-caption-line-height);
+}
+
+.photo-tip {
+  margin-top: 8rpx;
+}
+
+.photo-box {
+  margin-top: 16rpx;
+}
+
+.photo-preview {
+  width: 100%;
+  height: 360rpx;
+  border-radius: var(--radius-input);
+  background: var(--color-bg-inset);
+}
+
+.photo-state {
+  margin-top: 8rpx;
+}
+
+.photo-actions {
+  margin-top: 12rpx;
+  justify-content: flex-end;
+}
+
+.photo-placeholder {
+  margin-top: 16rpx;
+  min-height: 240rpx;
+  border-radius: var(--radius-input);
+  background: var(--color-bg-inset);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12rpx;
+}
+
+.photo-glyph {
+  width: 96rpx;
+  height: 96rpx;
+  border-radius: var(--radius-pill);
+  background: var(--color-bg-selected);
+  color: var(--color-text-link);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: var(--font-section-title-size);
+  font-weight: var(--font-weight-semibold);
+}
+
+.field-error-line {
+  margin-top: 8rpx;
+}
+
+.submit-btn {
+  margin-top: var(--space-2);
+}
+
+.history-card {
+  margin-top: var(--layout-section-gap);
+}
+
+.inline-state {
+  padding: 16rpx 0;
+}
+
+.history-row {
+  padding: 16rpx 0;
+  border-bottom: 1rpx solid var(--color-border-hairline);
+}
+
+.history-row:last-child {
+  border-bottom: none;
+}
+
+.history-line {
+  margin-top: 8rpx;
+}
+
+.history-link {
+  margin-top: 12rpx;
+  min-height: var(--layout-tap-target-min);
+  display: flex;
+  align-items: center;
+  color: var(--color-text-link);
+  font-size: var(--font-caption-size);
+  line-height: var(--font-caption-line-height);
+}
+
+.load-error-detail {
+  margin-top: var(--space-2);
+  word-break: break-all;
+}

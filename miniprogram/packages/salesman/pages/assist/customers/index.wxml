@@ -81,6 +81,9 @@
           <view class="muted customer-meta">{{item.contact_name}} · {{item.phone}}</view>
           <view class="muted customer-meta">{{item.status_text}}<text wx:if="{{item.level_name}}"> · {{item.level_name}}</text></view>
           <view class="muted customer-meta" wx:if="{{item.payment_text}}">可支付：{{item.payment_text}}</view>
+          <view class="customer-actions">
+            <view class="mini-btn mini-btn--plain" data-id="{{item.customer_id}}" catchtap="goDetail">客户详情</view>
+          </view>
         </view>
       </view>
     </view>

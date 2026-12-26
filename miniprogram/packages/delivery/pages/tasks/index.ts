@@ -16,7 +16,7 @@ import { describeError, isSessionTerminated } from '../../../../utils/request'
 import { beginRequest, settleFailure, settleSuccess } from '../../../../utils/requestGuard'
 import { skeletonGateFor, SkeletonHostPage } from '../../../../utils/skeleton'
 
-type TabKey = 'pending_delivery' | 'delivering' | 'abnormal' | 'completed'
+type TabKey = 'all' | 'pending_delivery' | 'delivering' | 'abnormal' | 'completed'
 
 interface TabItem {
   key: TabKey
@@ -24,6 +24,7 @@ interface TabItem {
 }
 
 const TABS: TabItem[] = [
+  { key: 'all', label: '全部' },
   { key: 'pending_delivery', label: '待配送' },
   { key: 'delivering', label: '配送中' },
   { key: 'abnormal', label: '异常' },
@@ -84,7 +85,9 @@ function isOfflineError(error: unknown): boolean {
 }
 
 function emptyTitleOf(tab: TabKey): string {
-  return tab === 'pending_delivery' ? '还没有待配送任务' : '没有符合条件的任务'
+  if (tab === 'pending_delivery') return '还没有待配送任务'
+  if (tab === 'all') return '还没有配送任务'
+  return '没有符合条件的任务'
 }
 
 async function fetchTabPage(
@@ -92,6 +95,10 @@ async function fetchTabPage(
   page: number,
 ): Promise<{ tasks: DeliveryTask[]; meta: DeliveryTaskPage['meta'] }> {
   const base = { scope: 'mine' as const, page, page_size: PAGE_SIZE }
+  if (tab === 'all') {
+    const data = await fetchDeliveryTasks(base)
+    return { tasks: data.items, meta: data.meta }
+  }
   if (tab === 'abnormal') {
     const data = await fetchDeliveryTasks(base)
     return {
@@ -365,6 +372,10 @@ Page({
 
   goPool() {
     wx.navigateTo({ url: '/packages/delivery/pages/pool/index' })
+  },
+
+  goTransferRequests() {
+    wx.navigateTo({ url: '/packages/delivery/pages/transfer/index' })
   },
 
   onOpen(event: DatasetEvent<{ taskNo: string }>) {

@@ -4,7 +4,8 @@
  * 代客链路：选客户（`/admin/customers`）→ 写入 `X-Acting-Customer-Id` → 代客购物车 → 复用主包结算页。
  */
 
-import { fetchMe } from '../../../../utils/api'
+import { fetchMe, fetchSalesmanPerformance } from '../../../../utils/api'
+import { fenToYuan } from '../../../../utils/money'
 import { getReduceMotion } from '../../../../utils/reduceMotion'
 import { describeError, isApiError } from '../../../../utils/request'
 import { getActingCustomerProfile } from '../../../../utils/session'
@@ -17,6 +18,13 @@ Page({
     identityCode: '',
     groupName: '',
     actingCompany: '',
+    perfAvailable: false,
+    perfMonth: '',
+    monthSalesText: '¥0.00',
+    todaySalesText: '¥0.00',
+    monthOrderCount: 0,
+    todayOrderCount: 0,
+    monthNewCustomerCount: 0,
     errorMessage: '',
     requestId: '',
     loading: false,
@@ -78,6 +86,25 @@ Page({
         identityCode: me.identity_code,
         groupName: me.group_name === undefined ? '' : me.group_name,
       })
+      if (me.identity_kind === 'salesperson') {
+        try {
+          const perf = await fetchSalesmanPerformance()
+          if (showSkeleton && gate.isTimedOut()) return
+          this.setData({
+            perfAvailable: true,
+            perfMonth: perf.month,
+            monthSalesText: `¥${fenToYuan(perf.month_sales_cent)}`,
+            todaySalesText: `¥${fenToYuan(perf.today_sales_cent)}`,
+            monthOrderCount: perf.month_order_count,
+            todayOrderCount: perf.today_order_count,
+            monthNewCustomerCount: perf.month_new_customer_count,
+          })
+        } catch {
+          // 业绩汇总（B3/B-02）不可用时不阻断工作台入口，占位显示而非伪造真实业绩。
+          if (showSkeleton && gate.isTimedOut()) return
+          this.setData({ perfAvailable: false })
+        }
+      }
       if (showSkeleton) {
         gate.finish()
       } else {
@@ -140,6 +167,46 @@ Page({
       return
     }
     wx.navigateTo({ url: '/packages/salesman/pages/commission/index' })
+  },
+
+  goCustomers() {
+    if (!this.data.canAssist) {
+      wx.showToast({ title: '当前身份不能查看客户', icon: 'none' })
+      return
+    }
+    wx.navigateTo({ url: '/packages/salesman/pages/assist/customers/index' })
+  },
+
+  goVisit() {
+    if (!this.data.isSalesman) {
+      wx.showToast({ title: '仅业务员可拜访打卡', icon: 'none' })
+      return
+    }
+    wx.navigateTo({ url: '/packages/salesman/pages/visit/index' })
+  },
+
+  goFollowUp() {
+    if (!this.data.isSalesman) {
+      wx.showToast({ title: '仅业务员可记录跟进', icon: 'none' })
+      return
+    }
+    wx.navigateTo({ url: '/packages/salesman/pages/follow-up/index' })
+  },
+
+  goInvite() {
+    if (!this.data.isSalesman) {
+      wx.showToast({ title: '仅业务员可邀请客户', icon: 'none' })
+      return
+    }
+    wx.navigateTo({ url: '/packages/salesman/pages/invite/index' })
+  },
+
+  goPerformance() {
+    if (!this.data.isSalesman) {
+      wx.showToast({ title: '仅业务员可查看销售业绩', icon: 'none' })
+      return
+    }
+    wx.navigateTo({ url: '/packages/salesman/pages/performance/index' })
   },
 
   goOrders() {

@@ -138,8 +138,8 @@
       <view class="row-line entry-row" bindtap="goAddressList">
         <view>收货地址</view><view class="muted">›</view>
       </view>
-      <view class="row-line entry-row" bindtap="onInvoicePlaceholder">
-        <view>我的发票</view><view class="muted">后续批次开放 ›</view>
+      <view class="row-line entry-row" bindtap="goInvoice">
+        <view>我的发票</view><view class="muted">›</view>
       </view>
       <view class="row-line entry-row" bindtap="goAfterSales">
         <view>我的售后</view><view class="muted">›</view>

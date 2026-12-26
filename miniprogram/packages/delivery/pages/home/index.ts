@@ -6,10 +6,31 @@
  * 汇总今日签收与待办数量，并给出抢单大厅 / 我的配送 / 我的配送费入口。
  */
 
-import { DeliveryTask, fetchDeliveryFees, fetchDeliveryTasks, fetchMe } from '../../../../utils/api'
+import {
+  CourierCashCollectionItem,
+  DeliveryTask,
+  fetchCourierCashCollections,
+  fetchDeliveryFees,
+  fetchDeliveryTasks,
+  fetchIncomingTransfers,
+  fetchMe,
+} from '../../../../utils/api'
+import { cashCollectionStatusText } from '../../../../utils/delivery'
+import { formatDateTime } from '../../../../utils/format'
+import { fenToYuan } from '../../../../utils/money'
 import { getReduceMotion } from '../../../../utils/reduceMotion'
 import { describeError, isSessionTerminated } from '../../../../utils/request'
 import { skeletonGateFor, SkeletonHostPage } from '../../../../utils/skeleton'
+
+interface CashItemView {
+  task_no: string
+  order_no: string
+  signed_at_text: string
+  receivable_text: string
+  confirmed_text: string
+  outstanding_text: string
+  status_text: string
+}
 
 interface HomeData {
   checking: boolean
@@ -20,6 +41,15 @@ interface HomeData {
   delivering: number
   completed: number
   todaySigned: number
+  pendingCount: number
+  monthTotalText: string
+  todayFeeText: string
+  todayFeeCount: number
+  transferCount: number
+  cashLoaded: boolean
+  cashOutstandingText: string
+  cashItems: CashItemView[]
+  cashError: string
   errorMessage: string
   requestId: string
   errorKind: string
@@ -48,6 +78,18 @@ function isTodayInShopTz(value: string | null, now: Date): boolean {
   const date = new Date(value)
   if (Number.isNaN(date.getTime())) return false
   return shopBusinessDate(date) === shopBusinessDate(now)
+}
+
+function toCashView(item: CourierCashCollectionItem): CashItemView {
+  return {
+    task_no: item.task_no,
+    order_no: item.order_no,
+    signed_at_text: formatDateTime(item.signed_at),
+    receivable_text: `¥${fenToYuan(item.receivable_cent)}`,
+    confirmed_text: `¥${fenToYuan(item.confirmed_cent)}`,
+    outstanding_text: `¥${fenToYuan(item.outstanding_cent)}`,
+    status_text: cashCollectionStatusText(item.status),
+  }
 }
 
 /** 分页拉取全部本人任务后再按状态计数（口径与「我的配送」全部任务一致）。 */
@@ -84,6 +126,15 @@ Page({
     delivering: 0,
     completed: 0,
     todaySigned: 0,
+    pendingCount: 0,
+    monthTotalText: '¥0.00',
+    todayFeeText: '¥0.00',
+    todayFeeCount: 0,
+    transferCount: 0,
+    cashLoaded: false,
+    cashOutstandingText: '¥0.00',
+    cashItems: [],
+    cashError: '',
     errorMessage: '',
     requestId: '',
     errorKind: '',
@@ -153,19 +204,32 @@ Page({
       ])
       if (showSkeleton && gate.isTimedOut()) return
       const now = new Date()
+      const pendingDelivery = tasks.filter((task) => task.status === 'pending_delivery').length
+      const delivering = tasks.filter((task) => task.status === 'delivering').length
+      const completed = tasks.filter((task) => task.status === 'completed').length
+      const todayItems = fees.items.filter((item) => isTodayInShopTz(item.signed_at, now))
+      const todayFeeCent = todayItems.reduce(
+        (sum, item) => sum + (item.courier_fee_cent === null ? 0 : item.courier_fee_cent),
+        0,
+      )
       this.setData({
         checking: false,
         notCourier: false,
-        pendingDelivery: tasks.filter((task) => task.status === 'pending_delivery').length,
-        delivering: tasks.filter((task) => task.status === 'delivering').length,
-        completed: tasks.filter((task) => task.status === 'completed').length,
-        todaySigned: fees.items.filter((item) => isTodayInShopTz(item.signed_at, now)).length,
+        pendingDelivery,
+        delivering,
+        completed,
+        todaySigned: todayItems.length,
+        pendingCount: pendingDelivery + delivering,
+        monthTotalText: `¥${fenToYuan(fees.total_cent)}`,
+        todayFeeText: `¥${fenToYuan(todayFeeCent)}`,
+        todayFeeCount: todayItems.length,
       })
       if (showSkeleton) {
         gate.finish()
       } else {
         this.setData({ loading: false, loaded: true })
       }
+      void this.loadExtras()
     } catch (error) {
       if (showSkeleton && gate.isTimedOut()) return
       if (isSessionTerminated(error)) return
@@ -195,6 +259,38 @@ Page({
     }
   },
 
+  async loadExtras() {
+    await Promise.all([this.loadCashCollections(), this.loadTransferCount()])
+  },
+
+  async loadCashCollections() {
+    try {
+      const data = await fetchCourierCashCollections()
+      this.setData({
+        cashLoaded: true,
+        cashOutstandingText: `¥${fenToYuan(data.outstanding_cent)}`,
+        cashItems: (data.items === undefined ? [] : data.items).map(toCashView),
+        cashError: '',
+      })
+    } catch (error) {
+      if (isSessionTerminated(error)) return
+      this.setData({
+        cashLoaded: false,
+        cashError: describeError(error).message,
+      })
+    }
+  },
+
+  async loadTransferCount() {
+    try {
+      const rows = await fetchIncomingTransfers()
+      this.setData({ transferCount: rows.length })
+    } catch {
+      // 转单待确认数量失败不阻断工作台；入口仍可进入转单页查看。
+      this.setData({ transferCount: 0 })
+    }
+  },
+
   copyRequestId() {
     if (this.data.requestId === '') return
     wx.setClipboardData({ data: this.data.requestId })
@@ -212,8 +308,16 @@ Page({
     wx.navigateTo({ url: '/packages/delivery/pages/tasks/index' })
   },
 
+  goTransferRequests() {
+    wx.navigateTo({ url: '/packages/delivery/pages/transfer/index' })
+  },
+
   goFees() {
     wx.navigateTo({ url: '/packages/delivery/pages/fees/index' })
+  },
+
+  retryExtras() {
+    void this.loadExtras()
   },
 
   goBack() {

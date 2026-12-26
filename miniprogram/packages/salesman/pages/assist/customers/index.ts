@@ -183,6 +183,14 @@ Page({
     void this.load(true)
   },
 
+  goDetail(event: DatasetEvent<{ id: number }>) {
+    const customerId = Number(event.currentTarget.dataset.id)
+    if (customerId <= 0) return
+    wx.navigateTo({
+      url: `/packages/salesman/pages/customer/detail/index?customer_id=${customerId}`,
+    })
+  },
+
   onSelect(event: DatasetEvent<{ id: number }>) {
     const customerId = event.currentTarget.dataset.id
     const customer = this.data.items.find((item) => item.customer_id === customerId)

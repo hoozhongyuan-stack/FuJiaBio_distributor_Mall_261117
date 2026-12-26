@@ -155,6 +155,18 @@
     </view>
 
     <view class="card">
+      <view class="card-title">货物明细</view>
+      <view class="muted inline-empty" wx:if="{{detail.items.length === 0}}">还没有货物明细</view>
+      <view class="goods-row" wx:for="{{detail.items}}" wx:key="order_item_id">
+        <image class="goods-image" wx:if="{{item.image_path}}" src="{{item.image_path}}" mode="aspectFill" />
+        <view class="col goods-main">
+          <view class="goods-name">{{item.product_name}}</view>
+          <view class="muted goods-desc">{{item.spec_text}} · {{item.unit_name}} × {{item.qty}}</view>
+        </view>
+      </view>
+    </view>
+
+    <view class="card">
       <view class="card-title">收货信息</view>
       <view class="route8">
         <view class="route-node">
@@ -211,6 +223,30 @@
           <view>{{item.text}}</view>
           <view class="muted">{{item.time_text}}</view>
         </view>
+      </view>
+    </view>
+
+    <view class="card">
+      <view class="card-title">配送记录</view>
+      <view class="muted inline-empty" wx:if="{{detail.history.length === 0}}">还没有配送记录</view>
+      <view class="history-row" wx:for="{{detail.history}}" wx:key="key">
+        <view class="history-dot"></view>
+        <view class="col history-main">
+          <view>{{item.event_text}} · {{item.result_text}}</view>
+          <view class="muted">{{item.at_text}} · {{item.operator_text}}</view>
+        </view>
+      </view>
+    </view>
+
+    <view class="card">
+      <view class="card-title">更多操作</view>
+      <view class="row-line link-row" bindtap="goFees">
+        <view>查看配送费</view>
+        <view class="muted">›</view>
+      </view>
+      <view class="row-line link-row" bindtap="goTransfer">
+        <view>转单申请 / 待我确认</view>
+        <view class="muted">›</view>
       </view>
     </view>
   </block>

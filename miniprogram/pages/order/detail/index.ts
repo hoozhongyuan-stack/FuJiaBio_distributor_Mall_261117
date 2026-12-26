@@ -392,7 +392,11 @@ Page({
 
   async loadInvoiceInfo() {
     try {
-      const response = await fetchMyInvoiceApplications(1, 50)
+      const response = await fetchMyInvoiceApplications({
+        order_no: this.data.orderNo,
+        page: 1,
+        page_size: 50,
+      })
       const items = response.items === undefined ? [] : response.items
       this.applyInvoiceApplication(items.find((item) => item.order_no === this.data.orderNo) ?? null)
     } catch {

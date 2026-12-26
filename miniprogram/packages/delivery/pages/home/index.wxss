@@ -1,3 +1,68 @@
+.hero-head {
+  min-height: 44rpx;
+}
+
+.hero-link {
+  min-height: 44rpx;
+  display: flex;
+  align-items: center;
+  color: var(--color-text-link);
+  font-size: var(--font-caption-size);
+  line-height: var(--font-caption-line-height);
+}
+
+.hero-value {
+  margin-top: 8rpx;
+  font-size: var(--font-price-size);
+  line-height: var(--font-price-line-height);
+  font-weight: var(--font-price-weight);
+}
+
+.hero-sub {
+  margin-top: 8rpx;
+}
+
+.overview-title {
+  margin-top: var(--space-3);
+}
+
+.cash-total-row {
+  min-height: 44rpx;
+}
+
+.cash-total {
+  font-size: var(--font-section-title-size);
+  line-height: var(--font-section-title-line-height);
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text-primary);
+}
+
+.cash-row {
+  padding: 12rpx 0;
+  border-bottom: 1rpx solid var(--color-border-hairline);
+}
+
+.cash-row:last-child {
+  border-bottom: none;
+}
+
+.cash-line {
+  margin-top: 8rpx;
+}
+
+.cash-note {
+  margin-top: 12rpx;
+  line-height: var(--font-body-line-height);
+}
+
+.inline-state {
+  padding: 16rpx 0;
+}
+
+.retry-btn {
+  width: 100%;
+}
+
 /* 指标 4 格：数字条 40rpx + 标签条 24rpx，与 CARD 骨架同构 */
 .metrics {
   display: grid;

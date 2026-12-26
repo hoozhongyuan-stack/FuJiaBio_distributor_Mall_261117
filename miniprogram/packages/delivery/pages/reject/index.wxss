@@ -16,6 +16,30 @@
   background: var(--color-bg-selected);
 }
 
+.issue-types {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12rpx;
+}
+
+.issue-type {
+  min-height: 64rpx;
+  display: inline-flex;
+  align-items: center;
+  padding: 0 24rpx;
+  border-radius: var(--radius-pill);
+  background: var(--color-bg-inset);
+  color: var(--color-text-secondary);
+  font-size: var(--font-caption-size);
+  line-height: var(--font-caption-line-height);
+}
+
+.issue-type--active {
+  background: var(--color-bg-selected);
+  color: var(--color-text-selected);
+  font-weight: var(--font-weight-medium);
+}
+
 .status-value {
   font-size: var(--font-body-strong-size);
   line-height: var(--font-body-strong-line-height);

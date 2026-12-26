@@ -96,3 +96,26 @@ export function warehouseOptionsOf(items: WarehouseItem[]): string[] {
   })
   return ['全部仓库'].concat(names)
 }
+
+/** 异常上报类型（MP-M12）：与补充说明拼成后端 `reason`（≤200 字）。 */
+export const DELIVERY_ISSUE_TYPES = ['无法联系', '客户拒收', '地址有误', '货物破损', '其他']
+
+/** 组合异常/拒收原因：有类型与说明时用「类型：说明」，仅说明时保留说明。 */
+export function composeIssueReason(issueType: string, remark: string): string {
+  const type = issueType.trim()
+  const note = remark.trim()
+  if (type === '') return note
+  if (note === '') return type
+  return `${type}：${note}`
+}
+
+const CASH_COLLECTION_STATUS_TEXT: Record<string, string> = {
+  pending: '待上交',
+  partial: '部分上交',
+  cleared: '已交清',
+}
+
+export function cashCollectionStatusText(status: string): string {
+  const text = CASH_COLLECTION_STATUS_TEXT[status]
+  return text === undefined ? status : text
+}

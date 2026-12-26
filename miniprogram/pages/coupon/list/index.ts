@@ -191,4 +191,8 @@ Page({
   goIndex() {
     wx.reLaunch({ url: '/pages/index/index' })
   },
+
+  goCouponCenter() {
+    wx.navigateTo({ url: '/pages/coupon/center/index' })
+  },
 })

@@ -1227,7 +1227,7 @@ function makeProfile(overrides = {}) {
   }
 }
 
-test('我的：已审核档案展示、订单快捷带状态、发票占位、客服占位、协议预览与退出登录', async (t) => {
+test('我的：已审核档案展示、订单快捷带状态、发票入口、客服占位、协议预览与退出登录', async (t) => {
   setupTimers(t)
   resetWx()
   const { page, sessionState } = loadPage('pages/profile/index.ts', {
@@ -1253,8 +1253,8 @@ test('我的：已审核档案展示、订单快捷带状态、发票占位、�
   page.goAfterSales()
   assert.equal(wxState.navigateTo.at(-1).url, '/packages/aftersale/pages/home/index')
 
-  page.onInvoicePlaceholder()
-  assert.match(wxState.toast.at(-1).title, /后续批次/)
+  page.goInvoice()
+  assert.equal(wxState.navigateTo.at(-1).url, '/pages/invoice/list/index')
   page.onServiceTap()
   assert.equal(page.data.serviceVisible, true)
   page.closeService()

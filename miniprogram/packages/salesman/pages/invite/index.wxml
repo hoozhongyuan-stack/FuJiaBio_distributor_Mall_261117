@@ -1,0 +1,87 @@
+<view class="page-plain {{reduceMotion ? 'reduce-motion' : ''}}">
+  <!-- 首屏骨架：邀请卡 -->
+  <view
+    class="skeleton-host {{skeletonState === 'loading' ? 'skeleton-host--loading' : ''}} {{skeletonState === 'exiting' ? 'skeleton-host--exiting' : ''}}"
+    wx:if="{{!loaded && !forbidden && !timedOut && !errorMessage && skeletonState !== 'done'}}"
+    data-skeleton-slow="{{skeletonSlow}}"
+  >
+    <view class="card">
+      <view class="sk-line-wrap sk-title-row"><view class="skeleton sk-title-bar"></view></view>
+      <view class="skeleton skeleton--block sk-poster"></view>
+      <view class="sk-line-wrap sk-line-row"><view class="skeleton sk-line-bar"></view></view>
+      <view class="sk-line-wrap sk-line-row"><view class="skeleton sk-line-bar sk-line-bar--short"></view></view>
+    </view>
+  </view>
+
+  <!-- E6：加载失败 / 8s 超时 -->
+  <view class="empty" wx:elif="{{!loaded && !forbidden && (timedOut || (errorMessage && errorKind !== 'offline'))}}">
+    <view class="empty__icon empty-glyph">!</view>
+    <view class="empty__title">内容没加载出来</view>
+    <view class="empty__desc">网络正常时重试一次通常能恢复</view>
+    <view class="empty__action" bindtap="retry">重新加载</view>
+    <view class="muted load-error-detail" wx:if="{{errorMessage}}">{{errorMessage}}</view>
+    <view class="empty__link" wx:if="{{requestId}}" bindtap="copyRequestId">复制 request_id：{{requestId}}</view>
+  </view>
+
+  <!-- E7：网络断开 -->
+  <block wx:elif="{{!loaded && !forbidden && errorKind === 'offline'}}">
+    <view class="notice-bar">
+      <view class="notice-bar__text">网络已断开</view>
+    </view>
+    <view class="empty">
+      <view class="empty__icon empty-glyph">!</view>
+      <view class="empty__title">网络已断开</view>
+      <view class="empty__desc">检查网络后下拉刷新，已加载的内容仍可查看</view>
+      <view class="empty__action" bindtap="retry">重新加载</view>
+    </view>
+  </block>
+
+  <!-- E3：非业务员 / 无权限 -->
+  <view class="empty" wx:elif="{{forbidden}}">
+    <view class="empty__icon empty-glyph">邀</view>
+    <view class="empty__title">当前身份不能邀请客户</view>
+    <view class="empty__desc">邀请客户仅对业务员本人开放，请切换业务员账号后重试</view>
+    <view class="empty__action" bindtap="goWorkbench">回到工作台</view>
+  </view>
+
+  <block wx:elif="{{loaded}}">
+    <view class="notice-bar" wx:if="{{errorMessage}}">
+      <view class="notice-bar__text" wx:if="{{errorKind === 'offline'}}">网络已断开</view>
+      <view class="notice-bar__text" wx:else>刷新失败：{{errorMessage}}</view>
+      <view class="notice-bar__action" bindtap="retry">重试</view>
+    </view>
+
+    <view class="card" wx:if="{{invite}}">
+      <view class="card-title">邀请客户</view>
+      <view class="poster-placeholder" bindtap="onPosterPlaceholder">
+        <view class="poster-glyph">邀</view>
+        <view class="poster-title">邀请海报生成能力待接入</view>
+        <view class="muted poster-desc">后端当前仅返回邀请口令与分享参数，小程序码图片（B-11）与海报排版（N-03）将在后续批次补齐。</view>
+        <view class="poster-action">查看占位说明 ›</view>
+      </view>
+
+      <view class="row-line">
+        <view class="muted">邀请口令</view>
+        <view class="mono num invite-value">{{tokenText}}</view>
+      </view>
+      <view class="row-line">
+        <view class="muted">分享参数</view>
+        <view class="mono num invite-value">{{payloadText}}</view>
+      </view>
+      <view class="row-line">
+        <view class="muted">分享目标</view>
+        <view>{{shareTargetText}}</view>
+      </view>
+      <view class="row-line">
+        <view class="muted">有效期至</view>
+        <view>{{expiresText}}</view>
+      </view>
+
+      <view class="row-gap invite-actions">
+        <view class="btn btn-primary btn-small" bindtap="copyToken">复制邀请口令</view>
+        <view class="btn btn-plain btn-small" bindtap="copyPayload">复制分享参数</view>
+      </view>
+      <view class="btn btn-plain btn-small regenerate-btn" bindtap="onRegenerate">重新生成邀请</view>
+    </view>
+  </block>
+</view>

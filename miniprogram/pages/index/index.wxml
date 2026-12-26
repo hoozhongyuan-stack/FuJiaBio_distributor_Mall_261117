@@ -171,7 +171,7 @@
         <view class="entry-icon">订</view>
         <view class="entry-name">快速订货</view>
       </view>
-      <view class="entry" bindtap="goCoupons">
+      <view class="entry" bindtap="goCouponCenter">
         <view class="entry-icon">券</view>
         <view class="entry-name">领券中心</view>
       </view>

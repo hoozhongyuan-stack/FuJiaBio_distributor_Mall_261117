@@ -97,6 +97,26 @@
   height: 24rpx;
 }
 
+.perf-label {
+  margin-top: var(--space-2);
+}
+
+.perf-total {
+  margin-top: 8rpx;
+  font-size: var(--font-price-size);
+  line-height: var(--font-price-line-height);
+  font-weight: var(--font-price-weight);
+}
+
+.perf-placeholder {
+  margin-top: var(--space-2);
+  line-height: var(--font-body-line-height);
+}
+
+.identity-line {
+  margin-top: var(--space-2);
+}
+
 .load-error-detail {
   margin-top: var(--space-2);
   word-break: break-all;

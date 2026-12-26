@@ -120,6 +120,37 @@
   border-color: var(--color-status-commission-reversal-border);
 }
 
+.filter-tabs {
+  display: flex;
+  gap: 12rpx;
+  margin: 0 4rpx 16rpx;
+}
+
+.filter-tab {
+  flex: 1;
+  min-height: 64rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-pill);
+  background: var(--color-bg-card);
+  color: var(--color-text-secondary);
+  font-size: var(--font-caption-size);
+  line-height: var(--font-caption-line-height);
+}
+
+.filter-tab--active {
+  background: var(--color-bg-selected);
+  color: var(--color-text-selected);
+  font-weight: var(--font-weight-medium);
+}
+
+.expand-hint {
+  margin-top: 8rpx;
+  text-align: right;
+  color: var(--color-text-link);
+}
+
 .load-error-detail {
   margin-top: var(--space-2);
   word-break: break-all;

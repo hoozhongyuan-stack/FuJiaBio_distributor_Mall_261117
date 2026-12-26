@@ -438,6 +438,10 @@ Page({
     wx.navigateTo({ url: '/pages/coupon/list/index' })
   },
 
+  goCouponCenter() {
+    wx.navigateTo({ url: '/pages/coupon/center/index' })
+  },
+
   goMarketing() {
     wx.navigateTo({ url: '/pages/marketing/home/index' })
   },

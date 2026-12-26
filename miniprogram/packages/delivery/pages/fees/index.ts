@@ -6,18 +6,47 @@
  */
 
 import { fetchDeliveryFees } from '../../../../utils/api'
-import { formatDateTime } from '../../../../utils/format'
+import { DatasetEvent } from '../../../../utils/events'
+import { deliveryTaskStatusText, formatDateTime } from '../../../../utils/format'
 import { fenToYuan } from '../../../../utils/money'
 import { getReduceMotion } from '../../../../utils/reduceMotion'
 import { describeError, isSessionTerminated } from '../../../../utils/request'
 import { beginRequest, settleFailure, settleSuccess } from '../../../../utils/requestGuard'
 import { skeletonGateFor, SkeletonHostPage } from '../../../../utils/skeleton'
 
+type FeeTabKey = 'all' | 'pending_settle' | 'settled' | 'pending_sign'
+
+interface FeeTabItem {
+  key: FeeTabKey
+  label: string
+}
+
+const FEE_TABS: FeeTabItem[] = [
+  { key: 'all', label: '全部' },
+  { key: 'pending_settle', label: '待结算' },
+  { key: 'settled', label: '已结算' },
+  { key: 'pending_sign', label: '待签收' },
+]
+
 interface FeeItemView {
   task_no: string
   order_no: string
   signed_at_text: string
   fee_text: string
+  settled: boolean
+  settled_text: string
+  settled_tone: string
+  company: string
+  warehouse: string
+}
+
+interface PendingFeeView {
+  task_no: string
+  order_no: string
+  status_text: string
+  fee_text: string
+  company: string
+  warehouse: string
 }
 
 interface FeesData {
@@ -25,11 +54,17 @@ interface FeesData {
   loading: boolean
   loaded: boolean
   loadSeq: number
+  tabs: FeeTabItem[]
+  activeTab: FeeTabKey
   count: number
   totalText: string
   settledText: string
   unsettledText: string
+  pendingSignText: string
+  pendingSignCount: number
   items: FeeItemView[]
+  visibleItems: FeeItemView[]
+  pendingItems: PendingFeeView[]
   errorMessage: string
   requestId: string
   errorKind: string
@@ -37,6 +72,16 @@ interface FeesData {
   skeletonState: string
   skeletonSlow: boolean
   timedOut: boolean
+}
+
+function filterFeeItems(items: FeeItemView[], tab: FeeTabKey): FeeItemView[] {
+  if (tab === 'pending_settle') return items.filter((item) => !item.settled)
+  if (tab === 'settled') return items.filter((item) => item.settled)
+  return tab === 'all' ? items : items
+}
+
+function feeTextOf(cent: number | null): string {
+  return cent === null ? '—' : `¥${fenToYuan(cent)}`
 }
 
 function isOfflineError(error: unknown): boolean {
@@ -58,11 +103,17 @@ Page({
     loading: true,
     loaded: false,
     loadSeq: 0,
+    tabs: FEE_TABS,
+    activeTab: 'all',
     count: 0,
     totalText: '¥0.00',
     settledText: '¥0.00',
     unsettledText: '¥0.00',
+    pendingSignText: '¥0.00',
+    pendingSignCount: 0,
     items: [],
+    visibleItems: [],
+    pendingItems: [],
     errorMessage: '',
     requestId: '',
     errorKind: '',
@@ -88,8 +139,40 @@ Page({
   onMonthChange(event: WechatMiniprogram.CustomEvent<{ value: string }>) {
     const month = event.detail.value
     if (month === '' || month === this.data.month) return
-    this.setData({ month, items: [], loaded: false, errorMessage: '', requestId: '' })
+    this.setData({
+      month,
+      items: [],
+      visibleItems: [],
+      pendingItems: [],
+      pendingSignCount: 0,
+      loaded: false,
+      errorMessage: '',
+      requestId: '',
+    })
     void this.load()
+  },
+
+  onTabTap(event: DatasetEvent<{ key: FeeTabKey }>) {
+    const raw = event.currentTarget.dataset.key
+    const tab: FeeTabKey =
+      raw === 'pending_settle' || raw === 'settled' || raw === 'pending_sign' ? raw : 'all'
+    if (tab === this.data.activeTab) return
+    this.setData({
+      activeTab: tab,
+      visibleItems: filterFeeItems(this.data.items, tab),
+    })
+  },
+
+  clearFeeFilter() {
+    this.setData({ activeTab: 'all', visibleItems: this.data.items })
+  },
+
+  onOpenTask(event: DatasetEvent<{ taskNo: string }>) {
+    const taskNo = event.currentTarget.dataset.taskNo
+    if (taskNo === undefined || taskNo === '') return
+    wx.navigateTo({
+      url: `/packages/delivery/pages/task/detail/index?task_no=${encodeURIComponent(taskNo)}`,
+    })
   },
 
   async load() {
@@ -129,18 +212,46 @@ Page({
       if (showSkeleton && gate.isTimedOut()) return
       const settled = settleSuccess(request.seq, this.data.loadSeq)
       if (settled === null) return
+      const items: FeeItemView[] = fees.items.map((item) => {
+        const settled = item.settled === true
+        return {
+          task_no: item.task_no,
+          order_no: item.order_no,
+          signed_at_text: formatDateTime(item.signed_at),
+          fee_text: feeTextOf(item.courier_fee_cent),
+          settled,
+          settled_text: settled ? '已结算' : '待结算',
+          settled_tone: settled ? 'completed' : 'commission-pending',
+          company: item.customer_company === undefined ? '' : item.customer_company,
+          warehouse: item.warehouse_name === undefined ? '' : item.warehouse_name,
+        }
+      })
+      const pendingSource = fees.pending_items === undefined ? [] : fees.pending_items
+      const pendingItems: PendingFeeView[] = pendingSource.map((item) => ({
+        task_no: item.task_no,
+        order_no: item.order_no,
+        status_text: deliveryTaskStatusText(item.status),
+        fee_text: feeTextOf(item.courier_fee_cent),
+        company: item.customer_company,
+        warehouse: item.warehouse_name,
+      }))
+      const pendingSettleCent =
+        fees.pending_settle_cent === undefined
+          ? fees.total_cent - fees.settled_cent
+          : fees.pending_settle_cent
+      const pendingSignCent = fees.pending_sign_cent === undefined ? 0 : fees.pending_sign_cent
+      const pendingSignCount =
+        fees.pending_sign_count === undefined ? pendingItems.length : fees.pending_sign_count
       const patch = {
         count: fees.items.length,
         totalText: `¥${fenToYuan(fees.total_cent)}`,
         settledText: `¥${fenToYuan(fees.settled_cent)}`,
-        unsettledText: `¥${fenToYuan(fees.total_cent - fees.settled_cent)}`,
-        items: fees.items.map((item) => ({
-          task_no: item.task_no,
-          order_no: item.order_no,
-          signed_at_text: formatDateTime(item.signed_at),
-          fee_text:
-            item.courier_fee_cent === null ? '—' : `¥${fenToYuan(item.courier_fee_cent)}`,
-        })),
+        unsettledText: `¥${fenToYuan(pendingSettleCent)}`,
+        pendingSignText: `¥${fenToYuan(pendingSignCent)}`,
+        pendingSignCount,
+        items,
+        visibleItems: filterFeeItems(items, this.data.activeTab),
+        pendingItems,
       }
       if (showSkeleton) {
         this.setData(patch)

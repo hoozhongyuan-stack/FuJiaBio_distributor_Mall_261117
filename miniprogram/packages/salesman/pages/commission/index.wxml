@@ -145,7 +145,28 @@
 
       <block wx:if="{{items.length > 0}}">
         <view class="card-title list-title">提成明细</view>
-        <view class="cell commission-cell" wx:for="{{items}}" wx:key="order_item_id">
+        <view class="filter-tabs">
+          <view
+            class="filter-tab {{activeFilter === item.key ? 'filter-tab--active' : ''}}"
+            wx:for="{{filterTabs}}"
+            wx:key="key"
+            data-key="{{item.key}}"
+            bindtap="onFilterTap"
+          >{{item.label}}</view>
+        </view>
+        <view class="empty empty--inline" wx:if="{{filteredItems.length === 0}}">
+          <view class="empty__icon empty-glyph">筛</view>
+          <view class="empty__title">没有符合条件的提成</view>
+          <view class="empty__desc">试试切换提成结算状态</view>
+          <view class="empty__action" bindtap="clearItemFilter">清空筛选条件</view>
+        </view>
+        <view
+          class="cell commission-cell"
+          wx:for="{{filteredItems}}"
+          wx:key="order_item_id"
+          data-id="{{item.order_item_id}}"
+          bindtap="onToggleItem"
+        >
           <view class="row">
             <view class="strong mono num order-no">{{item.order_no}}</view>
             <view class="price num">{{item.commission_text}}</view>
@@ -155,6 +176,10 @@
             <view class="muted">签收 {{item.signed_at_text}}</view>
             <view class="tag tag--status status-tone--{{item.status_tone}}">{{item.status_text}}</view>
           </view>
+          <view class="muted amount-line" wx:if="{{expandedItemId === item.order_item_id}}">
+            计费规则：{{item.rule_text}} · 数量 {{item.qty_text}} · 签收 {{item.signed_at_text}}
+          </view>
+          <view class="muted expand-hint">{{expandedItemId === item.order_item_id ? '收起明细 ▴' : '展开明细 ▾'}}</view>
         </view>
       </block>
 

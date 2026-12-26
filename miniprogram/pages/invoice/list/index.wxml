@@ -1,0 +1,165 @@
+<view class="page-plain list-page {{reduceMotion ? 'reduce-motion' : ''}}">
+  <view class="tabs tabs--pill tabs--five">
+    <view
+      class="tab {{item.key === activeStatus ? 'tab-active' : ''}}"
+      wx:for="{{tabs}}"
+      wx:key="key"
+      data-key="{{item.key}}"
+      bindtap="onTabTap"
+    >{{item.label}}</view>
+  </view>
+
+  <view class="filter-bar">
+    <input
+      class="input filter-input"
+      placeholder="按订单号筛选"
+      value="{{orderNo}}"
+      bindinput="onOrderNoInput"
+      confirm-type="search"
+      bindconfirm="onSearch"
+    />
+    <view class="btn btn-primary btn-small" bindtap="onSearch">查询</view>
+    <view class="filter-clear" wx:if="{{hasActiveFilters}}" bindtap="onClearFilters">清空</view>
+  </view>
+
+  <!-- 首屏骨架：与真实发票申请卡同构 -->
+  <view
+    class="skeleton-host {{skeletonState === 'loading' ? 'skeleton-host--loading' : ''}} {{skeletonState === 'exiting' ? 'skeleton-host--exiting' : ''}}"
+    wx:if="{{!loaded && !forbidden && !timedOut && !errorMessage && skeletonState !== 'done'}}"
+    data-skeleton-slow="{{skeletonSlow}}"
+  >
+    <view class="cell invoice-cell" wx:for="{{[1, 2, 3]}}" wx:key="*this">
+      <view class="row">
+        <view class="sk-line-wrap sk-invoice-no"><view class="skeleton sk-invoice-no-bar"></view></view>
+        <view class="skeleton sk-invoice-status"></view>
+      </view>
+      <view class="sk-line-wrap sk-invoice-line"><view class="skeleton sk-invoice-line-bar"></view></view>
+      <view class="sk-line-wrap sk-invoice-line"><view class="skeleton sk-invoice-line-bar sk-invoice-line-bar--short"></view></view>
+    </view>
+  </view>
+
+  <!-- E6：加载失败 / 8s 超时（保留 Tab 与筛选） -->
+  <view class="empty" wx:elif="{{!loaded && !forbidden && (timedOut || (errorMessage && errorKind !== 'offline'))}}">
+    <view class="empty__icon empty-glyph">!</view>
+    <view class="empty__title">内容没加载出来</view>
+    <view class="empty__desc">网络正常时重试一次通常能恢复</view>
+    <view class="empty__action" bindtap="retry">重新加载</view>
+    <view class="muted load-error-detail" wx:if="{{errorMessage}}">{{errorMessage}}</view>
+    <view class="empty__link" wx:if="{{requestId}}" bindtap="copyRequestId">复制 request_id：{{requestId}}</view>
+  </view>
+
+  <!-- E7：网络断开 -->
+  <block wx:elif="{{!loaded && !forbidden && errorKind === 'offline'}}">
+    <view class="notice-bar">
+      <view class="notice-bar__text">网络已断开</view>
+    </view>
+    <view class="empty">
+      <view class="empty__icon empty-glyph">!</view>
+      <view class="empty__title">网络已断开</view>
+      <view class="empty__desc">检查网络后下拉刷新，已加载的内容仍可查看</view>
+      <view class="empty__action" bindtap="retry">重新加载</view>
+    </view>
+  </block>
+
+  <!-- E3：非客户 / 无权限 -->
+  <view class="empty" wx:elif="{{forbidden}}">
+    <view class="empty__icon empty-glyph">票</view>
+    <view class="empty__title">当前身份不能查看发票</view>
+    <view class="empty__desc">我的发票仅对已建档客户开放，请切换客户账号后重试</view>
+    <view class="empty__action" bindtap="goHome">回到首页</view>
+  </view>
+
+  <!-- E2：筛选无结果 -->
+  <view class="empty" wx:elif="{{loaded && !loading && items.length === 0 && hasActiveFilters}}">
+    <view class="empty__icon empty-glyph">筛</view>
+    <view class="empty__title">没有符合条件的发票申请</view>
+    <view class="empty__desc">试试调整申请状态或订单号</view>
+    <view class="empty__action" bindtap="onClearFilters">清空筛选条件</view>
+  </view>
+
+  <!-- E1：正常无数据 -->
+  <view class="empty" wx:elif="{{loaded && !loading && items.length === 0}}">
+    <view class="empty__icon empty-glyph">票</view>
+    <view class="empty__title">{{emptyText}}</view>
+    <view class="empty__desc">进入已完成订单详情可申请开票，进度会显示在这里</view>
+    <view class="empty__action" bindtap="goOrders">查看已完成订单</view>
+  </view>
+
+  <block wx:elif="{{loaded}}">
+    <view class="notice-bar" wx:if="{{errorMessage}}">
+      <view class="notice-bar__text" wx:if="{{errorKind === 'offline'}}">网络已断开</view>
+      <view class="notice-bar__text" wx:else>刷新失败：{{errorMessage}}</view>
+      <view class="notice-bar__action" bindtap="retry">重试</view>
+    </view>
+
+    <view
+      class="cell invoice-cell"
+      wx:for="{{items}}"
+      wx:key="application_no"
+      data-no="{{item.application_no}}"
+      bindtap="onOpenDetail"
+    >
+      <view class="row">
+        <view class="strong mono num invoice-no">{{item.order_no}}</view>
+        <view class="tag--status status-tone--{{item.status_tone}} invoice-status">{{item.status_text}}</view>
+      </view>
+      <view class="muted invoice-line">抬头 {{item.title_name}} · 税号 {{item.tax_no_text}}</view>
+      <view class="row invoice-foot">
+        <view class="muted">申请号 <text class="mono num">{{item.application_no}}</text></view>
+        <view class="price num">¥{{item.amount_text}}</view>
+      </view>
+      <view class="muted invoice-line" wx:if="{{item.reject_reason}}">驳回原因：{{item.reject_reason}}</view>
+      <view class="invoice-entry">查看详情 / 发票文件 ›</view>
+    </view>
+
+    <view class="load-more" wx:if="{{!finished}}">
+      <view class="btn btn-plain btn-small {{loadingMore ? 'btn-disabled' : ''}}" bindtap="loadMore">
+        {{loadingMore ? '加载中…' : '加载更多'}}
+      </view>
+    </view>
+    <view class="muted list-tip" wx:else>没有更多了</view>
+  </block>
+
+  <!-- 申请详情弹层：展示已有申请字段，发票文件入口按权限占位 -->
+  <view class="sheet-mask" wx:if="{{detailVisible}}" bindtap="closeDetail">
+    <view class="sheet" catchtap="noop">
+      <view class="row sheet-head">
+        <view class="sheet-title">发票申请详情</view>
+        <view class="sheet-close" bindtap="closeDetail">关闭</view>
+      </view>
+      <block wx:if="{{detailItem}}">
+        <view class="row-line">
+          <view class="muted">申请状态</view>
+          <view class="status-tone--{{detailItem.status_tone}}">{{detailItem.status_text}}</view>
+        </view>
+        <view class="row-line">
+          <view class="muted">申请号</view>
+          <view class="mono num">{{detailItem.application_no}}</view>
+        </view>
+        <view class="row-line">
+          <view class="muted">订单号</view>
+          <view class="mono num">{{detailItem.order_no}}</view>
+        </view>
+        <view class="row-line">
+          <view class="muted">抬头名称</view>
+          <view>{{detailItem.title_name}}</view>
+        </view>
+        <view class="row-line">
+          <view class="muted">纳税人识别号</view>
+          <view class="num">{{detailItem.tax_no_text}}</view>
+        </view>
+        <view class="row-line">
+          <view class="muted">申请金额</view>
+          <view class="num">¥{{detailItem.amount_text}}</view>
+        </view>
+        <view class="row-line">
+          <view class="muted">可开票额度</view>
+          <view class="num">¥{{detailItem.available_text}}</view>
+        </view>
+        <view class="muted reject-line" wx:if="{{detailItem.reject_reason}}">驳回原因：{{detailItem.reject_reason}}</view>
+        <view class="muted file-notice">{{fileNotice}}</view>
+        <view class="btn btn-plain btn-small file-btn btn-disabled" bindtap="onFileEntry">发票文件（后续开放）</view>
+      </block>
+    </view>
+  </view>
+</view>

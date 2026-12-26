@@ -1,0 +1,102 @@
+<view class="page-plain list-page {{reduceMotion ? 'reduce-motion' : ''}}">
+  <view class="row center-head">
+    <view class="card-title center-title">领券中心</view>
+    <view class="center-link" bindtap="goMyCoupons">我的券 ›</view>
+  </view>
+
+  <!-- 首屏骨架：与真实券卡同构（左侧券面块 + 右侧三行） -->
+  <view
+    class="skeleton-host {{skeletonState === 'loading' ? 'skeleton-host--loading' : ''}} {{skeletonState === 'exiting' ? 'skeleton-host--exiting' : ''}}"
+    wx:if="{{!loaded && !forbidden && !timedOut && !errorMessage && skeletonState !== 'done'}}"
+    data-skeleton-slow="{{skeletonSlow}}"
+  >
+    <view class="coupon-card coupon-skeleton" wx:for="{{[1, 2, 3]}}" wx:key="*this">
+      <view class="skeleton sk-coupon-face"></view>
+      <view class="col coupon-body">
+        <view class="sk-line-wrap sk-coupon-name"><view class="skeleton sk-coupon-name-bar"></view></view>
+        <view class="sk-line-wrap sk-coupon-meta"><view class="skeleton sk-coupon-meta-bar"></view></view>
+        <view class="sk-line-wrap sk-coupon-meta"><view class="skeleton sk-coupon-meta-bar sk-coupon-meta-bar--short"></view></view>
+      </view>
+    </view>
+  </view>
+
+  <!-- E6：加载失败 / 8s 超时 -->
+  <view class="empty" wx:elif="{{!loaded && !forbidden && (timedOut || (errorMessage && errorKind !== 'offline'))}}">
+    <view class="empty__icon empty-glyph">!</view>
+    <view class="empty__title">内容没加载出来</view>
+    <view class="empty__desc">网络正常时重试一次通常能恢复</view>
+    <view class="empty__action" bindtap="retry">重新加载</view>
+    <view class="muted load-error-detail" wx:if="{{errorMessage}}">{{errorMessage}}</view>
+    <view class="empty__link" wx:if="{{requestId}}" bindtap="copyRequestId">复制 request_id：{{requestId}}</view>
+  </view>
+
+  <!-- E7：网络断开（顶部条 + 单动作空态） -->
+  <block wx:elif="{{!loaded && !forbidden && errorKind === 'offline'}}">
+    <view class="notice-bar">
+      <view class="notice-bar__text">网络已断开</view>
+    </view>
+    <view class="empty">
+      <view class="empty__icon empty-glyph">!</view>
+      <view class="empty__title">网络已断开</view>
+      <view class="empty__desc">检查网络后下拉刷新，已加载的内容仍可查看</view>
+      <view class="empty__action" bindtap="retry">重新加载</view>
+    </view>
+  </block>
+
+  <!-- E3：无权限 / 非客户身份 -->
+  <view class="empty" wx:elif="{{forbidden}}">
+    <view class="empty__icon empty-glyph">券</view>
+    <view class="empty__title">当前身份不能领取优惠券</view>
+    <view class="empty__desc">优惠券仅对已建档客户开放，请切换客户账号后重试</view>
+    <view class="empty__action" bindtap="goHome">回到首页</view>
+  </view>
+
+  <!-- E1：没有可领取的优惠券 -->
+  <view class="empty" wx:elif="{{loaded && items.length === 0}}">
+    <view class="empty__icon empty-glyph">券</view>
+    <view class="empty__title">还没有可领取的优惠券</view>
+    <view class="empty__desc">新的优惠券活动上线后会显示在这里</view>
+    <view class="empty__action" bindtap="goCategory">去选购</view>
+  </view>
+
+  <block wx:elif="{{loaded}}">
+    <view class="notice-bar" wx:if="{{errorMessage}}">
+      <view class="notice-bar__text">刷新失败：{{errorMessage}}</view>
+      <view class="notice-bar__action" bindtap="retry">重试</view>
+    </view>
+
+    <view class="error-box" wx:if="{{claimError}}">
+      <view>{{claimError}}</view>
+      <view class="error-actions" wx:if="{{claimRequestId}}" bindtap="copyClaimRequestId">复制 request_id：{{claimRequestId}}</view>
+    </view>
+
+    <view class="coupon-card" wx:for="{{items}}" wx:key="coupon_id">
+      <view class="coupon-face">
+        <view class="face-value num">¥{{item.face_text}}</view>
+        <view class="face-threshold">{{item.threshold_text}}</view>
+      </view>
+      <view class="col coupon-body">
+        <view class="row coupon-top">
+          <view class="coupon-name">{{item.name}}</view>
+          <view class="tag" wx:if="{{item.state === 'claimed'}}">已领取</view>
+        </view>
+        <view class="muted coupon-line">有效期至 {{item.valid_text}}</view>
+        <view class="muted coupon-line">{{item.window_text}} · {{item.remaining_text}}</view>
+        <view class="muted coupon-line">每人限领 {{item.per_user_limit}} 张 · 已领 {{item.claimed_count}} 张</view>
+        <view class="muted reason" wx:if="{{item.reason}}">{{item.reason}}</view>
+        <view class="row coupon-foot">
+          <view class="muted suite-tip">每单限用一张</view>
+          <view
+            class="mini-btn mini-btn--primary claim-btn {{item.disabled ? 'claim-btn--disabled' : ''}} {{claimingId === item.coupon_id ? 'claim-btn--disabled' : ''}}"
+            wx:if="{{!item.disabled}}"
+            data-id="{{item.coupon_id}}"
+            bindtap="onClaim"
+          >
+            {{claimingId === item.coupon_id ? '领取中…' : item.action_text}}
+          </view>
+          <view class="mini-btn claim-btn claim-btn--disabled" wx:else>{{item.action_text}}</view>
+        </view>
+      </view>
+    </view>
+  </block>
+</view>
