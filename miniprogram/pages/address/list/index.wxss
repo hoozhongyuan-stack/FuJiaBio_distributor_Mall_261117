@@ -50,10 +50,11 @@
 
 .address-actions {
   align-items: center;
+  justify-content: flex-end;
 }
 
-.address-id {
-  font-size: var(--font-micro-size);
+.address-action-group {
+  margin-left: auto;
 }
 
 .address-delete {

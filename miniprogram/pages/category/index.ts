@@ -11,6 +11,7 @@
 
 import {
   Category,
+  downloadPublicImage,
   fetchCart,
   fetchCategories,
   fetchProductDetail,
@@ -21,8 +22,10 @@ import {
   buildCategoryTree,
   categoryQueryIds,
   CategorySort,
+  mapWithConcurrency,
   productPackSize,
   productSummaryPriceText,
+  resolvePublicFileImage,
   sortProductSummaries,
 } from '../../utils/catalog'
 import { summarizeCart } from '../../utils/cart'
@@ -42,6 +45,7 @@ interface CategoryTab {
   id: number
   name: string
   icon_url: string
+  icon_path: string
   glyph: string
 }
 
@@ -88,7 +92,9 @@ type CategoryData = {
   listLoading: boolean
   /** 列表区是否因筛选无结果（E2）。 */
   emptyFiltered: boolean
+  packNotice: string
   packSizes: Record<string, number | null>
+  packFailed: Record<string, boolean>
   cartBarMode: 'guest' | 'member' | 'pending' | 'hidden'
   cartCount: number
   cartAmountText: string
@@ -130,7 +136,9 @@ const initialData: CategoryData = {
   loadingMore: false,
   listLoading: false,
   emptyFiltered: false,
+  packNotice: '',
   packSizes: {},
+  packFailed: {},
   cartBarMode: 'guest',
   cartCount: 0,
   cartAmountText: '—',
@@ -139,7 +147,7 @@ const initialData: CategoryData = {
   rawSummaries: [],
 }
 
-function toProductRow(item: ProductSummary): ProductRowView {
+function toProductRow(item: ProductSummary, coverPath: string): ProductRowView {
   const unitName = item.unit_name === undefined || item.unit_name === null ? '' : item.unit_name
   const specParts: string[] = []
   if (item.min_order_qty !== undefined && item.min_order_qty !== null && item.min_order_qty > 0) {
@@ -148,7 +156,7 @@ function toProductRow(item: ProductSummary): ProductRowView {
   return {
     product_id: item.product_id,
     name: item.name,
-    cover_url: item.cover_url === null ? '' : item.cover_url,
+    cover_url: coverPath,
     spec_text: specParts.join(' · '),
     price_text: productSummaryPriceText(item),
     can_add_to_cart:
@@ -198,7 +206,8 @@ Page({
     try {
       const categories = await fetchCategories()
       if (showSkeleton && gate.isTimedOut()) return
-      this.applyCategories(categories)
+      await this.applyCategories(categories)
+      if (showSkeleton && gate.isTimedOut()) return
       await this.loadProducts(true, showSkeleton ? gate : undefined)
       if (!showSkeleton) this.setData({ loading: false, loaded: true })
     } catch (error) {
@@ -213,16 +222,21 @@ Page({
     }
   },
 
-  applyCategories(categories: Category[]) {
+  async applyCategories(categories: Category[]) {
     const tree = buildCategoryTree(categories)
-    const parentTabs: CategoryTab[] = [
-      { id: 0, name: '全部商品', icon_url: '', glyph: '全' },
-      ...tree.parents.map((item) => ({
+    const parents = await Promise.all(
+      tree.parents.map(async (item) => ({
         id: item.id,
         name: item.name,
         icon_url: item.icon_url ?? '',
+        // 分类 icon_url 是公开 file_id 字符串：经 GET /files/{id} 取图，失败/非数字回退字形占位
+        icon_path: await resolvePublicFileImage(item.icon_url, downloadPublicImage),
         glyph: item.name.slice(0, 1),
       })),
+    )
+    const parentTabs: CategoryTab[] = [
+      { id: 0, name: '全部商品', icon_url: '', icon_path: '', glyph: '全' },
+      ...parents,
     ]
     this.setData({ categories, parentTabs })
     this.refreshSideItems()
@@ -315,7 +329,7 @@ Page({
 
   onPackSelect(event: DatasetEvent<{ value: number }>) {
     const value = Number(event.currentTarget.dataset.value)
-    this.setData({ packFilter: value, packSheetVisible: false })
+    this.setData({ packFilter: value, packSheetVisible: false, packNotice: value === 0 ? '' : this.data.packNotice })
     void this.loadProducts(true)
   },
 
@@ -391,9 +405,13 @@ Page({
       sorted = await this.applyPackLookup(sorted)
       if (seq !== this.data.reqSeq) return
       if (gate !== undefined && gate.isTimedOut()) return
-      const rows: ProductRowView[] = sorted
-        .filter((item) => this.matchesPack(item))
-        .map(toProductRow)
+      const filtered = sorted.filter((item) => this.matchesPack(item))
+      const rows: ProductRowView[] = await Promise.all(
+        filtered.map(async (item) =>
+          toProductRow(item, await resolvePublicFileImage(item.cover_url, downloadPublicImage)),
+        ),
+      )
+      if (seq !== this.data.reqSeq) return
       const hasFilter = this.hasActiveFilter()
       this.setData({
         items: rows,
@@ -403,6 +421,7 @@ Page({
         loadingMore: false,
         listLoading: false,
         emptyFiltered: rows.length === 0 && hasFilter,
+        packNotice: this.data.packFilter === 0 ? '' : this.data.packNotice,
       })
       if (gate !== undefined) {
         gate.finish()
@@ -440,33 +459,49 @@ Page({
     )
   },
 
-  /** 每箱瓶数筛选：按需逐商品拉详情取换算率（`GET /products/{id}`），结果缓存。 */
+  /** 每箱瓶数筛选：按需逐商品拉详情取换算率（`GET /products/{id}`），并发上限 6；失败 fail-open。 */
   async applyPackLookup(items: ProductSummary[]): Promise<ProductSummary[]> {
     if (this.data.packFilter === 0) return items
     const cache: Record<string, number | null> = { ...this.data.packSizes }
+    const failedMap: Record<string, boolean> = { ...this.data.packFailed }
+    // 未拿到换算率的（含上次失败）都重试；当前失败项由 matchesPack fail-open 保留显示
     const missing = items.filter((item) => cache[String(item.product_id)] === undefined)
     if (missing.length > 0) {
-      const results = await Promise.all(
-        missing.map(async (item) => {
-          try {
-            const detail = await fetchProductDetail(item.product_id)
-            return { id: item.product_id, size: productPackSize(detail) }
-          } catch {
-            return { id: item.product_id, size: null }
-          }
-        }),
-      )
+      const results = await mapWithConcurrency(missing, 6, async (item) => {
+        try {
+          const detail = await fetchProductDetail(item.product_id)
+          return { id: item.product_id, size: productPackSize(detail), failed: false }
+        } catch {
+          return { id: item.product_id, size: null, failed: true }
+        }
+      })
+      let anyFailed = false
       for (const result of results) {
-        cache[String(result.id)] = result.size
+        const key = String(result.id)
+        if (result.failed) {
+          failedMap[key] = true
+          anyFailed = true
+        } else {
+          delete failedMap[key]
+          cache[key] = result.size
+        }
       }
-      this.setData({ packSizes: cache })
+      this.setData({
+        packSizes: cache,
+        packFailed: failedMap,
+        packNotice: anyFailed ? '部分商品规格暂未取到，已保留显示（未参与瓶数筛选）' : '',
+      })
     }
     return items
   },
 
   matchesPack(item: ProductSummary): boolean {
     if (this.data.packFilter === 0) return true
-    const size = this.data.packSizes[String(item.product_id)]
+    const key = String(item.product_id)
+    // 详情拉取失败或尚未取到：fail-open 保留该商品，不因弱网/限流无提示消失
+    if (this.data.packFailed[key] === true) return true
+    const size = this.data.packSizes[key]
+    if (size === undefined) return true
     return size === this.data.packFilter
   },
 

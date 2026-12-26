@@ -1,3 +1,8 @@
+/* Tab 页：内容底部为自定义 TabBar 预留空间，避免退出登录/末行商品被遮挡 */
+.page-plain {
+  padding-bottom: calc(var(--layout-page-gutter) + var(--layout-tab-bar-height) + env(safe-area-inset-bottom));
+}
+
 .brand {
   padding: 32rpx 8rpx 40rpx;
 }
@@ -89,6 +94,18 @@
 
 .login-btn {
   width: 100%;
+}
+
+.guest-search {
+  margin-top: var(--layout-section-gap);
+}
+
+.product-guest-btn {
+  flex: none;
+  padding: 12rpx 0 12rpx 16rpx;
+  color: var(--color-text-link);
+  font-size: var(--font-caption-size);
+  line-height: var(--font-caption-line-height);
 }
 
 .acting-line {
@@ -304,6 +321,7 @@
 }
 
 .product-add {
+  position: relative;
   width: 56rpx;
   height: 56rpx;
   flex: none;
@@ -315,6 +333,16 @@
   display: flex;
   align-items: center;
   justify-content: center;
+}
+
+/* 热区 ≥88rpx（视觉圆钮仍 56rpx） */
+.product-add::after {
+  content: '';
+  position: absolute;
+  left: -16rpx;
+  right: -16rpx;
+  top: -16rpx;
+  bottom: -16rpx;
 }
 
 .sk-line-wrap {

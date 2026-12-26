@@ -207,6 +207,16 @@
   font-weight: var(--font-weight-medium);
 }
 
+.sku-option--disabled {
+  color: var(--color-text-disabled);
+  background: var(--color-bg-disabled);
+  border-color: var(--color-border-hairline);
+}
+
+.sku-unavailable {
+  margin: -4rpx 0 var(--space-2);
+}
+
 .sku-factor {
   margin: -12rpx 0 var(--space-2);
 }

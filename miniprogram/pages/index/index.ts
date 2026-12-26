@@ -17,6 +17,7 @@ import {
 import { DEV_MOCK_NOTICE, isDevMockSession } from '../../utils/devMock'
 import { InputEvent } from '../../utils/events'
 import { identityKindText } from '../../utils/format'
+import { resolvePublicFileImage } from '../../utils/catalog'
 import { buildHomeView, hydrateImages, MarketingLink, SlotView } from '../../utils/marketing'
 import { fenToYuan } from '../../utils/money'
 import { getReduceMotion } from '../../utils/reduceMotion'
@@ -61,6 +62,7 @@ Page({
     noticeMessage: '',
     noticeRequestId: '',
     keyword: '',
+    loginFocus: false,
     banners: [] as Array<SlotView & { image_path: string }>,
     notices: [] as Array<SlotView & { image_path: string }>,
     noticeVisible: false,
@@ -85,7 +87,27 @@ Page({
 
   /** 页面首屏就绪后拉取首页运营位与热销推荐（不阻塞登录态刷新）。 */
   onReady() {
-    if (hasToken()) void this.loadHomeContent()
+    if (hasToken()) {
+      void this.loadHomeContent()
+    } else {
+      void this.loadGuestContent()
+    }
+  },
+
+  /** 未登录游客态（E4）：保留搜索与热销商品楼层；运营位需客户会话，不请求。 */
+  async loadGuestContent() {
+    this.setData({ banners: [], notices: [], noticeVisible: false })
+    await this.loadProducts(this.data.keyword)
+  },
+
+  onLoginGuide() {
+    this.setData({ loginFocus: true })
+  },
+
+  /** 游客点击加购：按 E4 降级为登录引导，不发起加购请求。 */
+  onGuestAdd() {
+    this.setData({ loginFocus: true })
+    wx.showToast({ title: '登录后查看专属采购价', icon: 'none' })
   },
 
   /** 首页搜索 / Banner / 热销推荐：复用既有 `/home-layout` 与 `/products` 接口。 */
@@ -114,11 +136,12 @@ Page({
         page: 1,
         page_size: 6,
       })
-      this.setData({
-        products: response.items.map((item: ProductSummary) => ({
+      const products = await Promise.all(
+        response.items.map(async (item: ProductSummary) => ({
           product_id: item.product_id,
           name: item.name,
-          cover_url: item.cover_url === null ? '' : item.cover_url,
+          // cover_url 为公开 file_id 字符串：统一经 GET /files/{id} 取图，失败/非数字走占位
+          cover_url: await resolvePublicFileImage(item.cover_url, downloadPublicImage),
           price_text: productPriceText(item),
           sku_unit_id: item.sku_unit_id === undefined ? null : item.sku_unit_id,
           min_order_qty:
@@ -128,8 +151,8 @@ Page({
           unit_name: item.unit_name === undefined || item.unit_name === null ? '' : item.unit_name,
           can_add_to_cart: item.can_add_to_cart === true,
         })),
-        productsLoading: false,
-      })
+      )
+      this.setData({ products, productsLoading: false })
     } catch (error) {
       const view = describeError(error)
       this.setData({ productsLoading: false, productsError: view.message })
@@ -322,7 +345,7 @@ Page({
       return
     }
 
-    this.setData({ loggingIn: true, errorMessage: '', requestId: '' })
+    this.setData({ loggingIn: true, loginFocus: false, errorMessage: '', requestId: '' })
     try {
       const me = await fetchMeAfterLogin(phone)
       this.setData({
@@ -330,6 +353,7 @@ Page({
         loaded: true,
         loggingIn: false,
         loggedIn: true,
+        loginFocus: false,
         phone: '',
         identityCode: me.identity_code,
         identityText: identityKindText(me.identity_kind),
@@ -374,6 +398,7 @@ Page({
       noticeMessage: '',
       noticeRequestId: '',
       keyword: '',
+      loginFocus: false,
       banners: [],
       notices: [],
       noticeVisible: false,
@@ -384,6 +409,7 @@ Page({
     })
     setCartBadge(0)
     wx.showToast({ title: '已退出登录', icon: 'none' })
+    void this.loadGuestContent()
   },
 
   copyRequestId() {

@@ -21,7 +21,10 @@
         data-id="{{item.id}}"
         bindtap="onParentTap"
       >
-        <view class="cat-tab-icon">{{item.glyph}}</view>
+        <view class="cat-tab-icon">
+          <image wx:if="{{item.icon_path}}" class="cat-tab-img" src="{{item.icon_path}}" mode="aspectFit" />
+          <text wx:else>{{item.glyph}}</text>
+        </view>
         <view class="cat-tab-text">{{item.name}}</view>
       </view>
     </scroll-view>
@@ -101,6 +104,7 @@
           筛选{{packFilter !== 0 ? ' · ' + packFilter + ' 瓶' : ''}}
         </view>
       </view>
+      <view class="pack-notice" wx:if="{{packNotice}}">{{packNotice}}</view>
 
       <view class="cat-list" wx:if="{{items.length > 0}}">
         <view

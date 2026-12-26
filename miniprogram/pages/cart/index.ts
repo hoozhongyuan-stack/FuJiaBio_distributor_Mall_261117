@@ -21,11 +21,14 @@ import {
   clampSkuQty,
   defaultSkuUnitId,
   findSkuUnit,
+  skuMaxQty,
   skuPriceText,
   skuStockText,
   skuSubtotalCent,
   SKU_QTY_MAX,
+  unitAvailable,
 } from '../../utils/catalog'
+import { fieldLabel } from '../../utils/customer'
 import {
   cartQuoteLines,
   CartSelectionRow,
@@ -74,7 +77,7 @@ interface CartData {
   editItemId: number
   editProductName: string
   editSpecOptions: Array<{ sku_id: number; spec_text: string; active: boolean }>
-  editUnitOptions: Array<{ sku_unit_id: number; label: string; active: boolean }>
+  editUnitOptions: Array<{ sku_unit_id: number; label: string; active: boolean; disabled: boolean }>
   editSelectedSkuId: number
   editSelectedUnitId: number
   editUnitName: string
@@ -401,11 +404,11 @@ Page({
       const response = await fetchProducts({ keyword: row.product_name, page: 1, page_size: 50 })
       const candidates = response.items.filter((item) => item.name === row.product_name)
       const details = await Promise.all(candidates.map((item) => fetchProductDetail(item.product_id)))
-      const matched =
-        details.find((detail) =>
-          detail.skus.some((sku) => sku.units.some((unit) => unit.sku_unit_id === row.sku_unit_id)),
-        ) ?? details[0]
+      const matched = details.find((detail) =>
+        detail.skus.some((sku) => sku.units.some((unit) => unit.sku_unit_id === row.sku_unit_id)),
+      )
       if (matched === undefined) {
+        // 未命中当前 sku_unit_id 时不得回退 details[0]（可能拿错同名商品）
         this.setData({
           editLoading: false,
           editError: '未找到该商品的规格信息，请到商品详情重新选择',
@@ -431,7 +434,7 @@ Page({
           editDetail: matched,
           editSelectedSkuId: currentSku === undefined ? choice.sku.sku_id : currentSku.sku_id,
           editSelectedUnitId: choice.unit.sku_unit_id,
-          editQty: clampSkuQty(row.qty, choice.unit.min_order_qty),
+          editQty: clampSkuQty(row.qty, choice.unit.min_order_qty, choice.unit.stock_available),
         },
         () => {
           this.refreshEditSheet()
@@ -457,13 +460,13 @@ Page({
     const skuId = Number(event.currentTarget.dataset.id)
     const sku = detail.skus.find((item) => item.sku_id === skuId)
     if (sku === undefined) return
-    const unit = sku.units.find((item) => item.can_add_to_cart) ?? sku.units[0]
+    const unit = sku.units.find((item) => unitAvailable(item)) ?? sku.units[0]
     if (unit === undefined) return
     this.setData(
       {
         editSelectedSkuId: skuId,
         editSelectedUnitId: unit.sku_unit_id,
-        editQty: clampSkuQty(unit.min_order_qty, unit.min_order_qty),
+        editQty: clampSkuQty(unit.min_order_qty, unit.min_order_qty, unit.stock_available),
         editError: '',
         editFieldError: '',
       },
@@ -479,10 +482,14 @@ Page({
     const unitId = Number(event.currentTarget.dataset.id)
     const choice = findSkuUnit(detail, unitId)
     if (choice === null) return
+    if (!unitAvailable(choice.unit)) {
+      wx.showToast({ title: '该规格暂时缺货或不可售', icon: 'none' })
+      return
+    }
     this.setData(
       {
         editSelectedUnitId: unitId,
-        editQty: clampSkuQty(choice.unit.min_order_qty, choice.unit.min_order_qty),
+        editQty: clampSkuQty(choice.unit.min_order_qty, choice.unit.min_order_qty, choice.unit.stock_available),
         editError: '',
         editFieldError: '',
       },
@@ -494,14 +501,23 @@ Page({
 
   onEditQtyMinus() {
     if (this.data.editModifying) return
-    this.setData({ editQty: clampSkuQty(this.data.editQty - 1, this.data.editMinQty) }, () => {
+    const choice = this.data.editDetail === null ? null : findSkuUnit(this.data.editDetail, this.data.editSelectedUnitId)
+    const stock = choice === null ? null : choice.unit.stock_available
+    this.setData({ editQty: clampSkuQty(this.data.editQty - 1, this.data.editMinQty, stock) }, () => {
       this.refreshEditSheet()
     })
   },
 
   onEditQtyPlus() {
     if (this.data.editModifying) return
-    this.setData({ editQty: clampSkuQty(this.data.editQty + 1, this.data.editMinQty) }, () => {
+    const choice = this.data.editDetail === null ? null : findSkuUnit(this.data.editDetail, this.data.editSelectedUnitId)
+    const stock = choice === null ? null : choice.unit.stock_available
+    const maxQty = choice === null ? SKU_QTY_MAX : skuMaxQty(choice.unit)
+    if (this.data.editQty >= maxQty) {
+      wx.showToast({ title: `最多可购 ${maxQty} 件`, icon: 'none' })
+      return
+    }
+    this.setData({ editQty: clampSkuQty(this.data.editQty + 1, this.data.editMinQty, stock) }, () => {
       this.refreshEditSheet()
     })
   },
@@ -513,7 +529,8 @@ Page({
     if (choice === null) return
     const { sku, unit } = choice
     const minOrderQty = unit.min_order_qty > 0 ? unit.min_order_qty : 1
-    const qty = clampSkuQty(this.data.editQty, minOrderQty)
+    const maxQty = skuMaxQty(unit)
+    const qty = clampSkuQty(this.data.editQty, minOrderQty, unit.stock_available)
     const subtotal = skuSubtotalCent(unit, qty)
     this.setData({
       editSpecOptions: detail.skus.map((item) => ({
@@ -525,17 +542,18 @@ Page({
         sku_unit_id: item.sku_unit_id,
         label: item.factor_to_base > 1 ? `${item.unit_name}（${item.factor_to_base} ${sku.base_unit}）` : item.unit_name,
         active: item.sku_unit_id === unit.sku_unit_id,
+        disabled: !unitAvailable(item),
       })),
       editSelectedSkuId: sku.sku_id,
       editSelectedUnitId: unit.sku_unit_id,
       editUnitName: unit.unit_name,
       editMinQty: minOrderQty,
-      editMaxQty: SKU_QTY_MAX,
+      editMaxQty: maxQty,
       editQty: qty,
       editUnitPriceText: skuPriceText(unit),
       editSubtotalText: subtotal === null ? '—' : `¥${fenToYuan(subtotal)}`,
       editStockText: skuStockText(unit, sku.base_unit),
-      editCanAdd: unit.can_add_to_cart,
+      editCanAdd: unitAvailable(unit) && maxQty >= minOrderQty && qty > 0,
     })
   },
 
@@ -546,14 +564,14 @@ Page({
     const choice = findSkuUnit(detail, this.data.editSelectedUnitId)
     if (choice === null) return
     if (!this.data.editCanAdd) {
-      wx.showToast({ title: '该规格暂不可选', icon: 'none' })
+      wx.showToast({ title: '该规格暂时缺货或不可售', icon: 'none' })
       return
     }
     this.setData({ editModifying: true, editError: '', editFieldError: '' })
     try {
       const cart = await updateCartItem(
         this.data.editItemId,
-        clampSkuQty(this.data.editQty, this.data.editMinQty),
+        clampSkuQty(this.data.editQty, this.data.editMinQty, choice.unit.stock_available),
         choice.unit.sku_unit_id,
       )
       this.setData({ editModifying: false, editSheetVisible: false })
@@ -562,7 +580,7 @@ Page({
     } catch (error) {
       let fieldError = ''
       if (isApiError(error) && error.details !== undefined) {
-        fieldError = error.details.map((item) => item.reason).join('；')
+        fieldError = error.details.map((item) => `${fieldLabel(item.field)}：${item.reason}`).join('；')
       }
       this.setData({
         editModifying: false,

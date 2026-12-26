@@ -6,7 +6,7 @@
  * - 静态守卫：路由与 TabBar 配置、token-only（无十六进制色）、骨架/空态锚点。
  */
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { readFileSync, readdirSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import path from 'node:path'
 import test from 'node:test'
@@ -53,6 +53,8 @@ const wxState = {
   storage: new Map(),
 }
 
+let keyCounter = 0
+
 function resetWx() {
   wxState.toast = []
   wxState.modal = []
@@ -64,6 +66,7 @@ function resetWx() {
   wxState.clipboard = []
   wxState.stopPullDown = 0
   wxState.storage = new Map()
+  keyCounter = 0
 }
 
 globalThis.wx = {
@@ -165,7 +168,11 @@ const requestStub = {
   }),
   isApiError: (error) => Boolean(error && typeof error.status === 'number'),
   isSessionTerminated: () => false,
-  newIdempotencyKey: (prefix) => `${prefix}-key-1`,
+  // 每次调用返回不同值，才能真正锁住「重试复用首次键」语义
+  newIdempotencyKey: (prefix) => {
+    keyCounter += 1
+    return `${prefix}-key-${keyCounter}`
+  },
 }
 
 function makeApi(overrides = {}) {
@@ -391,6 +398,48 @@ test('MP-B1 纯逻辑：选规格数量上下限、起订量与整数分小计',
   assert.equal(catalog.productPackSize(detail), 12)
   assert.equal(catalog.skuSubtotalCent({ ...unit, price_cent: null }, 3), null)
   assert.equal(catalog.skuPriceText({ ...unit, price_cent: null }), '登录审核后查看')
+
+  // 非整元金额锁分精度（禁止浮点换元）
+  assert.equal(catalog.skuSubtotalCent({ ...unit, price_cent: 1234 }, 3), 3702)
+  assert.equal(catalog.skuSubtotalCent({ ...unit, price_cent: 199 }, 3), 597)
+
+  // 库存上限与禁用：min(99, stock_available)
+  assert.equal(catalog.skuMaxQty({ ...unit, stock_available: 5 }), 5)
+  assert.equal(catalog.skuMaxQty({ ...unit, stock_available: 500 }), 99)
+  assert.equal(catalog.skuMaxQty({ ...unit, stock_available: 0 }), 0)
+  assert.equal(catalog.skuMaxQty({ ...unit, stock_available: null }), 99)
+  assert.equal(catalog.clampSkuQty(10, 2, 5), 5)
+  assert.equal(catalog.clampSkuQty(10, 2, 0), 0)
+  assert.equal(catalog.clampSkuQty(10, 2, 500), 10)
+  assert.equal(catalog.unitAvailable({ ...unit, stock_available: 0 }), false)
+  assert.equal(catalog.unitAvailable({ ...unit, can_add_to_cart: false }), false)
+  assert.equal(catalog.unitAvailable({ ...unit, stock_available: 2 }), true)
+})
+
+test('MP-B1 纯逻辑：公开 file_id 解析与并发受限映射', async () => {
+  const catalog = loadTsModule(path.join(ROOT, 'utils/catalog.ts'))
+  assert.equal(catalog.publicFileId('12'), 12)
+  assert.equal(catalog.publicFileId(' 007 '), 7)
+  assert.equal(catalog.publicFileId('0'), null)
+  assert.equal(catalog.publicFileId('/files/12'), null)
+  assert.equal(catalog.publicFileId('https://example.com/a.png'), null)
+  assert.equal(catalog.publicFileId(null), null)
+  assert.equal(await catalog.resolvePublicFileImage('12', async (id) => `wxfile://${id}.png`), 'wxfile://12.png')
+  assert.equal(await catalog.resolvePublicFileImage('12', async () => { throw new Error('boom') }), '')
+  assert.equal(await catalog.resolvePublicFileImage('not-id', async () => 'x'), '')
+
+  let active = 0
+  let maxActive = 0
+  const results = await catalog.mapWithConcurrency([1, 2, 3, 4, 5, 6, 7, 8], 6, async (value) => {
+    active += 1
+    maxActive = Math.max(maxActive, active)
+    await Promise.resolve()
+    active -= 1
+    return value * 2
+  })
+  assert.deepEqual(results, [2, 4, 6, 8, 10, 12, 14, 16])
+  assert.ok(maxActive <= 6, `并发必须 ≤6，实际 ${maxActive}`)
+  assert.ok(maxActive >= 2, '应实际并发执行')
 })
 
 test('MP-B1 纯逻辑：注册/地址/发票表单项校验与金额解析（无浮点乘法）', () => {
@@ -403,16 +452,32 @@ test('MP-B1 纯逻辑：注册/地址/发票表单项校验与金额解析（无
     agreed: false,
   })
   assert.deepEqual(app.map((i) => i.field), ['company_name', 'contact_name', 'phone', 'agreed'])
+  for (const phone of ['13800138000', '123456', '12345678901234567890']) {
+    assert.equal(
+      customer.validateApplicationForm({
+        company_name: '甲便利店',
+        store_short_name: '',
+        contact_name: '张三',
+        phone,
+        agreed: true,
+      }).length,
+      0,
+      `${phone.length} 位数字手机号应为正例`,
+    )
+  }
   assert.equal(
     customer.validateApplicationForm({
       company_name: '甲便利店',
       store_short_name: '',
       contact_name: '张三',
-      phone: '13800138000',
+      phone: '12345',
       agreed: true,
-    }).length,
-    0,
+    })[0].field,
+    'phone',
   )
+  assert.equal(customer.fieldLabel('sku_unit_id'), '规格/单位')
+  assert.equal(customer.fieldLabel('qty'), '数量')
+  assert.equal(customer.fieldLabel('unknown_field'), 'unknown_field')
 
   const addr = customer.validateAddressForm({
     receiver: '张三',
@@ -452,6 +517,8 @@ test('MP-B1 纯逻辑：注册/地址/发票表单项校验与金额解析（无
     contact_phone: '13800138000',
   })
   assert.equal(customer.parseInvoiceAmount('12.30').cent, 1230)
+  assert.equal(customer.parseInvoiceAmount('12.34').cent, 1234)
+  assert.equal(customer.parseInvoiceAmount('0.01').cent, 1)
   assert.equal(customer.parseInvoiceAmount('0').error, '开票金额必须大于 0')
   assert.equal(customer.parseInvoiceAmount('1.234').error, '金额最多两位小数')
   assert.equal(customer.invoiceApplicationStatusText('issued'), '已开具')
@@ -616,7 +683,7 @@ test('商品详情：价格不可见时按登录态给「去登录/申请审核�
   page.setData({ canAddNow: true })
   await page.onAddToCart()
   assert.equal(calls.addCartItem, 1)
-  assert.match(page.data.fieldError, /qty：库存不足/)
+  assert.match(page.data.fieldError, /数量：库存不足/)
 })
 
 // ---------- 分类页 ----------
@@ -1636,6 +1703,370 @@ test('首页：公告来自 /home-layout notices、快捷入口与商品卡跳�
   assert.equal(wxState.switchTab.at(-1).url, '/pages/cart/index')
 })
 
+// ---------- 评审返工补测 ----------
+
+test('返工：商品详情主图走公开文件下载、占位兜底；库存上限与零库存单位禁用', async (t) => {
+  setupTimers(t)
+  resetWx()
+  const detail = makeDetail()
+  detail.images = ['88']
+  detail.skus[0].units[0].stock_available = 3
+  detail.skus[0].units[1].stock_available = 0
+  const { page } = loadPage('pages/product/detail/index.ts', {
+    fetchProductDetail: async () => detail,
+    downloadPublicImage: async (id) => `wxfile://tmp/${id}.png`,
+    addCartItem: async () => makeCart(),
+  })
+  page.onLoad({ productId: '1' })
+  await flush()
+  tickSkeletonExit(t)
+  assert.equal(page.data.cover_url, 'wxfile://tmp/88.png')
+  assert.equal(page.data.cover_url.startsWith('http'), false, '不得裸绑 file_id')
+
+  page.openSkuSheet()
+  assert.equal(page.data.selectedUnitId, 11)
+  assert.equal(page.data.maxQty, 3)
+  assert.equal(page.data.unitOptions.find((u) => u.sku_unit_id === 12).disabled, true)
+  assert.equal(page.data.unitOptions.find((u) => u.sku_unit_id === 11).disabled, false)
+
+  page.onQtyPlus()
+  page.onQtyPlus()
+  assert.equal(page.data.qty, 3)
+  page.onQtyPlus()
+  assert.equal(page.data.qty, 3)
+  assert.equal(wxState.toast.at(-1).title, '最多可购 3 件')
+
+  // 零库存单位在弹层内禁用：点击不切换并提示
+  page.onUnitTap({ currentTarget: { dataset: { id: 12 } } })
+  assert.equal(page.data.selectedUnitId, 11)
+  assert.equal(wxState.toast.at(-1).title, '该规格暂时缺货或不可售')
+
+  // 主图下载失败 → 占位（空串由 WXML 走占位块）
+  resetWx()
+  const failed = loadPage('pages/product/detail/index.ts', {
+    fetchProductDetail: async () => detail,
+    downloadPublicImage: async () => {
+      throw new Error('download failed')
+    },
+  })
+  failed.page.onLoad({ productId: '1' })
+  await flush()
+  tickSkeletonExit(t)
+  assert.equal(failed.page.data.cover_url, '')
+})
+
+test('返工：分类图标/封面走公开文件下载；瓶数筛选 fail-open、并发 ≤6 且轻提示', async (t) => {
+  setupTimers(t)
+  resetWx()
+  const categories = [
+    { id: 1, name: '酒水', parent_id: null, icon_url: '99', sort_no: 1, product_count: 10 },
+  ]
+  const products = Array.from({ length: 10 }, (_, index) =>
+    makeSummary({ product_id: index + 1, name: `商品${index + 1}`, cover_url: String(100 + index) }),
+  )
+  let active = 0
+  let maxActive = 0
+  const { page } = loadPage('pages/category/index.ts', {
+    fetchCategories: async () => categories,
+    fetchProducts: async () => ({ items: products, page: { page: 1, page_size: 50, total: 10 } }),
+    fetchProductDetail: async (id) => {
+      active += 1
+      maxActive = Math.max(maxActive, active)
+      await Promise.resolve()
+      active -= 1
+      if (id <= 2) throw new Error('限流')
+      return makeDetail({ product_id: id, images: [String(id)] })
+    },
+    downloadPublicImage: async (id) => `wxfile://tmp/${id}.png`,
+  })
+  page.onLoad()
+  await flush()
+  tickSkeletonExit(t)
+  assert.equal(page.data.parentTabs[1].icon_path, 'wxfile://tmp/99.png')
+  assert.equal(page.data.items[0].cover_url, 'wxfile://tmp/100.png')
+
+  page.onPackSelect({ currentTarget: { dataset: { value: 24 } } })
+  await flush()
+  assert.ok(maxActive <= 6, `详情并发必须 ≤6，实际 ${maxActive}`)
+  assert.ok(maxActive >= 2, '应实际并发执行')
+  // 商品 1/2 详情失败：fail-open 保留显示；其余换算率为 12 不匹配 24 被过滤
+  assert.deepEqual(page.data.items.map((i) => i.product_id), [1, 2])
+  assert.match(page.data.packNotice, /部分商品规格暂未取到/)
+  assert.equal(page.data.emptyFiltered, false)
+})
+
+test('返工：购物车改规格未命中 sku_unit_id 时报错，不回退到其它商品详情', async (t) => {
+  setupTimers(t)
+  resetWx()
+  const otherDetail = makeDetail({
+    product_id: 2,
+    skus: [
+      {
+        sku_id: 9,
+        code: 'S9',
+        spec_text: '500ml',
+        base_unit: '瓶',
+        weight_kg: null,
+        units: [
+          {
+            sku_unit_id: 99,
+            unit_name: '箱',
+            factor_to_base: 12,
+            base_price_cent: 6600,
+            min_order_qty: 1,
+            price_cent: 6600,
+            price_source: 'customer',
+            coupon_allowed: true,
+            stock_available: 10,
+            can_add_to_cart: true,
+          },
+        ],
+      },
+    ],
+  })
+  const { page } = loadPage('pages/cart/index.ts', {
+    fetchCart: async () => makeCart(),
+    fetchProducts: async () => ({
+      items: [makeSummary({ product_id: 2, name: '青屿小麦啤酒' })],
+      page: { page: 1, page_size: 50, total: 1 },
+    }),
+    fetchProductDetail: async () => otherDetail,
+  })
+  page.onShow()
+  await flush()
+  tickSkeletonExit(t)
+  await page.onOpenSpecEditor({ currentTarget: { dataset: { id: 1 } } })
+  await flush()
+  assert.equal(page.data.editDetail, null, '不得回退 details[0]')
+  assert.equal(page.data.editSheetVisible, true)
+  assert.match(page.data.editError, /未找到该商品的规格信息/)
+})
+
+test('返工：发票提交失败保留幂等键、重试复用首次键；409 换新键', async (t) => {
+  setupTimers(t)
+  resetWx()
+  let attempts = 0
+  const keys = []
+  const { page } = loadPage('pages/order/detail/index.ts', {
+    fetchOrder: async () => makeOrderDetail(),
+    fetchMyAfterSales: async () => ({ items: [], page: { page: 1, page_size: 5, total: 0 } }),
+    fetchMyInvoiceApplications: async () => ({ items: [], page: { page: 1, page_size: 50, total: 0 } }),
+    fetchInvoiceTitles: async () => ({
+      items: [{ id: 3, customer_id: 1, title_type: 'company', title_name: '甲公司', tax_no: '91440300MA5XXXXX1X', contact_phone: '13800138000' }],
+      page: { page: 1, page_size: 20, total: 1 },
+    }),
+    applyInvoice: async (orderNo, titleId, amountCent, key) => {
+      attempts += 1
+      keys.push(key)
+      if (attempts === 1) throw apiError(0, '网络异常，请稍后重试')
+      return {
+        application_no: 'FP-9',
+        order_no: orderNo,
+        customer_id: 1,
+        title_type: 'company',
+        title_name: '甲公司',
+        tax_no: '91440300MA5XXXXX1X',
+        amount_requested_cent: amountCent,
+        status: 'submitted',
+        reject_reason: null,
+        available_cent: 0,
+        reviewed_by: null,
+        reviewed_at: null,
+      }
+    },
+  })
+  page.onLoad({ orderNo: 'SO-1' })
+  await flush()
+  tickSkeletonExit(t)
+  await page.onOpenInvoice()
+  await page.onSubmitInvoice()
+  assert.equal(page.data.invoiceError, '网络异常，请稍后重试')
+  assert.notEqual(page.data.invoiceKey, '', '失败后必须保留幂等键')
+  assert.equal(page.data.invoiceVisible, true)
+  await page.onSubmitInvoice()
+  assert.equal(keys.length, 2)
+  assert.equal(keys[0], keys[1], '重试必须复用首次幂等键')
+  assert.equal(page.data.invoiceApplicationNo, 'FP-9')
+  assert.equal(page.data.invoiceKey, '')
+
+  // 409：参数/状态冲突后换新键
+  resetWx()
+  attempts = 0
+  keys.length = 0
+  const conflict = loadPage('pages/order/detail/index.ts', {
+    fetchOrder: async () => makeOrderDetail(),
+    fetchInvoiceTitles: async () => ({
+      items: [{ id: 3, customer_id: 1, title_type: 'company', title_name: '甲公司', tax_no: '91440300MA5XXXXX1X', contact_phone: '13800138000' }],
+      page: { page: 1, page_size: 20, total: 1 },
+    }),
+    applyInvoice: async (orderNo, titleId, amountCent, key) => {
+      attempts += 1
+      keys.push(key)
+      if (attempts === 1) throw apiError(409, '状态已变更', { current_status: 'completed' })
+      return {
+        application_no: 'FP-10',
+        order_no: orderNo,
+        customer_id: 1,
+        title_type: 'company',
+        title_name: '甲公司',
+        tax_no: '91440300MA5XXXXX1X',
+        amount_requested_cent: amountCent,
+        status: 'submitted',
+        reject_reason: null,
+        available_cent: 0,
+        reviewed_by: null,
+        reviewed_at: null,
+      }
+    },
+  })
+  conflict.page.onLoad({ orderNo: 'SO-1' })
+  await flush()
+  tickSkeletonExit(t)
+  await conflict.page.onOpenInvoice()
+  await conflict.page.onSubmitInvoice()
+  assert.equal(conflict.page.data.invoiceKey, '', '409 后必须换键')
+  await conflict.page.onSubmitInvoice()
+  assert.equal(keys.length, 2)
+  assert.notEqual(keys[0], keys[1], '409 后重试应使用新键')
+})
+
+test('返工：订单详情售后回显按 order_no 精确匹配，不取其它订单的售后单', async (t) => {
+  setupTimers(t)
+  resetWx()
+  const { page } = loadPage('pages/order/detail/index.ts', {
+    fetchOrder: async () => makeOrderDetail(),
+    fetchMyAfterSales: async () => ({
+      items: [
+        { after_sale_no: 'AS-OTHER', status: 'pending_review', order_no: 'SO-OTHER' },
+        { after_sale_no: 'AS-MINE', status: 'approved', order_no: 'SO-1' },
+      ],
+      page: { page: 1, page_size: 5, total: 2 },
+    }),
+    fetchMyInvoiceApplications: async () => ({ items: [], page: { page: 1, page_size: 50, total: 0 } }),
+  })
+  page.onLoad({ orderNo: 'SO-1' })
+  await flush()
+  tickSkeletonExit(t)
+  await flush()
+  assert.equal(page.data.afterSaleNo, 'AS-MINE')
+  assert.equal(page.data.afterSaleStatusText, '审核通过')
+})
+
+test('返工：注册页 403 / 未登录 / 加载失败三态', async () => {
+  resetWx()
+  const forbidden = loadPage('pages/register/index.ts', {
+    fetchCustomerProfile: async () => {
+      throw apiError(403, '当前会话不是客户身份')
+    },
+  })
+  forbidden.page.onLoad()
+  await flush()
+  assert.equal(forbidden.page.data.state, 'forbidden')
+
+  resetWx()
+  const guest = loadPage('pages/register/index.ts', {}, { token: '' })
+  guest.page.onLoad()
+  await flush()
+  assert.equal(guest.page.data.state, 'login')
+
+  resetWx()
+  let fail = true
+  const errored = loadPage('pages/register/index.ts', {
+    fetchCustomerProfile: async () => {
+      if (fail) throw apiError(500, '服务暂时不可用', { request_id: 'req-500' })
+      return makeProfile({ status: 'pending' })
+    },
+  })
+  errored.page.onLoad()
+  await flush()
+  assert.equal(errored.page.data.state, 'error')
+  assert.equal(errored.page.data.errorMessage, '服务暂时不可用')
+  assert.equal(errored.page.data.requestId, 'req-500')
+  fail = false
+  errored.page.retry()
+  await flush()
+  assert.equal(errored.page.data.state, 'pending')
+})
+
+test('返工：首页游客态 E4 保留搜索与商品楼层，价格显示「登录查看」、加购降级为登录引导', async (t) => {
+  setupTimers(t)
+  resetWx()
+  const { page, calls } = loadPage(
+    'pages/index/index.ts',
+    {
+      fetchProducts: async () => ({
+        items: [makeSummary({ product_id: 1, name: '青屿小麦啤酒', price_range_cent: undefined })].map((item) => {
+          const copy = { ...item }
+          delete copy.price_range_cent
+          return copy
+        }),
+        page: { page: 1, page_size: 6, total: 1 },
+      }),
+    },
+    { token: '' },
+  )
+  await page.refresh()
+  assert.equal(page.data.loggedIn, false)
+  await page.loadGuestContent()
+  await flush()
+  assert.equal(calls.fetchHomeLayout, undefined, '游客态不请求需客户会话的运营位')
+  assert.equal(page.data.products.length, 1)
+  assert.equal(page.data.products[0].price_text, '登录查看')
+
+  page.onGuestAdd({ currentTarget: { dataset: { id: 1 } } })
+  assert.equal(wxState.toast.at(-1).title, '登录后查看专属采购价')
+  assert.equal(page.data.loginFocus, true)
+  page.onLoginGuide()
+  assert.equal(page.data.loginFocus, true)
+  page.goCategory()
+  assert.equal(wxState.switchTab.at(-1).url, '/pages/category/index')
+})
+
+test('返工：utils/api fetchOrders 筛选参数映射（空值省略、keyword 去空白）', async () => {
+  const calls = []
+  const api = loadTsModule(path.join(ROOT, 'utils/api.ts'), {
+    'utils/request': {
+      get: async (requestPath, data) => {
+        calls.push({ requestPath, data })
+        return { items: [], page: { page: 1, page_size: 10, total: 0 } }
+      },
+      post: async () => ({}),
+      patch: async () => ({}),
+      put: async () => ({}),
+      del: async () => ({}),
+      upload: async () => ({}),
+      downloadStoredFile: async () => '',
+    },
+    'utils/session': { setIdentityKind: () => {} },
+    'utils/devMock': {
+      applyDevMockLogin: () => {},
+      devMockLoginResult: () => ({}),
+      devMockMeInfo: () => ({}),
+      hasDevMockToken: () => false,
+      isDevMockEnabled: () => false,
+    },
+  })
+  await api.fetchOrders({
+    customer_status: 'shipping',
+    date_from: '2026-12-01',
+    date_to: '2026-12-31',
+    keyword: '  张三  ',
+    page: 2,
+    page_size: 10,
+  })
+  assert.equal(calls[0].requestPath, '/orders')
+  assert.deepEqual(calls[0].data, {
+    customer_status: 'shipping',
+    date_from: '2026-12-01',
+    date_to: '2026-12-31',
+    keyword: '张三',
+    page: 2,
+    page_size: 10,
+  })
+  await api.fetchOrders({ customer_status: '', date_from: '', date_to: '', keyword: '   ', page: 1 })
+  assert.deepEqual(calls[1].data, { page: 1 })
+})
+
 // ---------- 静态守卫 ----------
 
 test('MP-B1 静态：路由与自定义 TabBar 配置齐全，新页面 token-only、有骨架/空态锚点', () => {
@@ -1710,16 +2141,104 @@ test('MP-B1 静态：路由与自定义 TabBar 配置齐全，新页面 token-on
   assert.ok(read('pages/order/detail/index.wxml').includes('留言'))
   assert.ok(read('pages/profile/index.wxml').includes('注册协议与隐私协议'))
 
-  // Tab 页跳转必须走 switchTab（不得 navigateTo 到 tab 页）
-  const sourceFiles = [
-    'pages/index/index.ts',
-    'pages/category/index.ts',
-    'pages/profile/index.ts',
-    'pages/order/list/index.ts',
-    'pages/cart/index.ts',
-  ].map(read)
-  for (const source of sourceFiles) {
-    assert.ok(!source.includes("navigateTo({ url: '/pages/cart/index'"), '禁止 navigateTo 到 tab 页')
-    assert.ok(!source.includes("navigateTo({ url: '/pages/profile/index'"), '禁止 navigateTo 到 tab 页')
+  // ---------- 评审返工静态守卫 ----------
+  // 1) Tab 页固定底条锚在自定义 TabBar 之上；非 Tab 页保持 bottom:0
+  const appWxss = read('app.wxss')
+  assert.match(appWxss, /\.bar\s*\{[\s\S]*?bottom:\s*0;/)
+  const cartWxss = read('pages/cart/index.wxss')
+  assert.ok(cartWxss.includes('.page .bar'))
+  assert.ok(cartWxss.includes('bottom: calc(var(--layout-tab-bar-height) + env(safe-area-inset-bottom))'))
+  assert.ok(cartWxss.includes('padding-bottom: 16rpx'))
+  assert.ok(cartWxss.includes('padding-bottom: calc(180rpx + var(--layout-tab-bar-height) + env(safe-area-inset-bottom))'))
+  const categoryWxss = read('pages/category/index.wxss')
+  assert.match(categoryWxss, /\.category-page\s*\{[\s\S]*?padding-bottom:\s*calc\(220rpx \+ var\(--layout-tab-bar-height\) \+ env\(safe-area-inset-bottom\)\)/)
+  assert.match(categoryWxss, /\.cat-cart\s*\{[\s\S]*?bottom:\s*calc\(var\(--layout-tab-bar-height\) \+ env\(safe-area-inset-bottom\)\)/)
+  assert.match(categoryWxss, /\.cat-cart\s*\{[\s\S]*?padding:\s*16rpx 24rpx;/)
+  for (const rel of ['pages/checkout/index.wxss', 'pages/address/list/index.wxss', 'pages/order/detail/index.wxss']) {
+    assert.ok(!read(rel).includes('layout-tab-bar-height'), `${rel} 为非 Tab 页，不应叠加 TabBar 高度`)
   }
+  assert.ok(read('pages/index/index.wxss').includes('padding-bottom: calc(var(--layout-page-gutter) + var(--layout-tab-bar-height) + env(safe-area-inset-bottom))'))
+  assert.ok(read('pages/profile/index.wxss').includes('padding-bottom: calc(var(--layout-page-gutter) + var(--layout-tab-bar-height) + env(safe-area-inset-bottom))'))
+
+  // 2) 地址列表空态只有 E1 一个主 CTA：底条仅在列表非空且骨架结束后渲染；不展示内部主键
+  const addressWxml = read('pages/address/list/index.wxml')
+  assert.ok(addressWxml.includes('wx:if="{{addresses.length > 0 && skeletonState === \'done\'}}"'))
+  assert.ok(!addressWxml.includes('#{{item.address_id}}'))
+  assert.ok(!addressWxml.includes('address-id'))
+
+  // 3) 首页游客态 E4：保留搜索与商品楼层、加购降级为登录引导、提供「先逛逛分类」
+  const indexWxml = read('pages/index/index.wxml')
+  assert.ok(indexWxml.includes('先逛逛分类'))
+  assert.ok(indexWxml.includes('bindtap="goCategory"'))
+  assert.ok(indexWxml.includes('onGuestAdd'))
+  assert.ok(indexWxml.includes('登录后加购'))
+  assert.ok(indexWxml.includes('bindtap="onLoginGuide"'))
+  const guestStart = indexWxml.indexOf('wx:elif="{{!loggedIn}}"')
+  const loggedStart = indexWxml.indexOf('<block wx:else>')
+  assert.ok(guestStart >= 0 && loggedStart > guestStart)
+  const guestBlock = indexWxml.slice(guestStart, loggedStart)
+  assert.ok(guestBlock.includes('搜索商品名称或规格'))
+  assert.ok(guestBlock.includes('热销推荐'))
+  assert.ok(guestBlock.includes('product-grid'))
+  assert.ok(indexWxml.includes('focus="{{loginFocus}}"'))
+
+  // 4) 商品图/分类图标统一走公开文件下载，不裸绑 file_id
+  for (const rel of ['pages/index/index.ts', 'pages/category/index.ts', 'pages/product/detail/index.ts']) {
+    const source = read(rel)
+    assert.ok(source.includes('resolvePublicFileImage'), `${rel} 应经公开文件下载取图`)
+    assert.ok(source.includes('downloadPublicImage'), `${rel} 应调用 downloadPublicImage`)
+    assert.ok(!source.includes('cover_url: item.cover_url'), `${rel} 不得裸绑 cover_url`)
+  }
+  assert.ok(!read('pages/category/index.ts').includes('icon_path: item.icon_url'))
+
+  // 5) 发票失败保留幂等键；改规格不回退 details[0]；商品详情 422 字段中文化；售后按 order_no 匹配
+  const orderDetailTs = read('pages/order/detail/index.ts')
+  assert.ok(!/status === 409[\s\S]{0,80}invoiceKey/.test(orderDetailTs) || orderDetailTs.includes('next.invoiceKey = \'\''))
+  assert.ok(orderDetailTs.includes('items.find((item) => item.order_no === this.data.orderNo)'))
+  assert.ok(read('pages/product/detail/index.ts').includes('fieldLabel(item.field)'))
+  assert.ok(read('pages/cart/index.ts').includes('fieldLabel(item.field)'))
+  assert.ok(!read('pages/cart/index.ts').includes('?? details[0]'))
+  assert.ok(!read('pages/cart/index.ts').includes('?? details[0]'))
+
+  // 6) 命中区 ≥88rpx / 伪元素扩热区 / 结算管理地址整行可点
+  assert.match(categoryWxss, /\.cat-sort-btn\s*\{[\s\S]*?min-height:\s*var\(--layout-tap-target-min\)/)
+  assert.ok(categoryWxss.includes('.cat-product-add::after'))
+  assert.ok(read('pages/index/index.wxss').includes('.product-add::after'))
+  const orderListWxss = read('pages/order/list/index.wxss')
+  assert.match(orderListWxss, /\.filter-date\s*\{[\s\S]*?height:\s*var\(--layout-tap-target-min\)/)
+  assert.match(orderListWxss, /\.filter-input\s*\{[\s\S]*?height:\s*var\(--layout-tap-target-min\)/)
+  const checkoutWxml = read('pages/checkout/index.wxml')
+  assert.match(checkoutWxml, /class="row addr-foot" bindtap="goAddressList"/)
+  assert.match(checkoutWxml, /class="row-line addr-row-link" wx:else bindtap="goAddressList"/)
+  assert.match(read('pages/checkout/index.wxss'), /\.addr-manage\s*\{[\s\S]*?min-height:\s*var\(--layout-tap-target-min\)/)
+
+  // 7) 每箱瓶数 fail-open 与并发上限 6
+  const categoryTs = read('pages/category/index.ts')
+  assert.ok(categoryTs.includes('mapWithConcurrency(missing, 6'))
+  assert.ok(categoryTs.includes('packFailed'))
+  assert.ok(categoryTs.includes('packNotice'))
+  assert.ok(categoryTs.includes('if (this.data.packFailed[key] === true) return true'))
+
+  // 8) Tab 页跳转守卫：扫描 miniprogram 下全部 .ts（排除 tests/node_modules），
+  //    navigateTo/redirectTo 一律不得指向 4 个 Tab 页（路径可以是单/双引号或模板字符串）
+  function walkTs(dir, acc = []) {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      if (entry.name === 'node_modules' || entry.name === 'tests') continue
+      const full = path.join(dir, entry.name)
+      if (entry.isDirectory()) walkTs(full, acc)
+      else if (entry.name.endsWith('.ts')) acc.push(full)
+    }
+    return acc
+  }
+  const tabPaths = ['/pages/index/index', '/pages/category/index', '/pages/cart/index', '/pages/profile/index']
+  const forbidden = new RegExp(
+    `(?:navigateTo|redirectTo)\\s*\\(\\s*\\{\\s*url:\\s*[\`'"][^\`'"]*(?:${tabPaths.map((p) => p.replace(/\//g, '\\/')).join('|')})`,
+  )
+  const offenders = []
+  for (const file of walkTs(ROOT)) {
+    const source = readFileSync(file, 'utf8')
+    if (forbidden.test(source)) offenders.push(path.relative(ROOT, file))
+  }
+  assert.deepEqual(offenders, [], `禁止 navigateTo/redirectTo 到 Tab 页：\n${offenders.join('\n')}`)
+  assert.ok(read('custom-tab-bar/index.ts').includes('wx.switchTab'))
 })

@@ -170,8 +170,13 @@
 }
 
 .addr-foot {
-  align-items: flex-start;
+  align-items: center;
   gap: 16rpx;
+  min-height: var(--layout-tap-target-min);
+}
+
+.addr-row-link {
+  min-height: var(--layout-tap-target-min);
 }
 
 .addr-foot .addr-detail {
@@ -182,6 +187,9 @@
 
 .addr-manage {
   flex: none;
+  display: flex;
+  align-items: center;
+  min-height: var(--layout-tap-target-min);
   color: var(--color-text-link);
   font-size: var(--font-caption-size);
   line-height: var(--font-caption-line-height);

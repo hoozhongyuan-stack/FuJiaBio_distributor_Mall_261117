@@ -16,6 +16,33 @@ export interface FieldIssue {
   message: string
 }
 
+/** 后端 422 `details[].field` → 用户可读中文字段名（注册/地址/发票/加购等共用）。 */
+const FIELD_LABELS: Record<string, string> = {
+  company_name: '公司名称',
+  store_short_name: '门店简称',
+  group_name: '公司分组',
+  contact_name: '联系人',
+  phone: '手机号',
+  receiver: '联系人',
+  province: '省份',
+  city: '城市',
+  district: '区县',
+  detail: '详细地址',
+  title_type: '抬头类型',
+  title_name: '抬头名称',
+  tax_no: '纳税人识别号',
+  contact_phone: '联系方式',
+  amount_cent: '开票金额',
+  title_id: '发票抬头',
+  sku_unit_id: '规格/单位',
+  qty: '数量',
+}
+
+export function fieldLabel(field: string): string {
+  const label = FIELD_LABELS[field]
+  return label === undefined ? field : label
+}
+
 export interface ApplicationFormInput {
   company_name: string
   store_short_name: string

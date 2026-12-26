@@ -309,7 +309,7 @@
 
         <view class="error-box" wx:if="{{invoiceError}}">
           <view>{{invoiceError}}</view>
-          <view class="error-actions" wx:if="{{invoiceRequestId}}" bindtap="copyRequestId">复制 request_id：{{invoiceRequestId}}</view>
+          <view class="error-actions" wx:if="{{invoiceRequestId}}" bindtap="copyInvoiceRequestId">复制 request_id：{{invoiceRequestId}}</view>
         </view>
         <view class="error-box" wx:if="{{invoiceFieldErrors.amount_cent}}">{{invoiceFieldErrors.amount_cent}}</view>
 

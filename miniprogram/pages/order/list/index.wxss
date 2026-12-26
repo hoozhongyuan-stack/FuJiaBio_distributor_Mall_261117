@@ -31,19 +31,23 @@
 }
 
 .filter-date {
-  height: 64rpx;
-  line-height: 64rpx;
+  height: var(--layout-tap-target-min);
+  line-height: var(--layout-tap-target-min);
   padding: 0 16rpx;
   border-radius: var(--radius-input);
   background: var(--color-bg-inset);
   color: var(--color-text-secondary);
   font-size: var(--font-caption-size);
   text-align: center;
+  box-sizing: border-box;
 }
 
 .filter-clear {
   flex: none;
-  padding: 12rpx 0 12rpx 8rpx;
+  min-height: var(--layout-tap-target-min);
+  display: flex;
+  align-items: center;
+  padding: 0 0 0 8rpx;
   color: var(--color-text-link);
   font-size: var(--font-caption-size);
 }
@@ -51,9 +55,10 @@
 .filter-input {
   flex: 1;
   min-width: 0;
-  height: 64rpx;
+  height: var(--layout-tap-target-min);
   padding: 0 20rpx;
   font-size: var(--font-caption-size);
+  box-sizing: border-box;
 }
 
 .order-summary {

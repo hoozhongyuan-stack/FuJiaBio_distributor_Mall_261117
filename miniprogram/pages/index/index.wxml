@@ -43,12 +43,14 @@
     </view>
   </view>
 
-  <!-- 未登录：E4 整页引导 + 手机号直登（开发期） -->
+  <!-- 未登录：E4 引导（商品保留、价格显示「登录查看」、加购降级为登录引导）+ 手机号直登（开发期） -->
   <block wx:elif="{{!loggedIn}}">
     <view class="empty empty--inline login-guide">
       <view class="empty__icon empty-glyph">登</view>
       <view class="empty__title">登录后查看专属采购价</view>
       <view class="empty__desc">采购价与库存仅对已审核客户开放，浏览商品不受影响</view>
+      <view class="empty__action" bindtap="onLoginGuide">立即登录</view>
+      <view class="empty__link" bindtap="goCategory">先逛逛分类</view>
     </view>
     <view class="card">
       <view class="card-title">手机号登录</view>
@@ -56,6 +58,7 @@
         class="input"
         type="number"
         maxlength="20"
+        focus="{{loginFocus}}"
         placeholder="请输入手机号"
         value="{{phone}}"
         bindinput="onPhoneInput"
@@ -68,6 +71,54 @@
     <view class="error-box" wx:if="{{errorMessage}}">
       <view>{{errorMessage}}</view>
       <view class="error-actions" wx:if="{{requestId}}" bindtap="copyRequestId">复制 request_id：{{requestId}}</view>
+    </view>
+
+    <view class="search-bar guest-search">
+      <input
+        class="input search-input"
+        confirm-type="search"
+        placeholder="搜索商品名称或规格"
+        value="{{keyword}}"
+        bindinput="onKeywordInput"
+        bindconfirm="onSearch"
+      />
+      <view class="btn btn-primary btn-small" bindtap="onSearch">搜索</view>
+    </view>
+
+    <view class="section-head">
+      <view class="section-title">{{keyword === '' ? '热销推荐' : '搜索结果'}}</view>
+      <view class="section-more" bindtap="goCategory">全部商品 ›</view>
+    </view>
+    <view class="product-grid" wx:if="{{productsLoading}}">
+      <view class="product-card" wx:for="{{[1, 2, 3, 4]}}" wx:key="*this">
+        <view class="skeleton skeleton--block product-cover-skeleton"></view>
+        <view class="sk-line-wrap sk-product-name"><view class="skeleton sk-product-name-bar"></view></view>
+        <view class="sk-line-wrap sk-product-price"><view class="skeleton sk-product-price-bar"></view></view>
+      </view>
+    </view>
+    <view class="card product-empty" wx:elif="{{productsError}}">
+      <view class="muted">商品加载失败：{{productsError}}</view>
+      <view class="product-retry" bindtap="retryProducts">重新加载</view>
+    </view>
+    <view class="product-grid" wx:elif="{{products.length > 0}}">
+      <view
+        class="product-card"
+        wx:for="{{products}}"
+        wx:key="product_id"
+        data-id="{{item.product_id}}"
+        bindtap="onProductTap"
+      >
+        <image wx:if="{{item.cover_url}}" class="product-cover" src="{{item.cover_url}}" mode="aspectFill" />
+        <view wx:else class="product-cover product-cover--empty">商</view>
+        <view class="product-name">{{item.name}}</view>
+        <view class="row product-foot">
+          <view class="product-price num">{{item.price_text}}</view>
+          <view class="product-guest-btn" catchtap="onGuestAdd">登录后加购</view>
+        </view>
+      </view>
+    </view>
+    <view class="card product-empty" wx:else>
+      <view class="muted">{{keyword === '' ? '商品将在上架后显示在这里' : '没有符合条件的商品，试试调整关键词'}}</view>
     </view>
   </block>
 

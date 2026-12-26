@@ -374,8 +374,9 @@ Page({
     try {
       const response = await fetchMyAfterSales({ order_no: this.data.orderNo, page: 1, page_size: 5 })
       const items = response.items === undefined ? [] : response.items
-      const latest = items[0]
-      if (latest === undefined) {
+      // 与发票路径一致：按 order_no 精确匹配当前订单，避免拿到其它订单的售后单
+      const latest = items.find((item) => item.order_no === this.data.orderNo) ?? null
+      if (latest === null) {
         this.setData({ afterSaleNo: '', afterSaleStatusText: '', afterSaleStatusTone: 'cancelled' })
         return
       }
@@ -450,7 +451,6 @@ Page({
       invName: '',
       invTax: '',
       invContact: '',
-      invoiceKey: '',
     })
     try {
       const response = await fetchInvoiceTitles()
@@ -491,8 +491,15 @@ Page({
     if (id <= 0) return
     this.setData({
       selectedTitleId: id,
+      // 申请参数（title_id）变化：换新幂等键
+      invoiceKey: '',
       invoiceTitles: this.data.invoiceTitles.map((item) => ({ ...item, selected: item.id === id })),
     })
+  },
+
+  copyInvoiceRequestId() {
+    if (this.data.invoiceRequestId === '') return
+    wx.setClipboardData({ data: this.data.invoiceRequestId })
   },
 
   onShowNewTitle() {
@@ -544,6 +551,7 @@ Page({
         invoiceTitles: titles,
         selectedTitleId: created.id,
         invoiceNewMode: false,
+        invoiceKey: '',
         invName: '',
         invTax: '',
         invContact: '',
@@ -591,7 +599,11 @@ Page({
       this.applyInvoiceApplication(application)
       wx.showToast({ title: '已提交开票申请', icon: 'success' })
     } catch (error) {
-      const next: Record<string, unknown> = { invoiceSubmitting: false, invoiceKey: '' }
+      // 失败保留幂等键：网络重试复用首次键；仅 409（状态/参数冲突）或参数变化时换键
+      const next: Record<string, unknown> = { invoiceSubmitting: false }
+      if (isApiError(error) && error.status === 409) {
+        next.invoiceKey = ''
+      }
       if (isApiError(error) && error.details !== undefined) {
         const map: Record<string, string> = {}
         for (const detail of error.details) map[detail.field] = detail.reason

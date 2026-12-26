@@ -1,3 +1,8 @@
+/* Tab 页：内容底部为自定义 TabBar 预留空间 */
+.profile-page {
+  padding-bottom: calc(var(--layout-page-gutter) + var(--layout-tab-bar-height) + env(safe-area-inset-bottom));
+}
+
 .empty-glyph {
   font-size: 64rpx;
   font-weight: var(--font-weight-medium);

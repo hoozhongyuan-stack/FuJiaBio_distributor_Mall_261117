@@ -11,20 +11,25 @@
 
 import {
   addCartItem,
+  downloadPublicImage,
   fetchProductDetail,
   ProductDetail,
   ProductSku,
   ProductUnit,
 } from '../../../utils/api'
+import { fieldLabel } from '../../../utils/customer'
 import { fenTextOrDash } from '../../../utils/money'
 import {
   clampSkuQty,
   defaultSkuUnitId,
   findSkuUnit,
+  resolvePublicFileImage,
+  skuMaxQty,
   skuPriceText,
   skuStockText,
   skuSubtotalCent,
   SKU_QTY_MAX,
+  unitAvailable,
   unitFactorText,
 } from '../../../utils/catalog'
 import { InputEvent } from '../../../utils/events'
@@ -44,6 +49,7 @@ interface UnitOptionView {
   sku_unit_id: number
   label: string
   active: boolean
+  disabled: boolean
 }
 
 type ProductDetailData = {
@@ -132,7 +138,7 @@ const initialData: ProductDetailData = {
 
 function firstUnit(sku: ProductSku | undefined): ProductUnit | null {
   if (sku === undefined) return null
-  return sku.units.find((unit) => unit.can_add_to_cart) ?? sku.units[0] ?? null
+  return sku.units.find((unit) => unitAvailable(unit)) ?? sku.units[0] ?? null
 }
 
 Page({
@@ -180,7 +186,9 @@ Page({
     try {
       const detail = await fetchProductDetail(this.data.productId)
       if (showSkeleton && gate.isTimedOut()) return
-      this.applyDetail(detail)
+      const coverPath = await resolvePublicFileImage(detail.images[0], downloadPublicImage)
+      if (showSkeleton && gate.isTimedOut()) return
+      this.applyDetail(detail, coverPath)
       if (showSkeleton) {
         gate.finish()
       } else {
@@ -207,7 +215,7 @@ Page({
     }
   },
 
-  applyDetail(detail: ProductDetail) {
+  applyDetail(detail: ProductDetail, coverPath: string) {
     let priceVisible = false
     let minPrice: number | null = null
     let maxPrice: number | null = null
@@ -232,7 +240,7 @@ Page({
     const loggedIn = hasToken()
     const mainActionMode: 'sku' | 'register' | 'login' = priceVisible ? 'sku' : loggedIn ? 'register' : 'login'
     const mainActionText = mainActionMode === 'sku' ? '选择规格' : mainActionMode === 'register' ? '申请审核' : '去登录'
-    const cover = detail.images.length > 0 ? detail.images[0] : ''
+    const cover = coverPath
     this.setData({
       detail,
       name: detail.name,
@@ -267,7 +275,7 @@ Page({
         sheetVisible: true,
         selectedSkuId: choice.sku.sku_id,
         selectedUnitId: choice.unit.sku_unit_id,
-        qty: clampSkuQty(choice.unit.min_order_qty, choice.unit.min_order_qty),
+        qty: clampSkuQty(choice.unit.min_order_qty, choice.unit.min_order_qty, choice.unit.stock_available),
         submitError: '',
         fieldError: '',
       },
@@ -298,7 +306,7 @@ Page({
       {
         selectedSkuId: skuId,
         selectedUnitId: unit.sku_unit_id,
-        qty: clampSkuQty(unit.min_order_qty, unit.min_order_qty),
+        qty: clampSkuQty(unit.min_order_qty, unit.min_order_qty, unit.stock_available),
         submitError: '',
         fieldError: '',
       },
@@ -314,10 +322,14 @@ Page({
     const unitId = Number(event.currentTarget.dataset.id)
     const choice = findSkuUnit(detail, unitId)
     if (choice === null) return
+    if (!unitAvailable(choice.unit)) {
+      wx.showToast({ title: '该规格暂时缺货或不可售', icon: 'none' })
+      return
+    }
     this.setData(
       {
         selectedUnitId: unitId,
-        qty: clampSkuQty(choice.unit.min_order_qty, choice.unit.min_order_qty),
+        qty: clampSkuQty(choice.unit.min_order_qty, choice.unit.min_order_qty, choice.unit.stock_available),
         submitError: '',
         fieldError: '',
       },
@@ -335,7 +347,8 @@ Page({
     const { sku, unit } = choice
     const baseUnit = sku.base_unit
     const minOrderQty = unit.min_order_qty > 0 ? unit.min_order_qty : 1
-    const qty = clampSkuQty(this.data.qty, minOrderQty)
+    const maxQty = skuMaxQty(unit)
+    const qty = clampSkuQty(this.data.qty, minOrderQty, unit.stock_available)
     const subtotal = skuSubtotalCent(unit, qty)
     const specOptions: SpecOptionView[] = detail.skus.map((item) => ({
       sku_id: item.sku_id,
@@ -346,6 +359,7 @@ Page({
       sku_unit_id: item.sku_unit_id,
       label: item.factor_to_base > 1 ? `${item.unit_name}（${item.factor_to_base} ${baseUnit}）` : item.unit_name,
       active: item.sku_unit_id === unit.sku_unit_id,
+      disabled: !unitAvailable(item),
     }))
     this.setData({
       specOptions,
@@ -356,33 +370,49 @@ Page({
       selectedUnitName: unit.unit_name,
       factorText: unitFactorText(unit, baseUnit),
       minOrderQty,
-      maxQty: SKU_QTY_MAX,
+      maxQty,
       qty,
       unitPriceText: skuPriceText(unit),
       subtotalText: subtotal === null ? '—' : `¥${fenTextOrDash(subtotal)}`,
       stockText: skuStockText(unit, baseUnit),
-      canAddNow: unit.can_add_to_cart && unit.price_cent !== null && unit.price_cent !== undefined,
+      canAddNow:
+        unitAvailable(unit) &&
+        unit.price_cent !== null &&
+        unit.price_cent !== undefined &&
+        maxQty >= minOrderQty &&
+        qty > 0,
     })
   },
 
   onQtyMinus() {
     if (this.data.adding) return
-    this.setData({ qty: clampSkuQty(this.data.qty - 1, this.data.minOrderQty) }, () => {
+    const choice = this.data.detail === null ? null : findSkuUnit(this.data.detail, this.data.selectedUnitId)
+    const stock = choice === null ? null : choice.unit.stock_available
+    this.setData({ qty: clampSkuQty(this.data.qty - 1, this.data.minOrderQty, stock) }, () => {
       this.refreshSheet()
     })
   },
 
   onQtyPlus() {
     if (this.data.adding) return
-    this.setData({ qty: clampSkuQty(this.data.qty + 1, this.data.minOrderQty) }, () => {
+    const choice = this.data.detail === null ? null : findSkuUnit(this.data.detail, this.data.selectedUnitId)
+    const stock = choice === null ? null : choice.unit.stock_available
+    const maxQty = choice === null ? SKU_QTY_MAX : skuMaxQty(choice.unit)
+    if (this.data.qty >= maxQty) {
+      wx.showToast({ title: `最多可购 ${maxQty} 件`, icon: 'none' })
+      return
+    }
+    this.setData({ qty: clampSkuQty(this.data.qty + 1, this.data.minOrderQty, stock) }, () => {
       this.refreshSheet()
     })
   },
 
   onQtyInput(event: InputEvent) {
     if (this.data.adding) return
+    const choice = this.data.detail === null ? null : findSkuUnit(this.data.detail, this.data.selectedUnitId)
+    const stock = choice === null ? null : choice.unit.stock_available
     const parsed = Number(event.detail.value)
-    this.setData({ qty: clampSkuQty(Number.isFinite(parsed) ? parsed : this.data.minOrderQty, this.data.minOrderQty) }, () => {
+    this.setData({ qty: clampSkuQty(Number.isFinite(parsed) ? parsed : this.data.minOrderQty, this.data.minOrderQty, stock) }, () => {
       this.refreshSheet()
     })
   },
@@ -397,7 +427,7 @@ Page({
       wx.showToast({ title: '该规格暂不可加购', icon: 'none' })
       return
     }
-    const qty = clampSkuQty(this.data.qty, this.data.minOrderQty)
+    const qty = clampSkuQty(this.data.qty, this.data.minOrderQty, choice.unit.stock_available)
     this.setData({ adding: true, submitError: '', fieldError: '' })
     try {
       const cart = await addCartItem(choice.unit.sku_unit_id, qty)
@@ -408,7 +438,7 @@ Page({
     } catch (error) {
       let fieldError = ''
       if (isApiError(error) && error.details !== undefined && error.details.length > 0) {
-        fieldError = error.details.map((item) => `${item.field}：${item.reason}`).join('；')
+        fieldError = error.details.map((item) => `${fieldLabel(item.field)}：${item.reason}`).join('；')
       }
       const view = describeError(error)
       this.setData({ adding: false, submitError: view.message, fieldError })

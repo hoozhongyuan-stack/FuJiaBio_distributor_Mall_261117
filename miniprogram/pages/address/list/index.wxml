@@ -63,8 +63,7 @@
       </view>
       <view class="address-detail">{{item.full_address}}</view>
       <view class="row address-actions">
-        <view class="muted address-id">#{{item.address_id}}</view>
-        <view class="row-gap">
+        <view class="row-gap address-action-group">
           <view
             class="mini-btn mini-btn--plain"
             wx:if="{{!item.is_default}}"
@@ -78,7 +77,7 @@
     </view>
   </block>
 
-  <view class="bar" wx:if="{{!forbidden && !timedOut && !errorMessage}}">
+  <view class="bar" wx:if="{{addresses.length > 0 && skeletonState === 'done'}}">
     <view class="btn btn-primary address-add" bindtap="goAdd">＋ 新增地址</view>
   </view>
 </view>

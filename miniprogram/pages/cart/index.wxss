@@ -273,6 +273,16 @@
   font-weight: var(--font-weight-medium);
 }
 
+.sku-option--disabled {
+  color: var(--color-text-disabled);
+  background: var(--color-bg-disabled);
+  border-color: var(--color-border-hairline);
+}
+
+.sku-unavailable {
+  margin: -4rpx 0 var(--space-2);
+}
+
 .sku-qty-row {
   margin: var(--space-3) 0;
 }
@@ -287,6 +297,16 @@
 
 .btn-full {
   width: 100%;
+}
+
+/* Tab 页固定底栏：锚在自定义 TabBar 之上，避免被 TabBar 遮挡（设计评审 P0） */
+.page {
+  padding-bottom: calc(180rpx + var(--layout-tab-bar-height) + env(safe-area-inset-bottom));
+}
+
+.page .bar {
+  bottom: calc(var(--layout-tab-bar-height) + env(safe-area-inset-bottom));
+  padding-bottom: 16rpx;
 }
 
 .total {

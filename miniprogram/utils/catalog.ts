@@ -87,13 +87,13 @@ export function findSkuUnit(detail: ProductDetail, skuUnitId: number): SkuUnitCh
   return null
 }
 
-/** 默认可选单位：优先首个可加购单位，否则首个单位。 */
+/** 默认可选单位：优先首个可加购且非零库存单位，否则首个单位。 */
 export function defaultSkuUnitId(detail: ProductDetail): number | null {
   let first: number | null = null
   for (const sku of detail.skus) {
     for (const unit of sku.units) {
       if (first === null) first = unit.sku_unit_id
-      if (unit.can_add_to_cart) return unit.sku_unit_id
+      if (unitAvailable(unit)) return unit.sku_unit_id
     }
   }
   return first
@@ -101,13 +101,82 @@ export function defaultSkuUnitId(detail: ProductDetail): number | null {
 
 export const SKU_QTY_MAX = 99
 
-/** 数量收敛：不低于起订量（至少 1），不高于 99（设计稿上限）。 */
-export function clampSkuQty(qty: number, minOrderQty: number): number {
+/** 单位是否可选：可加购且未零库存（库存字段缺失=后端未下发按可购买处理）。 */
+export function unitAvailable(unit: ProductUnit): boolean {
+  if (!unit.can_add_to_cart) return false
+  if (unit.stock_available === 0) return false
+  return true
+}
+
+/** 步进上限：min(99, stock_available)；库存未下发时按 99。 */
+export function skuMaxQty(unit: ProductUnit): number {
+  if (unit.stock_available === undefined || unit.stock_available === null) return SKU_QTY_MAX
+  const stock = Math.trunc(unit.stock_available)
+  if (!Number.isFinite(stock) || stock <= 0) return 0
+  return Math.min(SKU_QTY_MAX, stock)
+}
+
+/** 数量收敛：不低于起订量（至少 1），不高于 min(99, 可售库存)。 */
+export function clampSkuQty(qty: number, minOrderQty: number, stockAvailable?: number | null): number {
   const min = Math.max(1, Math.trunc(minOrderQty > 0 ? minOrderQty : 1))
+  const upper =
+    stockAvailable === undefined || stockAvailable === null
+      ? SKU_QTY_MAX
+      : Math.max(0, Math.min(SKU_QTY_MAX, Math.trunc(stockAvailable)))
+  if (upper < min) return upper
   const value = Number.isFinite(qty) ? Math.trunc(qty) : min
   if (value < min) return min
-  if (value > SKU_QTY_MAX) return SKU_QTY_MAX
+  if (value > upper) return upper
   return value
+}
+
+/** 字符串/数字是否为公开文件 id（商品 image_keys、分类 icon_key 均为公开 file_id 字符串）。 */
+export function publicFileId(value: string | number | null | undefined): number | null {
+  if (typeof value === 'number') {
+    return Number.isSafeInteger(value) && value > 0 ? value : null
+  }
+  if (typeof value !== 'string') return null
+  const trimmed = value.trim()
+  if (!/^\d+$/.test(trimmed)) return null
+  const id = Number(trimmed)
+  return Number.isSafeInteger(id) && id > 0 ? id : null
+}
+
+/** 公开 file_id → `GET /files/{id}` 本地路径；失败返回空串由页面显示占位。 */
+export async function resolvePublicFileImage(
+  value: string | number | null | undefined,
+  loader: (fileId: number) => Promise<string>,
+): Promise<string> {
+  const id = publicFileId(value)
+  if (id === null) return ''
+  try {
+    return await loader(id)
+  } catch {
+    return ''
+  }
+}
+
+/** 并发受限映射：按输入顺序返回结果，最大并发 `limit`（建议 5–8）。 */
+export async function mapWithConcurrency<T, R>(
+  items: T[],
+  limit: number,
+  worker: (item: T, index: number) => Promise<R>,
+): Promise<R[]> {
+  const max = Math.max(1, Math.trunc(limit))
+  const results: R[] = new Array<R>(items.length)
+  let cursor = 0
+  async function run(): Promise<void> {
+    for (;;) {
+      const index = cursor
+      cursor += 1
+      if (index >= items.length) return
+      results[index] = await worker(items[index], index)
+    }
+  }
+  const workers: Array<Promise<void>> = []
+  for (let i = 0; i < Math.min(max, items.length); i += 1) workers.push(run())
+  await Promise.all(workers)
+  return results
 }
 
 /** 小计（整数分）：价格不可见返回 null；只做整数乘法，不出现浮点换元。 */

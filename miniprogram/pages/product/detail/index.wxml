@@ -126,7 +126,7 @@
       <view class="field-label">销售单位</view>
       <view class="sku-options">
         <view
-          class="sku-option {{item.active ? 'sku-option--active' : ''}}"
+          class="sku-option {{item.active ? 'sku-option--active' : ''}} {{item.disabled ? 'sku-option--disabled' : ''}}"
           wx:for="{{unitOptions}}"
           wx:key="sku_unit_id"
           data-id="{{item.sku_unit_id}}"
@@ -136,13 +136,14 @@
       <view class="muted sku-factor" wx:if="{{factorText}}">{{factorText}}</view>
 
       <view class="row sku-qty-row">
-        <view class="field-label">数量（{{minOrderQty}}–{{maxQty}}）</view>
+        <view class="field-label">数量（{{minOrderQty}} 起订，上限 {{maxQty}}）</view>
         <view class="stepper">
           <view class="stepper-btn {{qty <= minOrderQty ? 'btn-disabled' : ''}}" bindtap="onQtyMinus">−</view>
           <input class="stepper-input num" type="number" value="{{qty}}" bindblur="onQtyInput" />
-          <view class="stepper-btn {{qty >= maxQty ? 'btn-disabled' : ''}}" bindtap="onQtyPlus">+</view>
+          <view class="stepper-btn {{qty >= maxQty || maxQty <= 0 ? 'btn-disabled' : ''}}" bindtap="onQtyPlus">+</view>
         </view>
       </view>
+      <view class="muted sku-unavailable" wx:if="{{!canAddNow}}">当前规格暂时缺货或不可售</view>
 
       <view class="row sku-subtotal">
         <view class="muted">小计</view>
