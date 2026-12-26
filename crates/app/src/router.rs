@@ -315,6 +315,11 @@ pub fn build_router(state: AppState) -> Router {
         .route("/admin/orders", get(admin_m2::list_orders))
         // 营销：我的券、自领、后台券配置（M2-12/13）
         .route("/customers/me/coupons", get(marketing::my_coupons))
+        // V2-B-05 常购清单：客户本人历史订单聚合（只读）
+        .route(
+            "/customers/me/frequent-products",
+            get(orders::frequent_products),
+        )
         .route("/coupons", get(marketing::claimable_coupons))
         .route("/coupons/{coupon_id}/claim", post(marketing::claim))
         .route(

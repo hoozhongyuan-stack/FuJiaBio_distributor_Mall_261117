@@ -519,6 +519,14 @@ jobs:
           FILE_STORAGE_DIR: /tmp/b2b-files
         run: cargo test -p b2b-app --test m5_06_acceptance -- --include-ignored --nocapture
 
+      # V2-B-05/06 后端（真库，fail-closed）：常购清单聚合/身份隔离/过滤/分页 + /products?ids= 批量与装修页不泄露价格/库存。
+      - name: V2-B-05/06 常购清单与商品网格批量解析（真库）
+        if: matrix.suite == 'integration'
+        env:
+          SQLX_OFFLINE: "true"
+          B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
+        run: cargo test -p b2b-app --test v2_b_05_06_backend -- --include-ignored --nocapture
+
       # 契约阻塞四项（真库，fail-closed）：公告槽位 / 订单筛选 / 商品详情与加购 / 配送分页与收益口径单笔配送费。
       - name: 契约阻塞四项：公告 / 订单筛选 / 商品详情与加购 / 配送分页与单笔配送费（真库）
         if: matrix.suite == 'integration'

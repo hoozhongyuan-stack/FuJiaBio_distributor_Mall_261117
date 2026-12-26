@@ -82,18 +82,36 @@ impl CatalogRepository for PgCatalog {
             let mut query: QueryBuilder<Postgres> =
                 QueryBuilder::new("SELECT p.id FROM products p WHERE 1 = 1");
             push_product_filters(&mut query, filter);
-            query
-                .push(" ORDER BY p.updated_at DESC, p.id DESC LIMIT ")
-                .push_bind(if filter.page_size <= 0 {
-                    20
-                } else {
-                    filter.page_size
-                })
-                .push(" OFFSET ")
-                .push_bind(b2b_core::pagination::page_offset(
-                    filter.page,
-                    filter.page_size,
-                ));
+            if let Some(ids) = filter.ids.as_deref() {
+                // 批量 ids 查询按请求顺序返回（去重后 1..=100）；不存在的 id 由 WHERE 过滤。
+                query
+                    .push(" ORDER BY array_position(")
+                    .push_bind(ids.to_vec())
+                    .push("::bigint[], p.id), p.id LIMIT ")
+                    .push_bind(if filter.page_size <= 0 {
+                        20
+                    } else {
+                        filter.page_size
+                    })
+                    .push(" OFFSET ")
+                    .push_bind(b2b_core::pagination::page_offset(
+                        filter.page,
+                        filter.page_size,
+                    ));
+            } else {
+                query
+                    .push(" ORDER BY p.updated_at DESC, p.id DESC LIMIT ")
+                    .push_bind(if filter.page_size <= 0 {
+                        20
+                    } else {
+                        filter.page_size
+                    })
+                    .push(" OFFSET ")
+                    .push_bind(b2b_core::pagination::page_offset(
+                        filter.page,
+                        filter.page_size,
+                    ));
+            }
 
             let ids: Vec<i64> = query
                 .build_query_scalar()
@@ -973,6 +991,12 @@ fn push_product_filters(builder: &mut QueryBuilder<'_, Postgres>, filter: &Produ
             .push(" OR p.code ILIKE ")
             .push_bind(pattern)
             .push(")");
+    }
+    if let Some(ids) = filter.ids.as_deref() {
+        builder
+            .push(" AND p.id = ANY(")
+            .push_bind(ids.to_vec())
+            .push("::bigint[])");
     }
     if filter.only_on_sale {
         builder.push(" AND p.status = 'on'");

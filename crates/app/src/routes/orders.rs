@@ -6,7 +6,7 @@
 //! 提交与取消只做编排：价格、券、库存、单号全部由用例层经门面完成，HTTP 层不出现表名与 SQL。
 
 use axum::Json;
-use axum::extract::{Path, RawQuery, State};
+use axum::extract::{Path, Query, RawQuery, State};
 use axum::http::{HeaderMap, StatusCode};
 use b2b_core::{AppError, CustomerId, FieldError, QuoteId};
 use b2b_modules::{AccessEntry, CustomerScope, IdentityKind, SalespersonScope};
@@ -20,6 +20,7 @@ use serde_json::Value;
 use crate::error::ApiError;
 use crate::request_id;
 use crate::routes::admin::{customer_target, deny_customer_scope, require_permission_with_entry};
+use crate::routes::customer::require_customer_profile;
 use crate::routes::extract::{ActingCustomer, AuthedSession};
 use crate::routes::platform::parse_idempotency_key;
 use crate::state::AppState;
@@ -183,6 +184,33 @@ pub async fn list(
     let body = state
         .order_workflow()
         .list(Some(&view), acting, &request)
+        .await
+        .map_err(ApiError)?;
+    Ok(Json(body))
+}
+
+/// 常购清单查询参数（契约 `GET /customers/me/frequent-products`）。
+#[derive(Debug, Deserialize)]
+pub struct FrequentProductsQuery {
+    pub page: Option<i64>,
+    pub page_size: Option<i64>,
+}
+
+/// `GET /api/v1/customers/me/frequent-products`（V2-B-05：仅客户本人历史订单聚合）
+pub async fn frequent_products(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+    Query(query): Query<FrequentProductsQuery>,
+) -> Result<Json<Value>, ApiError> {
+    let customer_id = require_customer_profile(&state, &view).await?;
+    let (page, normalized_size) = b2b_core::pagination::normalize_page(
+        query.page.unwrap_or(1),
+        query.page_size.unwrap_or(20),
+    );
+    let page_size = normalized_size.min(50);
+    let body = state
+        .order_workflow()
+        .frequent_products(Some(&view), customer_id, page, page_size)
         .await
         .map_err(ApiError)?;
     Ok(Json(body))

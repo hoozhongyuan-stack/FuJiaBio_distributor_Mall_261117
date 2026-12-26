@@ -226,9 +226,9 @@ pub use stock_ops::{
 };
 pub use trade::{
     AdminOrderFilter, CancellationItemRecord, CancellationRecord, CancellationRepository,
-    NewCancellation, NewPendingRefund, OrderCouponView, OrderDetailView, OrderLineView,
-    OrderListFilter, OrderReceiver, OrderReceiverView, OrderRepository, OrderScope, OrderSnapshot,
-    OrderSummaryItemView, OrderSummaryView, OrderTimelineEntry, RefundLineSettlement,
-    RefundRepository, SalespersonPerformanceView, SubmitOrderCoupon, SubmitOrderInput,
-    SubmitOrderLine, TradeFacade, allowed_actions_for, customer_status_of,
+    FrequentProductView, NewCancellation, NewPendingRefund, OrderCouponView, OrderDetailView,
+    OrderLineView, OrderListFilter, OrderReceiver, OrderReceiverView, OrderRepository, OrderScope,
+    OrderSnapshot, OrderSummaryItemView, OrderSummaryView, OrderTimelineEntry,
+    RefundLineSettlement, RefundRepository, SalespersonPerformanceView, SubmitOrderCoupon,
+    SubmitOrderInput, SubmitOrderLine, TradeFacade, allowed_actions_for, customer_status_of,
 };

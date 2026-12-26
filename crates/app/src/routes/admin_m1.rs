@@ -1041,6 +1041,7 @@ pub async fn list_products(
     let filter = ProductFilter {
         category_id: query.category_id.map(CategoryId::new),
         keyword: query.keyword,
+        ids: None,
         only_on_sale: query.only_on_sale.unwrap_or(false),
         status: query.status,
         page,

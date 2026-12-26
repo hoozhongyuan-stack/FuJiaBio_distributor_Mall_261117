@@ -3264,6 +3264,79 @@ for (const path of M5_05_PATHS) {
   }
 }
 
+// ---------- 3k. V2-B-05 常购清单 + V2-B-06 装修商品网格 ids 批量 ----------
+{
+  check(
+    raw.includes('\n  /customers/me/frequent-products:\n'),
+    '缺少 V2-B-05 常购清单端点 /customers/me/frequent-products（R10 契约先行）',
+  )
+  const productsParams = doc?.paths?.['/products']?.get?.parameters ?? []
+  const idsParam = productsParams.find((item) => item?.name === 'ids')
+  check(Boolean(idsParam), 'V2-B-06 /products 缺少 ids 批量查询参数')
+  if (idsParam) {
+    const description = String(idsParam.description ?? '')
+    check(description.includes('去重后 1..100 个'), 'V2-B-06 /products ids 契约必须写明上限 1..100')
+    check(
+      description.includes("products.status='on'"),
+      'V2-B-06 /products ids 契约必须写明固定只返回上架商品',
+    )
+    check(
+      description.includes('不返回库存字段'),
+      'V2-B-06 /products ids 契约必须写明不返回库存字段',
+    )
+    check(
+      description.includes('不返回任何价格字段'),
+      'V2-B-06 /products ids 契约必须写明游客/未审核不返回价格',
+    )
+  }
+  const schemaFields = {
+    FrequentProductList: ['items', 'page', 'window_days'],
+    FrequentProduct: [
+      'product_id',
+      'sku_id',
+      'sku_unit_id',
+      'name',
+      'spec_text',
+      'unit_name',
+      'cover_key',
+      'min_order_qty',
+      'order_count',
+      'total_qty',
+      'last_unit_price_cent',
+      'last_ordered_at',
+    ],
+  }
+  for (const [name, fields] of Object.entries(schemaFields)) {
+    const start = raw.indexOf(`\n    ${name}:\n`)
+    check(start >= 0, `契约缺少 V2-B-05 schema ${name}`)
+    if (start < 0) continue
+    const rest = raw.slice(start)
+    const next = rest.slice(1).search(/\n {4}[A-Za-z0-9_]+:\s*\n/)
+    const block = next < 0 ? rest : rest.slice(0, next + 1)
+    for (const field of fields) {
+      check(new RegExp(`^ +${field}:`, 'm').test(block), `V2-B-05 ${name} 缺少字段 ${field}`)
+    }
+  }
+  const summary = schemaProperties('ProductSummary')
+  check(summary.has('spec_text'), 'V2-B-06 ProductSummary 缺少字段 spec_text')
+  const pageDescription = String(doc?.paths?.['/pages/{slug}']?.get?.description ?? '')
+  check(
+    pageDescription.includes('不返回商品价格或库存字段'),
+    'V2-B-06 /pages/{slug} 契约必须写明不返回商品价格或库存字段',
+  )
+  for (const marker of [
+    '仅客户本人',
+    '近 365 天',
+    'pending_payment',
+    'sellable=true',
+    'page.total=命中数',
+    'product_grid.ref_ids',
+    '下架/草稿/停售/停用单位',
+  ]) {
+    check(raw.includes(marker), `V2-B-05/06 契约缺少口径标记 ${marker}`)
+  }
+}
+
 // N3：动态零引用检查（覆盖全部 components.schemas；Session 为 M0 基线已知例外）
 {
   const schemas = Object.keys(doc?.components?.schemas ?? {})
