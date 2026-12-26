@@ -548,7 +548,7 @@ impl DeliveryTaskRepository for PgDeliveryTasks {
             let rows = sqlx::query(
                 r#"
                 SELECT t.task_no, o.order_no, t.signed_at, t.courier_fee_cent,
-                       c.company_name, w.name AS warehouse_name,
+                       c.company_name AS customer_company, w.name AS warehouse_name,
                        EXISTS (
                          SELECT 1 FROM delivery_fee_settlement_items dsi
                            JOIN delivery_fee_settlements ds ON ds.id = dsi.settlement_id
@@ -602,7 +602,7 @@ impl DeliveryTaskRepository for PgDeliveryTasks {
             let rows = sqlx::query(
                 r#"
                 SELECT t.task_no, o.order_no, t.status, t.courier_fee_cent,
-                       c.company_name, w.name AS warehouse_name
+                       c.company_name AS customer_company, w.name AS warehouse_name
                   FROM delivery_tasks t
                   JOIN orders o ON o.id = t.order_id
                   JOIN customers c ON c.id = o.customer_id
