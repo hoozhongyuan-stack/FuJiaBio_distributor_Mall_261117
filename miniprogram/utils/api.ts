@@ -636,6 +636,27 @@ export function fetchAgreement(code: AgreementCode): Promise<PublicAgreement> {
   return get<PublicAgreement>(`/agreements/${code}`)
 }
 
+// ---------- 公开店铺信息（B-12，匿名只读） ----------
+
+/** 与契约 `PublicShopInfo` 精确一致的公开展示字段（不含敏感或内部配置）。 */
+export interface ShopInfo {
+  shop_name: string
+  service_phone: string
+  service_note: string
+  logo_key: string
+  address: string
+  business_hours: string
+  notice: string
+  min_order_cent: number
+  cod_enabled: boolean
+  online_pay_enabled: boolean
+}
+
+/** 公开店铺信息与客服配置（匿名可读，无需登录令牌）。 */
+export function fetchShopInfo(): Promise<ShopInfo> {
+  return get<ShopInfo>('/shop-info')
+}
+
 export interface CouponInstanceItem {
   coupon_instance_id: number
   coupon_id: number

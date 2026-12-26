@@ -146,7 +146,7 @@
       </view>
     </view>
 
-    <!-- 协议 / 客服（客服公开配置缺端点 B-12，先占位不伪造热线） -->
+    <!-- 协议 / 客服（客服配置来自公开端点 GET /shop-info） -->
     <view class="card">
       <view class="row-line entry-row" bindtap="onServiceTap">
         <view>联系客服</view><view class="muted">›</view>
@@ -162,14 +162,43 @@
     <view class="logout" bindtap="onLogout">退出登录</view>
   </block>
 
-  <!-- 客服中心弹层（MP-M09：缺公开端点 B-12，按占位处理，不伪造电话） -->
+  <!-- 客服中心弹层（MP-M09）：数据来自匿名只读 GET /shop-info；空字段整行隐藏 -->
   <view class="sheet-mask" wx:if="{{serviceVisible}}" bindtap="closeService">
     <view class="sheet" catchtap="noop">
       <view class="row sheet-head">
         <view class="sheet-title">客服中心</view>
         <view class="sheet-close" bindtap="closeService">关闭</view>
       </view>
-      <view class="muted service-note">店铺暂未公开客服配置，请联系您的业务员或商家处理订单、售后与发票问题。</view>
+      <view class="muted service-note" wx:if="{{serviceLoading}}">正在加载客服信息…</view>
+      <block wx:elif="{{serviceError}}">
+        <view class="muted service-note">客服信息加载失败：{{serviceError}}</view>
+        <view class="service-actions">
+          <view class="btn btn-primary" bindtap="retryShopInfo">重试</view>
+        </view>
+        <view class="muted service-note">店铺暂未公开客服配置，请联系您的业务员或商家处理订单、售后与发票问题。</view>
+      </block>
+      <block wx:else>
+        <view class="service-row" wx:if="{{serviceShopName}}">
+          <view class="service-label">店铺名称</view>
+          <view class="service-value">{{serviceShopName}}</view>
+        </view>
+        <view class="service-row" wx:if="{{serviceBusinessHours}}">
+          <view class="service-label">服务时间</view>
+          <view class="service-value">{{serviceBusinessHours}}</view>
+        </view>
+        <view class="service-row" wx:if="{{servicePhone}}">
+          <view class="service-label">客服热线</view>
+          <view class="service-value">{{servicePhone}}</view>
+        </view>
+        <view class="service-row" wx:if="{{serviceServiceNote}}">
+          <view class="service-label">服务说明</view>
+          <view class="service-value">{{serviceServiceNote}}</view>
+        </view>
+        <view class="service-actions" wx:if="{{serviceCanCall}}">
+          <view class="btn btn-primary" bindtap="onCallService">拨打</view>
+        </view>
+        <view class="muted service-note" wx:if="{{!servicePhone}}">店铺暂未公开客服配置，请联系您的业务员或商家处理订单、售后与发票问题。</view>
+      </block>
     </view>
   </view>
 
