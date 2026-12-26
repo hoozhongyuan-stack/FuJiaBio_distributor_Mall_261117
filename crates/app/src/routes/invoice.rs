@@ -380,9 +380,8 @@ pub async fn download_file(
     AuthedSession(view): AuthedSession,
     Path(file_id): Path<i64>,
 ) -> Result<Response, ApiError> {
-    if file_id <= 0 {
-        return Err(ApiError(AppError::NotFound));
-    }
+    // /files/0 与非正整数等非法 id 不前置特殊 404：统一走用例层「对象不存在」分支，
+    // 与非正整数不存在时的 401/403/404 口径保持一致（V2-B-08 安全评审）。
     let file = state
         .invoice_workflow()
         .download_file(Some(&view), file_id)

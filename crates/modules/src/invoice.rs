@@ -152,6 +152,8 @@ pub struct InvoiceListFilter {
     /// `None` = 全部仓库；`Some([])` 由用例层 fail-closed 返回空页。
     pub scope_warehouse_ids: Option<Vec<i64>>,
     pub scope_owner_salesperson: Option<i64>,
+    /// 员工 `salesperson_scope=self/assigned` 时收敛为本人订单快照（`orders.salesperson_id`）。
+    pub scope_order_salesperson: Option<i64>,
     pub scope_placed_after: Option<DateTime<Utc>>,
     pub page: i64,
     pub page_size: i64,
@@ -168,6 +170,8 @@ pub struct FileBasicRecord {
     pub owner_id: Option<i64>,
     /// 上传人（`files.created_by`）；用于「不得引用他人私有附件」判定。
     pub created_by: Option<i64>,
+    /// 是否已被其它业务单据（退款/结算/签收/导出/素材等）引用；发票认领前必须为 false。
+    pub referenced_elsewhere: bool,
 }
 
 /// 附件鉴权所需的资源主体事实（D-M4-12）。

@@ -218,6 +218,8 @@ pub(crate) fn ensure_finance_permission(
 pub(crate) struct FinanceListScope {
     pub warehouse_ids: Option<Vec<i64>>,
     pub owner_salesperson: Option<i64>,
+    /// `salesperson_scope=self/assigned` 时同时约束订单快照 `orders.salesperson_id`。
+    pub order_salesperson: Option<i64>,
     pub months_after: Option<DateTime<Utc>>,
     pub empty_warehouses: bool,
 }
@@ -237,11 +239,26 @@ pub(crate) fn finance_scope_of(
         }
         None => None,
     };
+    // 与订单/详情单条判定同口径（V2-B-08 安全评审 B2）：
+    // `salesperson_scope=self/assigned` 同时约束客户当前归属与订单快照，
+    // 即使 `customer_scope=all` 也不得跨业务员读取他人客户/订单。
+    let salesperson_limited = !matches!(data.salesperson_scope, b2b_modules::SalespersonScope::All);
+    let owner_salesperson =
+        if salesperson_limited || matches!(data.customer_scope, b2b_modules::CustomerScope::Own) {
+            Some(session.session.identity_id.get())
+        } else {
+            data.customer_owner_filter(session.session.identity_id)
+                .map(IdentityId::get)
+        };
+    let order_salesperson = if salesperson_limited {
+        Some(session.session.identity_id.get())
+    } else {
+        None
+    };
     Ok(FinanceListScope {
         warehouse_ids,
-        owner_salesperson: data
-            .customer_owner_filter(session.session.identity_id)
-            .map(IdentityId::get),
+        owner_salesperson,
+        order_salesperson,
         months_after,
         empty_warehouses,
     })

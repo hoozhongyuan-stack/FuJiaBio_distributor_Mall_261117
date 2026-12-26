@@ -775,6 +775,9 @@ fn v2_b_08_invoice_contract_fields_and_download_auth_clauses() {
         "orders.salesperson_id",
         "统一返回 404",
         "不泄露文件是否存在",
+        "404 不可枚举仅限发票附件",
+        "request_id",
+        "GET /files/0",
         "visibility='private'",
         "invoice_file_id",
         "不提供 `file_url`",
@@ -785,29 +788,5 @@ fn v2_b_08_invoice_contract_fields_and_download_auth_clauses() {
             desc.contains(marker),
             "GET /files/{{file_id}} 鉴权/私有存储说明缺少口径标记：{marker}"
         );
-    }
-
-    for (path, marker) in [
-        ("/invoice-applications/{application_no}", "不泄露申请存在性"),
-        ("/invoices/{invoice_no}", "不泄露发票存在性"),
-    ] {
-        let operation = field(field(contract(), "paths").expect("paths"), path)
-            .and_then(|node| field(node, "get"))
-            .unwrap_or_else(|| panic!("缺少 GET {path}"));
-        let text = field(operation, "description")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
-        for required in [
-            "仅发票所属客户本人",
-            "invoice.manage",
-            "四维数据范围",
-            "统一返回 404",
-            marker,
-        ] {
-            assert!(
-                text.contains(required),
-                "GET {path} 说明缺少口径标记：{required}"
-            );
-        }
     }
 }

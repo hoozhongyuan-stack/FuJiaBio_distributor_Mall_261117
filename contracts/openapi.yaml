@@ -7858,8 +7858,12 @@ paths:
           员工路径须具备 `invoice.manage` 并通过现有财务四维数据范围（仓库范围、`customer_scope` 客户归属、
           `salesperson_scope` 同时校验客户当前归属与订单快照 `orders.salesperson_id`、`months_limit` 时间窗；
           空仓库集合 fail-closed）。不存在、非本人客户、员工越范围等无权限情形与不存在统一返回 404，
-          响应体一致（`NOT_FOUND`），不泄露文件是否存在；完全不具备任何文件读取权限的会话统一 403 `FORBIDDEN`，
-          同样与对象是否存在无关。发票附件必须为私有存储（签发/红冲仅接受 `visibility='private'` 且未被其它单据占用的附件）；
+          响应体一致（`NOT_FOUND`），不泄露文件是否存在；**404 不可枚举仅限发票附件**（其它主体沿用既有
+          403/404 口径，不因本契约改变）；统一 404 的响应体除每次请求生成的 `request_id` 外一致
+          （`code`/`message` 相同）。完全不具备任何文件读取权限的会话统一 403 `FORBIDDEN`，同样与对象是否存在无关
+          （`GET /files/0`、负数或正整数不存在均走同一「对象不存在」判定，按会话能力返回 403/404）。
+          发票附件必须为私有存储（签发/红冲仅接受 `visibility='private'`、未被其它单据占用且未被其它业务表
+          引用的附件；上传人须为当前操作者或该发票所属客户）；
           不提供 `file_url`/外部签名直链，客户端使用响应中的 `invoice_file_id`（或 `file_id`）携带 Authorization
           调本端点 `GET /files/{file_id}` 下载。
         - 其它主体沿用既有规则：售后举证按申请人/售后权限 + 四维范围（未授权 403）；导出产物仅任务创建人 +
@@ -8009,10 +8013,6 @@ paths:
     post:
       tags: [invoice]
       summary: 申请开票（M4，C20 额度校验）
-      description: |
-        仅已建档客户本人可申请（非客户身份 403）。订单不存在或非本人订单统一 404（不泄露他人订单存在性）。
-        响应遵循 `InvoiceApplication` 字段闭集（V2-B-08）：未开票时 `invoice_no`/`invoice_status`/`issued_date`/
-        `invoice_file_id` 均为 null；不返回 `file_url`。
       parameters:
         - $ref: '#/components/parameters/OrderNo'
         - $ref: '#/components/parameters/IdempotencyKey'
@@ -8090,14 +8090,7 @@ paths:
   /invoice-applications/{application_no}:
     get:
       tags: [invoice]
-      summary: 发票申请详情（M4，客户本人或后台 invoice.manage；V2-B-08 字段闭集）
-      description: |
-        授权：仅发票所属客户本人（登录身份 kind=customer 且客户档案归属匹配），或具备 `invoice.manage`
-        并通过财务四维数据范围的员工（仓库/客户归属/`salesperson_scope` 与订单快照/月份上限）。403 仅表示
-        身份或权限能力不足（如员工缺 `invoice.manage`，判定先于对象查找，与对象是否存在无关）；不存在、
-        非本人客户、员工越范围统一返回 404（`NOT_FOUND`，响应体一致，不泄露申请存在性）。
-        字段闭集见 `InvoiceApplication`：未开票时 `invoice_no`/`invoice_status`/`issued_date`/`invoice_file_id`
-        为 null；文件仅以 `invoice_file_id` 引用，不返回 `file_url`，下载走 `GET /files/{file_id}`。
+      summary: 发票申请详情（M4，客户本人或后台 invoice.manage）
       parameters:
         - name: application_no
           in: path
@@ -8109,7 +8102,6 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/InvoiceApplication' }
-        '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
 
@@ -8136,9 +8128,6 @@ paths:
     post:
       tags: [invoice, admin]
       summary: 发票申请受理或退回（M4，invoice.manage）
-      description: |
-        员工须具备 `invoice.manage`（缺权限统一 403，先于对象查找）并通过财务四维数据范围；申请不存在或
-        超出数据范围统一返回 404（响应体一致，不泄露申请存在性）。响应遵循 `InvoiceApplication` 字段闭集。
       parameters:
         - name: application_no
           in: path
@@ -8170,11 +8159,6 @@ paths:
     post:
       tags: [invoice, admin]
       summary: 登记实际发票（M4，invoice.manage；附件必填、额度双校验）
-      description: |
-        员工须具备 `invoice.manage`（缺权限统一 403，先于对象查找）并通过财务四维数据范围；申请不存在或
-        超出数据范围统一返回 404（不泄露申请存在性）。`file_id` 必须为 `visibility='private'` 且未被其它单据
-        占用的附件；响应遵循 `Invoice` 字段闭集，文件仅以 `file_id` 引用（不返回 `file_url`），下载走
-        `GET /files/{file_id}`。
       parameters:
         - name: application_no
           in: path
@@ -8213,13 +8197,7 @@ paths:
   /invoices/{invoice_no}:
     get:
       tags: [invoice]
-      summary: 发票详情（M4，客户本人或后台 invoice.manage；V2-B-08 字段闭集）
-      description: |
-        授权：仅发票所属客户本人（登录身份 kind=customer 且客户档案归属匹配），或具备 `invoice.manage`
-        并通过财务四维数据范围的员工。403 仅表示身份或权限能力不足（员工缺 `invoice.manage` 先于对象查找）；
-        不存在、非本人客户、员工越范围统一返回 404（`NOT_FOUND`，响应体一致，不泄露发票存在性）。
-        字段闭集见 `Invoice`：`file_id` 为唯一文件字段（不返回 `file_url`/文件名），文件为私有存储，
-        下载走 `GET /files/{file_id}`；`issued_date` 为业务开具日期（YYYY-MM-DD）。
+      summary: 发票详情（M4，客户本人或后台 invoice.manage）
       parameters:
         - name: invoice_no
           in: path
@@ -8231,7 +8209,6 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Invoice' }
-        '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
 
@@ -8239,10 +8216,6 @@ paths:
     post:
       tags: [invoice, admin]
       summary: 登记红字发票（M4，invoice.manage；原票保留）
-      description: |
-        员工须具备 `invoice.manage`（缺权限统一 403，先于对象查找）并通过财务四维数据范围；发票不存在或
-        超出数据范围统一返回 404（不泄露发票存在性）。红字发票附件 `file_id` 必须为 `visibility='private'`
-        且未被其它单据占用；原票金额/号码/附件不改，响应遵循 `Invoice` 字段闭集，不返回 `file_url`。
       parameters:
         - name: invoice_no
           in: path

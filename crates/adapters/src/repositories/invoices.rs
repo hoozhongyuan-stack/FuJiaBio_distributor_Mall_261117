@@ -48,6 +48,25 @@ SELECT i.id AS invoice_id, i.invoice_no, i.application_id, a.application_no,
   JOIN customers cu ON cu.id = i.customer_id
 "#;
 
+/// 其它业务表对 `files.id` 的既有引用（V2-B-08 安全评审 B1）：
+/// 发票认领前必须确保该文件未被退款/结算/签收/采购/素材/装修/导出等单据引用。
+const FILE_REFERENCES_SQL: &str = r#"
+  SELECT 1 FROM sign_records WHERE proof_file_id = $1
+  UNION ALL SELECT 1 FROM customer_visit_checkins WHERE photo_file_id = $1
+  UNION ALL SELECT 1 FROM refunds WHERE voucher_file_id = $1
+  UNION ALL SELECT 1 FROM purchase_returns WHERE evidence_file_id = $1
+  UNION ALL SELECT 1 FROM supplier_payments WHERE voucher_file_id = $1
+  UNION ALL SELECT 1 FROM invoices WHERE file_id = $1
+  UNION ALL SELECT 1 FROM invoice_red_flushes WHERE file_id = $1
+  UNION ALL SELECT 1 FROM settlement_payments WHERE voucher_file_id = $1
+  UNION ALL SELECT 1 FROM banners WHERE image_file_id = $1
+  UNION ALL SELECT 1 FROM nav_items WHERE image_file_id = $1
+  UNION ALL SELECT 1 FROM popup_ads WHERE image_file_id = $1
+  UNION ALL SELECT 1 FROM notices WHERE image_file_id = $1
+  UNION ALL SELECT 1 FROM materials WHERE file_id = $1
+  UNION ALL SELECT 1 FROM export_jobs WHERE file_id = $1
+"#;
+
 fn map_title(row: &sqlx::postgres::PgRow) -> Result<InvoiceTitleRecord, AppError> {
     Ok(InvoiceTitleRecord {
         id: row.try_get("id").map_err(map_sqlx_error)?,
@@ -452,7 +471,8 @@ impl InvoiceRepository for PgInvoices {
                   AND ($3::bigint IS NULL OR a.customer_id = $3)
                   AND ($4::bigint[] IS NULL OR o.warehouse_id = ANY($4))
                   AND ($5::bigint IS NULL OR cu.salesperson_id = $5)
-                  AND ($6::timestamptz IS NULL OR o.placed_at >= $6)
+                  AND ($6::bigint IS NULL OR o.salesperson_id = $6)
+                  AND ($7::timestamptz IS NULL OR o.placed_at >= $7)
             "#;
             let scope_owners = filter.customer_id.map(CustomerId::get);
             let count_sql = format!(
@@ -468,12 +488,13 @@ impl InvoiceRepository for PgInvoices {
                 .bind(scope_owners)
                 .bind(filter.scope_warehouse_ids.clone())
                 .bind(filter.scope_owner_salesperson)
+                .bind(filter.scope_order_salesperson)
                 .bind(filter.scope_placed_after)
                 .fetch_one(&mut **tx)
                 .await
                 .map_err(map_sqlx_error)?;
             let sql = format!(
-                "{APPLICATION_SELECT} {WHERE_CLAUSE} ORDER BY a.id DESC LIMIT $7 OFFSET $8"
+                "{APPLICATION_SELECT} {WHERE_CLAUSE} ORDER BY a.id DESC LIMIT $8 OFFSET $9"
             );
             let rows = sqlx::query(&sql)
                 .bind(filter.status.as_deref())
@@ -481,6 +502,7 @@ impl InvoiceRepository for PgInvoices {
                 .bind(scope_owners)
                 .bind(filter.scope_warehouse_ids.clone())
                 .bind(filter.scope_owner_salesperson)
+                .bind(filter.scope_order_salesperson)
                 .bind(filter.scope_placed_after)
                 .bind(filter.page_size)
                 .bind(b2b_core::pagination::page_offset(
@@ -637,7 +659,8 @@ impl InvoiceRepository for PgInvoices {
                   AND ($3::bigint IS NULL OR i.customer_id = $3)
                   AND ($4::bigint[] IS NULL OR o.warehouse_id = ANY($4))
                   AND ($5::bigint IS NULL OR cu.salesperson_id = $5)
-                  AND ($6::timestamptz IS NULL OR o.placed_at >= $6)
+                  AND ($6::bigint IS NULL OR o.salesperson_id = $6)
+                  AND ($7::timestamptz IS NULL OR o.placed_at >= $7)
             "#;
             let customer = filter.customer_id.map(CustomerId::get);
             let count_sql = format!(
@@ -653,18 +676,20 @@ impl InvoiceRepository for PgInvoices {
                 .bind(customer)
                 .bind(filter.scope_warehouse_ids.clone())
                 .bind(filter.scope_owner_salesperson)
+                .bind(filter.scope_order_salesperson)
                 .bind(filter.scope_placed_after)
                 .fetch_one(&mut **tx)
                 .await
                 .map_err(map_sqlx_error)?;
             let sql =
-                format!("{INVOICE_SELECT} {WHERE_CLAUSE} ORDER BY i.id DESC LIMIT $7 OFFSET $8");
+                format!("{INVOICE_SELECT} {WHERE_CLAUSE} ORDER BY i.id DESC LIMIT $8 OFFSET $9");
             let rows = sqlx::query(&sql)
                 .bind(filter.status.as_deref())
                 .bind(filter.order_no.as_deref())
                 .bind(customer)
                 .bind(filter.scope_warehouse_ids.clone())
                 .bind(filter.scope_owner_salesperson)
+                .bind(filter.scope_order_salesperson)
                 .bind(filter.scope_placed_after)
                 .bind(filter.page_size)
                 .bind(b2b_core::pagination::page_offset(
@@ -765,24 +790,34 @@ impl InvoiceRepository for PgInvoices {
     ) -> BoxFuture<'a, Result<bool, AppError>> {
         Box::pin(async move {
             let tx = downcast_tx(tx)?;
-            // B1：归属守卫必须同时守 owner_type 与 owner_id——已被任何发票占用的附件
-            // （owner_id 非空）不得被第二张发票认领，也不得改写归属；只认领私有文件。
-            let affected = sqlx::query(
+            // B1（V2-B-08 安全评审）：认领必须独占——owner_type/owner_id 任一非空即拒绝，
+            // 且不得认领已被导出/退款/结算/签收等其它业务表引用的文件；条件更新失败不覆盖。
+            // 本事务刚写入的发票/红字票行（id/invoice_id = $2）可引用该文件，其它行一律拒绝。
+            let claim_refs = FILE_REFERENCES_SQL
+                .replace(
+                    "SELECT 1 FROM invoices WHERE file_id = $1",
+                    "SELECT 1 FROM invoices WHERE file_id = $1 AND id <> $2",
+                )
+                .replace(
+                    "SELECT 1 FROM invoice_red_flushes WHERE file_id = $1",
+                    "SELECT 1 FROM invoice_red_flushes WHERE file_id = $1 AND invoice_id <> $2",
+                );
+            let sql = format!(
                 "UPDATE files
                     SET owner_type = 'invoice', owner_id = $2
                   WHERE id = $1
                     AND visibility = 'private'
-                    AND (
-                      owner_type IS NULL
-                      OR (owner_type = 'invoice' AND owner_id IS NULL)
-                    )",
-            )
-            .bind(file_id)
-            .bind(invoice_id)
-            .execute(&mut **tx)
-            .await
-            .map_err(map_sqlx_error)?
-            .rows_affected();
+                    AND owner_type IS NULL
+                    AND owner_id IS NULL
+                    AND NOT EXISTS ({claim_refs})"
+            );
+            let affected = sqlx::query(&sql)
+                .bind(file_id)
+                .bind(invoice_id)
+                .execute(&mut **tx)
+                .await
+                .map_err(map_sqlx_error)?
+                .rows_affected();
             Ok(affected == 1)
         })
     }
@@ -794,14 +829,16 @@ impl InvoiceRepository for PgInvoices {
     ) -> BoxFuture<'a, Result<Option<FileBasicRecord>, AppError>> {
         Box::pin(async move {
             let tx = downcast_tx(tx)?;
-            let row = sqlx::query(
-                "SELECT id, storage_key, mime, visibility, owner_type, owner_id, created_by
-                   FROM files WHERE id = $1",
-            )
-            .bind(file_id)
-            .fetch_optional(&mut **tx)
-            .await
-            .map_err(map_sqlx_error)?;
+            let sql = format!(
+                "SELECT id, storage_key, mime, visibility, owner_type, owner_id, created_by,
+                        EXISTS({FILE_REFERENCES_SQL}) AS referenced_elsewhere
+                   FROM files WHERE id = $1"
+            );
+            let row = sqlx::query(&sql)
+                .bind(file_id)
+                .fetch_optional(&mut **tx)
+                .await
+                .map_err(map_sqlx_error)?;
             row.map(|row| {
                 Ok(FileBasicRecord {
                     file_id: row.try_get("id").map_err(map_sqlx_error)?,
@@ -811,6 +848,9 @@ impl InvoiceRepository for PgInvoices {
                     owner_type: row.try_get("owner_type").map_err(map_sqlx_error)?,
                     owner_id: row.try_get("owner_id").map_err(map_sqlx_error)?,
                     created_by: row.try_get("created_by").map_err(map_sqlx_error)?,
+                    referenced_elsewhere: row
+                        .try_get("referenced_elsewhere")
+                        .map_err(map_sqlx_error)?,
                 })
             })
             .transpose()

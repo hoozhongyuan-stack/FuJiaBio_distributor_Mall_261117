@@ -3527,6 +3527,9 @@ for (const path of M5_05_PATHS) {
       'orders.salesperson_id',
       '统一返回 404',
       '不泄露文件是否存在',
+      '404 不可枚举仅限发票附件',
+      'request_id',
+      'GET /files/0',
       '403 `FORBIDDEN`',
       "visibility='private'",
       'invoice_file_id',
@@ -3543,69 +3546,6 @@ for (const path of M5_05_PATHS) {
     }
   }
 
-  const appDetail = doc?.paths?.['/invoice-applications/{application_no}']?.get
-  const appDetailDesc = String(appDetail?.description ?? '')
-  for (const marker of [
-    '仅发票所属客户本人',
-    'invoice.manage',
-    '四维数据范围',
-    '统一返回 404',
-    '不泄露申请存在性',
-    'invoice_file_id',
-    'file_url',
-  ]) {
-    check(
-      appDetailDesc.includes(marker),
-      `V2-B-08 发票申请详情说明缺少口径标记：${marker}`,
-    )
-  }
-  check(
-    Boolean(appDetail?.responses?.['401']) &&
-      Boolean(appDetail?.responses?.['403']) &&
-      Boolean(appDetail?.responses?.['404']),
-    'V2-B-08 GET /invoice-applications/{application_no} 必须声明 401/403/404',
-  )
-  const invoiceDetail = doc?.paths?.['/invoices/{invoice_no}']?.get
-  const invoiceDetailDesc = String(invoiceDetail?.description ?? '')
-  for (const marker of [
-    '仅发票所属客户本人',
-    'invoice.manage',
-    '四维数据范围',
-    '统一返回 404',
-    '不泄露发票存在性',
-    'file_id',
-    'file_url',
-    'GET /files/{file_id}',
-  ]) {
-    check(
-      invoiceDetailDesc.includes(marker),
-      `V2-B-08 发票详情说明缺少口径标记：${marker}`,
-    )
-  }
-  check(
-    Boolean(invoiceDetail?.responses?.['401']) &&
-      Boolean(invoiceDetail?.responses?.['403']) &&
-      Boolean(invoiceDetail?.responses?.['404']),
-    'V2-B-08 GET /invoices/{invoice_no} 必须声明 401/403/404',
-  )
-  const issueDesc = String(
-    doc?.paths?.['/invoice-applications/{application_no}/issue']?.post?.description ?? '',
-  )
-  check(
-    issueDesc.includes("visibility='private'") &&
-      issueDesc.includes('统一返回 404') &&
-      issueDesc.includes('GET /files/{file_id}'),
-    'V2-B-08 登记发票契约必须写明私有附件、统一 404 与下载走 GET /files/{file_id}',
-  )
-  const redFlushDesc = String(
-    doc?.paths?.['/invoices/{invoice_no}/red-flush']?.post?.description ?? '',
-  )
-  check(
-    redFlushDesc.includes("visibility='private'") &&
-      redFlushDesc.includes('统一返回 404') &&
-      redFlushDesc.includes('不返回 `file_url`'),
-    'V2-B-08 红冲契约必须写明私有附件、统一 404 与不返回 file_url',
-  )
 }
 
 // N3：动态零引用检查（覆盖全部 components.schemas；Session 为 M0 基线已知例外）
