@@ -289,7 +289,7 @@ fn parse_order_list_query(raw: Option<&str>) -> Result<OrderListQuery, ApiError>
     Ok(query)
 }
 
-fn parse_query_i64(value: &str, field: &str) -> Result<i64, ApiError> {
+pub(crate) fn parse_query_i64(value: &str, field: &str) -> Result<i64, ApiError> {
     value.parse::<i64>().map_err(|_| {
         ApiError(AppError::Validation(vec![FieldError::new(
             field,
@@ -298,7 +298,7 @@ fn parse_query_i64(value: &str, field: &str) -> Result<i64, ApiError> {
     })
 }
 
-fn decode_query_component(raw: &str) -> String {
+pub(crate) fn decode_query_component(raw: &str) -> String {
     let bytes = raw.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut index = 0;

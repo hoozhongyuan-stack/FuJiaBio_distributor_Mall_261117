@@ -27,6 +27,7 @@ const REFUND_SELECT: &str = r#"
            r.confirmed_at, r.created_at, r.finished_at, r.updated_at,
            o.warehouse_id AS scope_warehouse_id,
            c.salesperson_id AS customer_salesperson_id,
+           o.salesperson_id AS order_salesperson_id,
            o.placed_at AS order_placed_at
       FROM refunds r
       JOIN orders o ON o.id = r.order_id
@@ -455,6 +456,10 @@ fn map_record(row: &sqlx::postgres::PgRow) -> Result<RefundRecord, AppError> {
         scope_warehouse_id: row.try_get("scope_warehouse_id").map_err(map_sqlx_error)?,
         customer_salesperson_id: row
             .try_get::<Option<i64>, _>("customer_salesperson_id")
+            .map_err(map_sqlx_error)?
+            .map(IdentityId::new),
+        order_salesperson_id: row
+            .try_get::<Option<i64>, _>("order_salesperson_id")
             .map_err(map_sqlx_error)?
             .map(IdentityId::new),
         order_placed_at: row.try_get("order_placed_at").map_err(map_sqlx_error)?,

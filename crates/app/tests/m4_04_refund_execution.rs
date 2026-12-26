@@ -499,6 +499,61 @@ async fn add_staff(
     (login_name, user_id)
 }
 
+#[allow(clippy::too_many_arguments)]
+async fn add_staff_scoped(
+    pool: &PgPool,
+    tag: &str,
+    suffix: &str,
+    permissions: Vec<String>,
+    all_warehouses: bool,
+    warehouse_ids: Vec<i64>,
+    salesperson_scope: &str,
+    customer_scope: &str,
+) -> (String, i64) {
+    let group_id: i64 = sqlx::query_scalar(
+        "INSERT INTO permission_groups
+           (name, all_warehouses, warehouse_ids, salesperson_scope, customer_scope,
+            permissions, can_view_cost, months_limit)
+         VALUES ($1, $2, $3, $4, $5, $6, false, NULL)
+         RETURNING id",
+    )
+    .bind(format!("M4-04-scope-{suffix}-{tag}"))
+    .bind(all_warehouses)
+    .bind(warehouse_ids)
+    .bind(salesperson_scope)
+    .bind(customer_scope)
+    .bind(permissions)
+    .fetch_one(pool)
+    .await
+    .expect("种范围权限组");
+    let login_name = format!("m4_04_{suffix}_{tag}");
+    let user_id: i64 = sqlx::query_scalar("INSERT INTO users (openid) VALUES ($1) RETURNING id")
+        .bind(format!("m4_04_staff_{suffix}_{tag}"))
+        .fetch_one(pool)
+        .await
+        .expect("种员工用户");
+    let identity_id: i64 = sqlx::query_scalar(
+        "INSERT INTO identities (user_id, kind, code) VALUES ($1, 'staff', $2) RETURNING id",
+    )
+    .bind(user_id)
+    .bind(format!("M4FS{suffix}{tag}"))
+    .fetch_one(pool)
+    .await
+    .expect("种员工身份");
+    sqlx::query(
+        "INSERT INTO staff_credentials (identity_id, login_name, password_hash, group_id)
+         VALUES ($1, $2, $3, $4)",
+    )
+    .bind(identity_id)
+    .bind(&login_name)
+    .bind(hash_password(PASSWORD).expect("口令摘要"))
+    .bind(group_id)
+    .execute(pool)
+    .await
+    .expect("种员工凭据");
+    (login_name, identity_id)
+}
+
 async fn staff_login(router: &Router, login_name: &str) -> String {
     let request = Request::builder()
         .method(Method::POST)
@@ -4344,4 +4399,255 @@ async fn u185_same_key_across_users_does_not_replay_other_actor() {
     assert_eq!(conflict_r["code"], "IDEMPOTENCY_KEY_REUSED");
     assert_eq!(fx.refund_count(order1.order_id).await, 1);
     assert_eq!(fx.refund_count(order2.order_id).await, 1);
+}
+
+/// 第五轮安全返工：退款四端点（发起/详情/查单/重试）的 `self`、`assigned`、`all`
+/// 三种 `salesperson_scope` 在有权限且客户归属 + 订单快照匹配时正向通过；
+/// 跨归属/快照不符 403；空仓库范围 fail-closed 403。
+#[tokio::test]
+#[ignore = "需要真库（B2B_TEST_DATABASE_URL）"]
+async fn finance_scope_self_assigned_all_refund_endpoints() {
+    let tag = format!("m404fs{}", run_suffix());
+    let fx = fixture_required(&tag).await;
+    let gateway = LocalGateway::new(LocalGatewayConfig::development_default());
+    // ScriptedGateway pop 从尾部取：每次 create 失败 → retry 受理中。
+    let scripted = Arc::new(ScriptedGateway::new(
+        gateway,
+        vec![
+            ChannelRefundResult {
+                state: ChannelRefundState::Processing,
+                channel_refund_id: Some(format!("RF-SCOPE-OK-{tag}")),
+                fail_reason: None,
+            },
+            ChannelRefundResult {
+                state: ChannelRefundState::Failed,
+                channel_refund_id: None,
+                fail_reason: Some("CLOSED".to_owned()),
+            },
+            ChannelRefundResult {
+                state: ChannelRefundState::Processing,
+                channel_refund_id: Some(format!("RF-SCOPE-OK2-{tag}")),
+                fail_reason: None,
+            },
+            ChannelRefundResult {
+                state: ChannelRefundState::Failed,
+                channel_refund_id: None,
+                fail_reason: Some("CLOSED".to_owned()),
+            },
+            ChannelRefundResult {
+                state: ChannelRefundState::Processing,
+                channel_refund_id: Some(format!("RF-SCOPE-OK3-{tag}")),
+                fail_reason: None,
+            },
+            ChannelRefundResult {
+                state: ChannelRefundState::Failed,
+                channel_refund_id: None,
+                fail_reason: Some("CLOSED".to_owned()),
+            },
+        ],
+        ChannelRefundResult {
+            state: ChannelRefundState::Processing,
+            channel_refund_id: None,
+            fail_reason: None,
+        },
+    ));
+    let router = b2b_app::build_router(
+        fx.state
+            .clone()
+            .with_payment_gateway(Arc::clone(&scripted) as Arc<dyn PaymentGateway>),
+    );
+
+    // 空仓库范围：fail-closed 403。
+    let (empty_login, _) = add_staff_scoped(
+        &fx.pool,
+        &tag,
+        "empty",
+        vec!["refund.execute".to_owned()],
+        false,
+        Vec::new(),
+        "all",
+        "all",
+    )
+    .await;
+    let empty_token = staff_login(&router, &empty_login).await;
+    // 交叉/快照不符用的他人身份（self 范围）。
+    let (other_login, other_identity) = add_staff_scoped(
+        &fx.pool,
+        &tag,
+        "other",
+        vec!["refund.execute".to_owned()],
+        true,
+        Vec::new(),
+        "self",
+        "all",
+    )
+    .await;
+    let other_token = staff_login(&router, &other_login).await;
+
+    for (index, scope) in ["self", "assigned", "all"].iter().enumerate() {
+        let (login, identity_id) = add_staff_scoped(
+            &fx.pool,
+            &tag,
+            &format!("{scope}{index}"),
+            vec!["refund.execute".to_owned()],
+            true,
+            Vec::new(),
+            scope,
+            "all",
+        )
+        .await;
+        let token = staff_login(&router, &login).await;
+        sqlx::query("UPDATE customers SET salesperson_id = $1 WHERE id = $2")
+            .bind(identity_id)
+            .bind(fx.customer_id)
+            .execute(&fx.pool)
+            .await
+            .expect("客户归属范围员工");
+        let (order, _) = fx
+            .seed_order(&format!("fs{scope}"), "online", 48_000, 0, 48_000, 0, false)
+            .await;
+        sqlx::query("UPDATE orders SET salesperson_id = $1 WHERE id = $2")
+            .bind(identity_id)
+            .bind(order.order_id)
+            .execute(&fx.pool)
+            .await
+            .expect("订单快照归属范围员工");
+        let after_sale_no = fx
+            .seed_after_sale(&order, &format!("fs{scope}"), RETURN_PENDING)
+            .await;
+
+        // 1) 发起（失败 → 200 failed，证明鉴权通过）。
+        let (status, failed) = post(
+            &router,
+            &format!("/api/v1/after-sales/{after_sale_no}/refund"),
+            &token,
+            &format!("refund-scope-create-{scope}-{tag}"),
+            json!({"remark": "scope 回归"}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{scope} 发起退款失败：{failed}");
+        assert_eq!(failed["status"], "failed");
+        let old_no = failed["refund_no"].as_str().expect("退款单号").to_owned();
+
+        // 2) 详情 200。
+        let (status, detail) = get(&router, &format!("/api/v1/refunds/{old_no}"), &token).await;
+        assert_eq!(status, StatusCode::OK, "{scope} 退款详情失败：{detail}");
+        assert_eq!(detail["refund_no"], old_no.as_str());
+
+        // 3) 重试 201（新 attempt），随后查单 200。
+        let (status, retried) = post(
+            &router,
+            &format!("/api/v1/refunds/{old_no}/retry"),
+            &token,
+            &format!("refund-scope-retry-{scope}-{tag}"),
+            json!({}),
+        )
+        .await;
+        assert_eq!(
+            status,
+            StatusCode::CREATED,
+            "{scope} 重试退款失败：{retried}"
+        );
+        let new_no = retried["refund_no"]
+            .as_str()
+            .expect("新退款单号")
+            .to_owned();
+        let (status, queried) = post(
+            &router,
+            &format!("/api/v1/refunds/{new_no}/query"),
+            &token,
+            &format!("refund-scope-query-{scope}-{tag}"),
+            json!({}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{scope} 查单失败：{queried}");
+
+        // 4) 空仓库范围 fail-closed 403。
+        let (status, _) = get(&router, &format!("/api/v1/refunds/{old_no}"), &empty_token).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "空范围查退款应 403");
+        let (status, _) = post(
+            &router,
+            &format!("/api/v1/refunds/{old_no}/query"),
+            &empty_token,
+            &format!("refund-scope-empty-q-{scope}-{tag}"),
+            json!({}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "空范围查单应 403");
+
+        // 5) 跨归属 403（other_self 身份与客户/快照不匹配）：详情/查单/重试/发起。
+        let (status, _) = get(&router, &format!("/api/v1/refunds/{old_no}"), &other_token).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{scope} 跨归属详情应 403");
+        let (status, _) = post(
+            &router,
+            &format!("/api/v1/refunds/{old_no}/query"),
+            &other_token,
+            &format!("refund-scope-cross-q-{scope}-{tag}"),
+            json!({}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{scope} 跨归属查单应 403");
+        let (status, _) = post(
+            &router,
+            &format!("/api/v1/refunds/{old_no}/retry"),
+            &other_token,
+            &format!("refund-scope-cross-r-{scope}-{tag}"),
+            json!({}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{scope} 跨归属重试应 403");
+        let (status, _) = post(
+            &router,
+            &format!("/api/v1/after-sales/{after_sale_no}/refund"),
+            &other_token,
+            &format!("refund-scope-cross-c-{scope}-{tag}"),
+            json!({"remark": "跨归属"}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{scope} 跨归属发起应 403");
+
+        // 6) 快照不符：self/assigned 403；all 为全范围仍可见。
+        sqlx::query("UPDATE orders SET salesperson_id = $1 WHERE id = $2")
+            .bind(other_identity)
+            .bind(order.order_id)
+            .execute(&fx.pool)
+            .await
+            .expect("订单快照改为他人");
+        let expected = if *scope == "all" {
+            StatusCode::OK
+        } else {
+            StatusCode::FORBIDDEN
+        };
+        let (status, body) = get(&router, &format!("/api/v1/refunds/{old_no}"), &token).await;
+        assert_eq!(status, expected, "{scope} 快照不符详情状态不符：{body}");
+        let expected_post = if *scope == "all" {
+            StatusCode::OK
+        } else {
+            StatusCode::FORBIDDEN
+        };
+        let query_no = if *scope == "all" { &new_no } else { &old_no };
+        let (status, body) = post(
+            &router,
+            &format!("/api/v1/refunds/{query_no}/query"),
+            &token,
+            &format!("refund-scope-snap-q-{scope}-{tag}"),
+            json!({}),
+        )
+        .await;
+        assert_eq!(
+            status, expected_post,
+            "{scope} 快照不符查单状态不符：{body}"
+        );
+        if *scope != "all" {
+            let (status, _) = post(
+                &router,
+                &format!("/api/v1/refunds/{old_no}/retry"),
+                &token,
+                &format!("refund-scope-snap-r-{scope}-{tag}"),
+                json!({}),
+            )
+            .await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{scope} 快照不符重试应 403");
+        }
+    }
 }

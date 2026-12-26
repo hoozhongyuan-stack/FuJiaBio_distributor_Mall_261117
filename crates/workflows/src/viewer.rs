@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 use b2b_core::{AppError, CustomerId, TransactionHandle};
-use b2b_modules::{CustomerFacade, IdentityKind, SalespersonScope, SessionView};
+use b2b_modules::{CustomerFacade, IdentityKind, SessionView};
 
 /// 价格受众。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -133,13 +133,8 @@ impl ViewerResolver {
         }
 
         // 代客必须归属当前业务员身份：与 `customer_scope` 取值无关（own/all 均不放宽），
-        // 并叠加 `salesperson_scope`（self/assigned 同样要求归属；all 也不豁免归属校验）。
-        let owned = profile.salesperson_id == Some(session.session.identity_id);
-        let scope_ok = match session.group.data.salesperson_scope {
-            SalespersonScope::All => true,
-            SalespersonScope::SelfOnly | SalespersonScope::Assigned => owned,
-        };
-        if !owned || !scope_ok {
+        // 并叠加 `salesperson_scope`（self/assigned/all 都不豁免归属校验）。
+        if profile.salesperson_id != Some(session.session.identity_id) {
             return Err(AppError::Forbidden);
         }
 

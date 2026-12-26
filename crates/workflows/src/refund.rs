@@ -268,11 +268,12 @@ impl RefundWorkflow {
                             current_status: found.status.clone(),
                             allowed_actions: after_sale_allowed_actions(&found.status),
                         })?;
-                    crate::collection::ensure_finance_scope(
+                    crate::collection::ensure_finance_scope_with_order(
                         session,
                         "refund.execute",
                         existing.scope_warehouse_id,
                         existing.customer_salesperson_id,
+                        existing.order_salesperson_id,
                         Some(existing.order_placed_at),
                         now,
                     )?;
@@ -291,11 +292,12 @@ impl RefundWorkflow {
                 .lock_order_by_no(&mut *tx, &found.order_no)
                 .await?
                 .ok_or(AppError::NotFound)?;
-            crate::collection::ensure_finance_scope(
+            crate::collection::ensure_finance_scope_with_order(
                 session,
                 "refund.execute",
                 order.warehouse_id.get(),
                 order.customer_salesperson_id,
+                order.salesperson_id,
                 Some(order.placed_at),
                 now,
             )?;
@@ -638,11 +640,12 @@ impl RefundWorkflow {
                         .find_by_no(&mut *tx, refund_no)
                         .await?
                         .ok_or(AppError::NotFound)?;
-                    crate::collection::ensure_finance_scope(
+                    crate::collection::ensure_finance_scope_with_order(
                         session,
                         "refund.execute",
                         record.scope_warehouse_id,
                         record.customer_salesperson_id,
+                        record.order_salesperson_id,
                         Some(record.order_placed_at),
                         now,
                     )?;
@@ -655,11 +658,12 @@ impl RefundWorkflow {
                 .find_by_no(&mut *tx, refund_no)
                 .await?
                 .ok_or(AppError::NotFound)?;
-            crate::collection::ensure_finance_scope(
+            crate::collection::ensure_finance_scope_with_order(
                 session,
                 "refund.execute",
                 record.scope_warehouse_id,
                 record.customer_salesperson_id,
+                record.order_salesperson_id,
                 Some(record.order_placed_at),
                 now,
             )?;
@@ -931,11 +935,12 @@ impl RefundWorkflow {
                         .find_by_no(&mut *tx, refund_no)
                         .await?
                         .ok_or(AppError::NotFound)?;
-                    crate::collection::ensure_finance_scope(
+                    crate::collection::ensure_finance_scope_with_order(
                         session,
                         "refund.execute",
                         old.scope_warehouse_id,
                         old.customer_salesperson_id,
+                        old.order_salesperson_id,
                         Some(old.order_placed_at),
                         now,
                     )?;
@@ -967,11 +972,12 @@ impl RefundWorkflow {
                 .find_by_no(&mut *tx, refund_no)
                 .await?
                 .ok_or(AppError::NotFound)?;
-            crate::collection::ensure_finance_scope(
+            crate::collection::ensure_finance_scope_with_order(
                 session,
                 "refund.execute",
                 probe.scope_warehouse_id,
                 probe.customer_salesperson_id,
+                probe.order_salesperson_id,
                 Some(probe.order_placed_at),
                 now,
             )?;
@@ -1008,11 +1014,12 @@ impl RefundWorkflow {
                 .lock_order_by_id(&mut *tx, old.order_id)
                 .await?
                 .ok_or_else(|| AppError::Internal("退款单关联订单不存在".to_owned()))?;
-            crate::collection::ensure_finance_scope(
+            crate::collection::ensure_finance_scope_with_order(
                 session,
                 "refund.execute",
                 order.warehouse_id.get(),
                 order.customer_salesperson_id,
+                order.salesperson_id,
                 Some(order.placed_at),
                 now,
             )?;
@@ -1185,11 +1192,12 @@ impl RefundWorkflow {
                     return Err(AppError::Forbidden);
                 }
             } else {
-                crate::collection::ensure_finance_scope(
+                crate::collection::ensure_finance_scope_with_order(
                     session,
                     "refund.execute",
                     record.scope_warehouse_id,
                     record.customer_salesperson_id,
+                    record.order_salesperson_id,
                     Some(record.order_placed_at),
                     now,
                 )?;

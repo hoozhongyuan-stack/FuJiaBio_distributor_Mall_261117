@@ -1283,7 +1283,7 @@ jobs:
         env:
           SQLX_OFFLINE: "true"
           B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
-        run: cargo test -p b2b-app --test m2_features -- --nocapture
+        run: cargo test -p b2b-app --test m2_features -- --include-ignored --nocapture
 
       # M0 ②–⑦ + outbox 与 M1 九条验收的端到端证据：真实数据库 + 应用角色（b2b_login）。
       # 该命令会重跑全部真库二进制（含 m4_05_invoice），因此同样注入 FILE_STORAGE_DIR。

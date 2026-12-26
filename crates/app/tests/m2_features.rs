@@ -48,27 +48,23 @@ async fn lock_settings() -> tokio::sync::MutexGuard<'static, ()> {
         .await
 }
 
-fn database_url() -> Option<String> {
+fn database_url() -> String {
     match std::env::var("B2B_TEST_DATABASE_URL") {
-        Ok(url) if !url.trim().is_empty() => Some(url),
-        _ => {
-            eprintln!("跳过：未设置 B2B_TEST_DATABASE_URL");
-            None
-        }
+        Ok(url) if !url.trim().is_empty() => url,
+        _ => panic!("m2_features 必须设置 B2B_TEST_DATABASE_URL（fail-closed，不得静默跳过）"),
     }
 }
 
-async fn connect() -> Option<PgPool> {
-    let url = database_url()?;
-    Some(PgPool::connect(&url).await.expect("连接测试库"))
+async fn connect() -> PgPool {
+    let url = database_url();
+    PgPool::connect(&url).await.expect("连接测试库")
 }
 
 /// 0004 基线：报价版本列、在途支付唯一索引、多券表与通知表。
 #[tokio::test]
+#[ignore = "需要真库（B2B_TEST_DATABASE_URL）"]
 async fn m2_0004_baseline_schema_is_in_place() {
-    let Some(pool) = connect().await else {
-        return;
-    };
+    let pool = connect().await;
 
     let version_hash_type: Option<String> = sqlx::query_scalar(
         "SELECT data_type FROM information_schema.columns
@@ -409,10 +405,9 @@ fn detail_unit(detail: &Value, factor: i64) -> &Value {
 
 /// M2-02 购物车写入 + M2-03 报价单据化（U41/U42/U51/U52/U58）。
 #[tokio::test]
+#[ignore = "需要真库（B2B_TEST_DATABASE_URL）"]
 async fn m2_cart_and_quote() {
-    let Some(url) = database_url() else {
-        return;
-    };
+    let url = database_url();
     let _settings = lock_settings().await;
     let _ = tracing_subscriber::fmt()
         .with_max_level(tracing::Level::ERROR)
@@ -1463,6 +1458,53 @@ async fn m2_cart_and_quote() {
     .await;
     assert_eq!(status, StatusCode::OK, "客户本人取价失败：{self_quote}");
 
+    // ---------- /admin/orders 分页参数：非整数/重复键 JSON 422；越界夹紧 200 ----------
+    for (raw_query, field) in [
+        ("page=abc", "page"),
+        ("page=", "page"),
+        ("page=%201", "page"),
+        ("page_size=abc", "page_size"),
+        ("page=1&page=2", "page"),
+        ("page_size=1&page_size=2", "page_size"),
+    ] {
+        let (status, _, body) = call(
+            &router,
+            Method::GET,
+            &format!("/api/v1/admin/orders?{raw_query}"),
+            Some(&admin),
+            None,
+            None,
+        )
+        .await;
+        assert_eq!(
+            status,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "/admin/orders?{raw_query} 应为 JSON 422：{body}"
+        );
+        assert_eq!(body["code"].as_str(), Some("VALIDATION_FAILED"), "{body}");
+        assert_eq!(
+            body["details"][0]["field"].as_str(),
+            Some(field),
+            "/admin/orders?{raw_query} 字段定位：{body}"
+        );
+        assert!(
+            body.get("request_id").is_some(),
+            "必须为统一错误信封：{body}"
+        );
+    }
+    let (status, _, clamped) = call(
+        &router,
+        Method::GET,
+        "/api/v1/admin/orders?page=0&page_size=999",
+        Some(&admin),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "越界分页应夹紧为 200：{clamped}");
+    assert_eq!(clamped["page"]["page"], 1);
+    assert_eq!(clamped["page"]["page_size"], 50);
+
     pool.close().await;
 }
 
@@ -1478,10 +1520,9 @@ const ORDER_PASSWORD: &str = "M3-order-pass";
 /// U52（过期 → `QUOTE_EXPIRED`）、U63（同键并发只出一单）、U65（同键不同参 409）、
 /// U67（`order_coupons` 落库与 `sort_no`）。
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "需要真库（B2B_TEST_DATABASE_URL）"]
 async fn m2_submit_order() {
-    let Some(url) = database_url() else {
-        return;
-    };
+    let url = database_url();
     let _settings = lock_settings().await;
     let _ = tracing_subscriber::fmt()
         .with_max_level(tracing::Level::ERROR)

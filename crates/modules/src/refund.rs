@@ -52,6 +52,8 @@ pub struct RefundRecord {
     pub scope_warehouse_id: i64,
     /// 订单客户当前归属业务员（`customer_scope=own` 判定用，不对外输出）。
     pub customer_salesperson_id: Option<IdentityId>,
+    /// 订单归属业务员快照（`salesperson_scope` 判定用，不对外输出）。
+    pub order_salesperson_id: Option<IdentityId>,
     /// 下单时间（近 N 月判定用，不对外输出）。
     pub order_placed_at: DateTime<Utc>,
     pub notifications: Vec<RefundNotificationRecord>,

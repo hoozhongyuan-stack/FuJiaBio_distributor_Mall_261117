@@ -162,7 +162,8 @@ impl PaperReceiptRepository for PgPaperReceipts {
                         e.expected_pages, e.finance_received_pages, e.returned_received_pages,
                         e.missing, e.receivable_cent, e.confirmed_cent, e.status,
                         e.receipt_ids,
-                        e.warehouse_id, e.customer_salesperson_id, e.placed_at
+                        e.warehouse_id, e.customer_salesperson_id,
+                        e.order_salesperson_id, e.placed_at
                    FROM enriched e
                   WHERE ($1::text IS NULL OR e.status = $1)
                     AND ($2::bigint IS NULL OR e.courier_id = $2)
@@ -206,7 +207,8 @@ impl PaperReceiptRepository for PgPaperReceipts {
                         e.expected_pages, e.finance_received_pages, e.returned_received_pages,
                         e.missing, e.receivable_cent, e.confirmed_cent, e.status,
                         e.receipt_ids,
-                        e.warehouse_id, e.customer_salesperson_id, e.placed_at
+                        e.warehouse_id, e.customer_salesperson_id,
+                        e.order_salesperson_id, e.placed_at
                    FROM enriched e
                   WHERE e.note_no = $1
                   LIMIT 1"
@@ -232,7 +234,8 @@ impl PaperReceiptRepository for PgPaperReceipts {
                         e.expected_pages, e.finance_received_pages, e.returned_received_pages,
                         e.missing, e.receivable_cent, e.confirmed_cent, e.status,
                         e.receipt_ids,
-                        e.warehouse_id, e.customer_salesperson_id, e.placed_at
+                        e.warehouse_id, e.customer_salesperson_id,
+                        e.order_salesperson_id, e.placed_at
                    FROM enriched e
                   WHERE e.note_no = $1
                   LIMIT 1"
@@ -283,7 +286,8 @@ WITH active AS (
 base AS (
   SELECT n.id AS note_id, n.note_no, o.order_no, cu.company_name,
          co.name AS courier_name, t.signed_at, t.courier_id,
-         o.warehouse_id, cu.salesperson_id AS customer_salesperson_id, o.placed_at,
+         o.warehouse_id, cu.salesperson_id AS customer_salesperson_id,
+         o.salesperson_id AS order_salesperson_id, o.placed_at,
          COALESCE(a.version_id, 0) AS version_id,
          COALESCE(a.page_total, 0) AS expected_pages,
          COALESCE((
@@ -407,6 +411,10 @@ fn summary_record(row: &sqlx::postgres::PgRow) -> Result<PaperReceiptSummaryReco
         warehouse_id: row.try_get("warehouse_id").map_err(map_sqlx_error)?,
         customer_salesperson_id: row
             .try_get::<Option<i64>, _>("customer_salesperson_id")
+            .map_err(map_sqlx_error)?
+            .map(IdentityId::new),
+        order_salesperson_id: row
+            .try_get::<Option<i64>, _>("order_salesperson_id")
             .map_err(map_sqlx_error)?
             .map(IdentityId::new),
         order_placed_at: row.try_get("placed_at").map_err(map_sqlx_error)?,

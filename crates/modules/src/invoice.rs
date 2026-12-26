@@ -70,6 +70,8 @@ pub struct InvoiceApplicationRecord {
     /// 数据范围事实（来自订单/客户）。
     pub warehouse_id: WarehouseId,
     pub customer_salesperson_id: Option<IdentityId>,
+    /// 订单归属业务员快照（`salesperson_scope` 判定用）。
+    pub order_salesperson_id: Option<IdentityId>,
     pub order_placed_at: DateTime<Utc>,
 }
 
@@ -102,6 +104,8 @@ pub struct InvoiceRecord {
     pub file_version: i32,
     pub warehouse_id: WarehouseId,
     pub customer_salesperson_id: Option<IdentityId>,
+    /// 订单归属业务员快照（`salesperson_scope` 判定用）。
+    pub order_salesperson_id: Option<IdentityId>,
     pub order_placed_at: DateTime<Utc>,
     pub red_flushes: Vec<InvoiceRedFlushRecord>,
 }

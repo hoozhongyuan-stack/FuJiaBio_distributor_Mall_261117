@@ -247,29 +247,10 @@ pub(crate) fn finance_scope_of(
     })
 }
 
-/// 财务单条对象（确认/明细/登记）的四维范围判定：
-/// 授权项 + 仓库（空集合 fail-closed 403）+ 客户归属 + 时间。
-pub(crate) fn ensure_finance_scope(
-    session: &SessionView,
-    permission: &str,
-    warehouse_id: i64,
-    customer_salesperson_id: Option<IdentityId>,
-    event_at: Option<DateTime<Utc>>,
-    now: DateTime<Utc>,
-) -> Result<(), AppError> {
-    ensure_finance_scope_with_order(
-        session,
-        permission,
-        warehouse_id,
-        customer_salesperson_id,
-        None,
-        event_at,
-        now,
-    )
-}
-
-/// 同 [`ensure_finance_scope`]，并叠加 `salesperson_scope` 与订单归属快照
-/// `o.salesperson_id`（`self/assigned` 同时约束客户当前归属与快照；NULL 快照 fail-closed）。
+/// 财务单条对象的四维范围判定：
+/// 授权项 + 仓库（空集合 fail-closed 403）+ 客户归属（`customer_scope`）+
+/// 业务员范围（`salesperson_scope` 同时约束客户当前归属与订单快照 `o.salesperson_id`，
+/// NULL 快照 fail-closed）+ 时间。
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn ensure_finance_scope_with_order(
     session: &SessionView,

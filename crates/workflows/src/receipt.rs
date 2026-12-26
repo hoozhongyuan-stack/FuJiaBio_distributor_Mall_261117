@@ -28,7 +28,7 @@ use crate::batch::{
     release_batch_placeholder, renew_batch_placeholder_or_fail,
 };
 use crate::collection::{
-    ensure_finance_permission, ensure_finance_scope, finance_scope_of, normalize_page,
+    ensure_finance_permission, ensure_finance_scope_with_order, finance_scope_of, normalize_page,
 };
 
 /// 回单登记幂等作用域（与契约一致）。
@@ -144,11 +144,12 @@ impl ReceiptWorkflow {
                 .await?
                 .ok_or(AppError::NotFound)?;
             // 财务四维数据范围：仓库 / 客户归属 / 下单时间（近 N 月）；越权 403。
-            ensure_finance_scope(
+            ensure_finance_scope_with_order(
                 session,
                 "receipt.confirm",
                 summary_before.warehouse_id,
                 summary_before.customer_salesperson_id,
+                summary_before.order_salesperson_id,
                 Some(summary_before.order_placed_at),
                 now,
             )?;
@@ -554,11 +555,12 @@ impl ReceiptWorkflow {
                 .await?
                 .ok_or(AppError::NotFound)?;
             // 财务四维数据范围：仓库 / 客户归属 / 下单时间（近 N 月）；越权 403。
-            ensure_finance_scope(
+            ensure_finance_scope_with_order(
                 session,
                 "receipt.confirm",
                 summary.warehouse_id,
                 summary.customer_salesperson_id,
+                summary.order_salesperson_id,
                 Some(summary.order_placed_at),
                 now,
             )?;

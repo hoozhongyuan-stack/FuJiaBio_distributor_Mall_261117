@@ -461,6 +461,58 @@ async fn staff_login(router: &Router, login_name: &str) -> String {
     body["token"].as_str().expect("token").to_owned()
 }
 
+async fn add_staff_scoped(
+    pool: &PgPool,
+    tag: &str,
+    suffix: &str,
+    permissions: Vec<String>,
+    all_warehouses: bool,
+    salesperson_scope: &str,
+    customer_scope: &str,
+) -> (String, i64) {
+    let group_id: i64 = sqlx::query_scalar(
+        "INSERT INTO permission_groups
+           (name, all_warehouses, warehouse_ids, salesperson_scope, customer_scope,
+            permissions, can_view_cost, months_limit)
+         VALUES ($1, $2, '{}', $3, $4, $5, false, NULL)
+         RETURNING id",
+    )
+    .bind(format!("M4-05-scope-{suffix}-{tag}"))
+    .bind(all_warehouses)
+    .bind(salesperson_scope)
+    .bind(customer_scope)
+    .bind(permissions)
+    .fetch_one(pool)
+    .await
+    .expect("种范围权限组");
+    let login_name = format!("m4_05_{suffix}_{tag}");
+    let user_id: i64 = sqlx::query_scalar("INSERT INTO users (openid) VALUES ($1) RETURNING id")
+        .bind(format!("m4_05_staff_{suffix}_{tag}"))
+        .fetch_one(pool)
+        .await
+        .expect("种员工用户");
+    let identity_id: i64 = sqlx::query_scalar(
+        "INSERT INTO identities (user_id, kind, code) VALUES ($1, 'staff', $2) RETURNING id",
+    )
+    .bind(user_id)
+    .bind(format!("M4FS5{suffix}{tag}"))
+    .fetch_one(pool)
+    .await
+    .expect("种员工身份");
+    sqlx::query(
+        "INSERT INTO staff_credentials (identity_id, login_name, password_hash, group_id)
+         VALUES ($1, $2, $3, $4)",
+    )
+    .bind(identity_id)
+    .bind(&login_name)
+    .bind(hash_password(PASSWORD).expect("口令摘要"))
+    .bind(group_id)
+    .execute(pool)
+    .await
+    .expect("种员工凭据");
+    (login_name, identity_id)
+}
+
 async fn fixture(tag: &str) -> Option<Fixture> {
     let url = match std::env::var("B2B_TEST_DATABASE_URL") {
         Ok(url) if !url.trim().is_empty() => url,
@@ -1663,4 +1715,124 @@ async fn p2_6_upload_endpoint_limits_and_ownership() {
         get_file(&fx.router, file_id, &fx.finance).await,
         StatusCode::FORBIDDEN
     );
+}
+
+/// 第五轮安全返工：`GET /invoice-applications/{no}` 与 `GET /invoices/{no}` 的
+/// `self`、`assigned`、`all` 三种 `salesperson_scope` 在归属 + 快照匹配时正向通过；
+/// 跨归属/快照不符 403；空仓库范围 fail-closed 403。
+#[tokio::test]
+async fn finance_scope_self_assigned_all_invoice_endpoints() {
+    let tag = format!("m405fs{}", run_suffix());
+    let Some(fx) = fixture(&tag).await else {
+        return;
+    };
+    let (empty_login, _) = add_staff_scoped(
+        &fx.pool,
+        &tag,
+        "empty",
+        vec!["invoice.manage".to_owned()],
+        false,
+        "all",
+        "all",
+    )
+    .await;
+    let empty_token = staff_login(&fx.router, &empty_login).await;
+    let (other_login, other_identity) = add_staff_scoped(
+        &fx.pool,
+        &tag,
+        "other",
+        vec!["invoice.manage".to_owned()],
+        true,
+        "self",
+        "all",
+    )
+    .await;
+    let other_token = staff_login(&fx.router, &other_login).await;
+    let title_id = fx
+        .create_title(&fx.customer_token, "company", Some("91310000MA1K123456"))
+        .await;
+    let (file_id, _) = fx.upload_pdf(&fx.finance, "scope").await;
+
+    for (index, scope) in ["self", "assigned", "all"].iter().enumerate() {
+        let (login, identity_id) = add_staff_scoped(
+            &fx.pool,
+            &tag,
+            &format!("{scope}{index}"),
+            vec!["invoice.manage".to_owned()],
+            true,
+            scope,
+            "all",
+        )
+        .await;
+        let token = staff_login(&fx.router, &login).await;
+        sqlx::query("UPDATE customers SET salesperson_id = $1 WHERE id = $2")
+            .bind(identity_id)
+            .bind(fx.customer_id)
+            .execute(&fx.pool)
+            .await
+            .expect("客户归属范围员工");
+        let order = fx
+            .seed_order(&format!("fs{scope}"), "online", 9000, true)
+            .await;
+        sqlx::query("UPDATE orders SET salesperson_id = $1 WHERE id = $2")
+            .bind(identity_id)
+            .bind(order.order_id)
+            .execute(&fx.pool)
+            .await
+            .expect("订单快照归属范围员工");
+        let invoice_no = format!("INV{tag}{scope}");
+        fx.create_and_issue_invoice(
+            &order.order_no,
+            title_id,
+            1000,
+            &invoice_no,
+            file_id,
+            &format!("fs{scope}"),
+        )
+        .await;
+        let app_no: String = sqlx::query_scalar(
+            "SELECT application_no FROM invoice_applications WHERE order_id = $1",
+        )
+        .bind(order.order_id)
+        .fetch_one(&fx.pool)
+        .await
+        .expect("读申请号");
+        let app_uri = format!("/api/v1/invoice-applications/{app_no}");
+        let inv_uri = format!("/api/v1/invoices/{invoice_no}");
+
+        // 正向：申请详情 200 + 发票详情 200。
+        let (status, app_body) = get(&fx.router, &app_uri, &token).await;
+        assert_eq!(status, StatusCode::OK, "{scope} 申请详情失败：{app_body}");
+        let (status, inv_body) = get(&fx.router, &inv_uri, &token).await;
+        assert_eq!(status, StatusCode::OK, "{scope} 发票详情失败：{inv_body}");
+
+        // 空仓库范围 fail-closed 403。
+        let (status, _) = get(&fx.router, &app_uri, &empty_token).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "空范围申请详情应 403");
+        let (status, _) = get(&fx.router, &inv_uri, &empty_token).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "空范围发票详情应 403");
+
+        // 跨归属 403。
+        let (status, _) = get(&fx.router, &app_uri, &other_token).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{scope} 跨归属申请应 403");
+        let (status, _) = get(&fx.router, &inv_uri, &other_token).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{scope} 跨归属发票应 403");
+
+        // 快照不符：self/assigned 403；all 仍可见。
+        sqlx::query("UPDATE orders SET salesperson_id = $1 WHERE id = $2")
+            .bind(other_identity)
+            .bind(order.order_id)
+            .execute(&fx.pool)
+            .await
+            .expect("订单快照改为他人");
+        let expected = if *scope == "all" {
+            StatusCode::OK
+        } else {
+            StatusCode::FORBIDDEN
+        };
+        let (status, body) = get(&fx.router, &app_uri, &token).await;
+        assert_eq!(status, expected, "{scope} 快照不符申请状态不符：{body}");
+        let (status, body) = get(&fx.router, &inv_uri, &token).await;
+        assert_eq!(status, expected, "{scope} 快照不符发票状态不符：{body}");
+    }
 }

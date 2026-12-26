@@ -37,6 +37,8 @@ pub struct CashCollectionRecord {
     pub warehouse_id: i64,
     /// 订单客户的归属业务员（财务四维数据范围判定用，不对外输出）。
     pub customer_salesperson_id: Option<IdentityId>,
+    /// 订单归属业务员快照（`salesperson_scope` 判定用，不对外输出）。
+    pub order_salesperson_id: Option<IdentityId>,
 }
 
 impl CashCollectionRecord {
@@ -78,6 +80,8 @@ pub struct FinanceTaskScope {
     pub status: String,
     pub warehouse_id: i64,
     pub customer_salesperson_id: Option<IdentityId>,
+    /// 订单归属业务员快照（`salesperson_scope` 判定用）。
+    pub order_salesperson_id: Option<IdentityId>,
     pub placed_at: DateTime<Utc>,
 }
 
@@ -118,6 +122,8 @@ pub struct PaperReceiptSummaryRecord {
     pub warehouse_id: i64,
     /// 订单客户的归属业务员（财务四维数据范围判定用，不对外输出）。
     pub customer_salesperson_id: Option<IdentityId>,
+    /// 订单归属业务员快照（`salesperson_scope` 判定用，不对外输出）。
+    pub order_salesperson_id: Option<IdentityId>,
     /// 订单下单时间（月份范围判定用，不对外输出）。
     pub order_placed_at: DateTime<Utc>,
 }

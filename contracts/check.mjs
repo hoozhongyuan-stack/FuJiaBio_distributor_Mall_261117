@@ -3122,10 +3122,37 @@ for (const path of M5_05_PATHS) {
     ['/payments/{payment_no}', 'get'],
     ['/payments/{payment_no}/sync', 'post'],
     ['/quotes/{quote_id}', 'get'],
+    ['/cart/items', 'post'],
+    ['/quotes', 'post'],
+    ['/orders', 'post'],
   ]) {
     check(
       Boolean(doc?.paths?.[path]?.[method]?.responses?.['403']),
       `MP-B3 ${method.toUpperCase()} ${path} 必须声明 403 响应`,
+    )
+  }
+  const actingDesc = String(
+    doc?.components?.parameters?.ActingCustomerId?.description ?? '',
+  )
+  check(
+    actingDesc.includes('sales.edit') &&
+      actingDesc.includes('salesperson_scope') &&
+      actingDesc.includes('归属') &&
+      actingDesc.includes('不带该头'),
+    'MP-B3 ActingCustomerId 说明必须写明 sales.edit、归属、salesperson_scope 与员工无代客头口径',
+  )
+  check(
+    String(ordersGet?.description ?? '').includes('客户本人分支') &&
+      String(ordersGet?.description ?? '').includes('员工分支'),
+    'MP-B3 GET /orders 说明必须区分客户本人分支与员工分支，避免矛盾',
+  )
+  for (const name of ['page', 'page_size']) {
+    const param = (doc?.paths?.['/admin/orders']?.get?.parameters ?? []).find(
+      (item) => item?.name === name,
+    )
+    check(
+      String(param?.description ?? '').includes('422'),
+      `MP-B3 /admin/orders ${name} 契约必须写明非整数/重复参数 JSON 422`,
     )
   }
   check(

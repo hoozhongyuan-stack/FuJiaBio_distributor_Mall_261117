@@ -530,6 +530,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Cart'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '422':
           $ref: '#/components/responses/ValidationFailed'
 
@@ -608,6 +610,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Quote'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '422':
           description: 起订量/起送额/券不可用/库存不足等，`details[]` 指明行号与缺口
           content:
@@ -688,6 +692,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Order'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '409':
           description: 报价已变化 / 券被占用 / 重复参数不一致
           content:
@@ -704,7 +710,9 @@ paths:
       tags: [order]
       summary: 订单列表（客户侧 5 态 + 下单日期区间 + 关键词筛选）
       description: |
-        客户本人订单（未登录 401；非客户身份/无档案 403）。日期区间按**下单时间**（`orders.placed_at`）与
+        登录身份为 `customer` 时走客户本人分支（未登录 401；无客户档案/待审核 403）；
+        员工/业务员（无论是否带 `X-Acting-Customer-Id`）一律走员工分支（见下方 B-15）。
+        日期区间按**下单时间**（`orders.placed_at`）与
         店铺时区 `SHOP_TZ_OFFSET_MINUTES` 换算为 UTC 半开区间（`date_from` 当日 00:00 起、`date_to` 次日 00:00 止），
         不是数据库会话时区；`keyword` 模糊匹配订单号 / 收货人 / 收货手机号（≤50 字）。
         所有条件都叠加在会话客户 `customer_id` 之上（命中既有 `ix_orders_customer_time`），不退化为全表扫描。
@@ -4512,11 +4520,11 @@ paths:
           schema: { type: boolean }
         - name: page
           in: query
-          description: 页码（越界夹紧：`page < 1` 按 1 处理，不返回 422）
+          description: 页码（非整数/重复参数返回 JSON 422 `VALIDATION_FAILED` `field=page`；越界夹紧：`page < 1` 按 1 处理）
           schema: { type: integer, default: 1 }
         - name: page_size
           in: query
-          description: 每页条数（越界夹紧：`≤ 0` 按 20、`> 50` 按 50，不返回 422）
+          description: 每页条数（非整数/重复参数返回 JSON 422 `VALIDATION_FAILED` `field=page_size`；越界夹紧：`≤ 0` 按 20、`> 50` 按 50）
           schema: { type: integer, default: 20 }
       responses:
         '200':
@@ -12118,8 +12126,12 @@ components:
       required: false
       schema: { type: integer, format: int64 }
       description: |
-        业务员代客下单时必填；服务端校验该客户归属当前业务员且状态为 approved。
-        缺失时按本人客户处理（§4.3）。客户侧调用该头无效。
+        业务员/员工代客（购物车读写、取价、报价、下单）时必填。服务端要求：
+        ① 登录身份非 `customer` 且持有现有权限码 `sales.edit`；
+        ② 目标客户状态为 approved 且归属当前业务员身份（`customers.salesperson_id == 当前身份`），
+           与 `customer_scope` 取值无关；并叠加 `salesperson_scope`（`self/assigned/all` 均不放宽归属）；
+        ③ 不满足统一返回 403 且无副作用。客户侧调用该头无效（始终按登录客户本人处理）。
+        员工不带该头时：购物车/报价/下单/取价按非客户身份 403；目录/商品列表只返回基础价（StaffBase）。
     OrderNo:
       name: order_no
       in: path

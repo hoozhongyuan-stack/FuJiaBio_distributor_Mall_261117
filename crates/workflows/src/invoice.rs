@@ -23,7 +23,7 @@ use chrono::{DateTime, NaiveDate, Utc};
 use serde_json::{Value, json};
 use tracing::warn;
 
-use crate::collection::{ensure_finance_scope, ensure_finance_scope_with_order, finance_scope_of};
+use crate::collection::{ensure_finance_scope_with_order, finance_scope_of};
 
 pub const INVOICE_APPLY_SCOPE: &str = "invoice.apply";
 pub const INVOICE_REVIEW_SCOPE: &str = "invoice.review";
@@ -1697,11 +1697,12 @@ impl InvoiceWorkflow {
             return Ok(());
         }
         ensure_invoice_staff(session)?;
-        ensure_finance_scope(
+        ensure_finance_scope_with_order(
             session,
             "invoice.manage",
             record.warehouse_id.get(),
             record.customer_salesperson_id,
+            record.order_salesperson_id,
             Some(record.order_placed_at),
             now,
         )
@@ -1718,11 +1719,12 @@ impl InvoiceWorkflow {
             return Err(AppError::Forbidden);
         }
         ensure_invoice_staff(session)?;
-        ensure_finance_scope(
+        ensure_finance_scope_with_order(
             session,
             "invoice.manage",
             record.warehouse_id.get(),
             record.customer_salesperson_id,
+            record.order_salesperson_id,
             Some(record.order_placed_at),
             now,
         )

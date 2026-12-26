@@ -25,7 +25,7 @@ SELECT a.id AS application_id, a.application_no, a.customer_id, a.order_id,
        a.reviewed_by, a.reviewed_at,
        COALESCE(q.available_cent, 0) AS available_cent,
        o.warehouse_id, cu.salesperson_id AS customer_salesperson_id,
-       o.placed_at
+       o.salesperson_id AS order_salesperson_id, o.placed_at
   FROM invoice_applications a
   JOIN orders o ON o.id = a.order_id
   JOIN customers cu ON cu.id = a.customer_id
@@ -38,7 +38,7 @@ SELECT i.id AS invoice_id, i.invoice_no, i.application_id, a.application_no,
        i.amount_cent, i.red_flushed_cent, i.status, i.issued_date,
        i.file_id, i.file_version,
        o.warehouse_id, cu.salesperson_id AS customer_salesperson_id,
-       o.placed_at
+       o.salesperson_id AS order_salesperson_id, o.placed_at
   FROM invoices i
   JOIN invoice_applications a ON a.id = i.application_id
   JOIN orders o ON o.id = i.order_id
@@ -79,6 +79,10 @@ fn map_application(row: &sqlx::postgres::PgRow) -> Result<InvoiceApplicationReco
             .try_get::<Option<i64>, _>("customer_salesperson_id")
             .map_err(map_sqlx_error)?
             .map(IdentityId::new),
+        order_salesperson_id: row
+            .try_get::<Option<i64>, _>("order_salesperson_id")
+            .map_err(map_sqlx_error)?
+            .map(IdentityId::new),
         order_placed_at: row.try_get("placed_at").map_err(map_sqlx_error)?,
     })
 }
@@ -102,6 +106,10 @@ fn map_invoice_base(row: &sqlx::postgres::PgRow) -> Result<InvoiceRecord, AppErr
         warehouse_id: WarehouseId::new(row.try_get("warehouse_id").map_err(map_sqlx_error)?),
         customer_salesperson_id: row
             .try_get::<Option<i64>, _>("customer_salesperson_id")
+            .map_err(map_sqlx_error)?
+            .map(IdentityId::new),
+        order_salesperson_id: row
+            .try_get::<Option<i64>, _>("order_salesperson_id")
             .map_err(map_sqlx_error)?
             .map(IdentityId::new),
         order_placed_at: row.try_get("placed_at").map_err(map_sqlx_error)?,
