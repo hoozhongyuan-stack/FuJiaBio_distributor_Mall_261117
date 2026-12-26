@@ -224,16 +224,15 @@ Page({
 
   async applyCategories(categories: Category[]) {
     const tree = buildCategoryTree(categories)
-    const parents = await Promise.all(
-      tree.parents.map(async (item) => ({
-        id: item.id,
-        name: item.name,
-        icon_url: item.icon_url ?? '',
-        // 分类 icon_url 是公开 file_id 字符串：经 GET /files/{id} 取图，失败/非数字回退字形占位
-        icon_path: await resolvePublicFileImage(item.icon_url, downloadPublicImage),
-        glyph: item.name.slice(0, 1),
-      })),
-    )
+    const authenticated = hasToken()
+    const parents = await mapWithConcurrency(tree.parents, 6, async (item) => ({
+      id: item.id,
+      name: item.name,
+      icon_url: item.icon_url ?? '',
+      // 分类 icon_url 是公开 file_id 字符串：已登录经 GET /files/{id} 取图（并发 ≤6）；游客/失败/非数字回退字形占位
+      icon_path: await resolvePublicFileImage(item.icon_url, downloadPublicImage, authenticated),
+      glyph: item.name.slice(0, 1),
+    }))
     const parentTabs: CategoryTab[] = [
       { id: 0, name: '全部商品', icon_url: '', icon_path: '', glyph: '全' },
       ...parents,
@@ -406,9 +405,11 @@ Page({
       if (seq !== this.data.reqSeq) return
       if (gate !== undefined && gate.isTimedOut()) return
       const filtered = sorted.filter((item) => this.matchesPack(item))
-      const rows: ProductRowView[] = await Promise.all(
-        filtered.map(async (item) =>
-          toProductRow(item, await resolvePublicFileImage(item.cover_url, downloadPublicImage)),
+      const authenticated = hasToken()
+      const rows: ProductRowView[] = await mapWithConcurrency(filtered, 6, async (item) =>
+        toProductRow(
+          item,
+          await resolvePublicFileImage(item.cover_url, downloadPublicImage, authenticated),
         ),
       )
       if (seq !== this.data.reqSeq) return

@@ -142,11 +142,17 @@ export function publicFileId(value: string | number | null | undefined): number 
   return Number.isSafeInteger(id) && id > 0 ? id : null
 }
 
-/** 公开 file_id → `GET /files/{id}` 本地路径；失败返回空串由页面显示占位。 */
+/**
+ * 公开 file_id → `GET /files/{id}` 本地路径；失败返回空串由页面显示占位。
+ * 注意：`GET /files/{id}` 挂 `AuthedSession`，`visibility=public` 只表示任意已认证主体可读；
+ * 无登录态（`authenticated=false`）直接返回空串、不发请求，由页面走设计内占位。
+ */
 export async function resolvePublicFileImage(
   value: string | number | null | undefined,
   loader: (fileId: number) => Promise<string>,
+  authenticated = true,
 ): Promise<string> {
+  if (!authenticated) return ''
   const id = publicFileId(value)
   if (id === null) return ''
   try {

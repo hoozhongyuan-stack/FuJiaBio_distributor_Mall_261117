@@ -425,8 +425,22 @@ test('MP-B1 纯逻辑：公开 file_id 解析与并发受限映射', async () =>
   assert.equal(catalog.publicFileId('https://example.com/a.png'), null)
   assert.equal(catalog.publicFileId(null), null)
   assert.equal(await catalog.resolvePublicFileImage('12', async (id) => `wxfile://${id}.png`), 'wxfile://12.png')
+  assert.equal(await catalog.resolvePublicFileImage('12', async (id) => `wxfile://${id}.png`, true), 'wxfile://12.png')
   assert.equal(await catalog.resolvePublicFileImage('12', async () => { throw new Error('boom') }), '')
   assert.equal(await catalog.resolvePublicFileImage('not-id', async () => 'x'), '')
+  let guestLoaderCalls = 0
+  assert.equal(
+    await catalog.resolvePublicFileImage(
+      '12',
+      async () => {
+        guestLoaderCalls += 1
+        return 'should-not-call'
+      },
+      false,
+    ),
+    '',
+  )
+  assert.equal(guestLoaderCalls, 0, '无登录态不得发起 GET /files 请求')
 
   let active = 0
   let maxActive = 0
@@ -647,14 +661,20 @@ test('商品详情：价格不可见时按登录态给「去登录/申请审核�
   setupTimers(t)
   resetWx()
   const hidden = makeDetail()
+  hidden.images = ['88']
   for (const sku of hidden.skus) {
     for (const unit of sku.units) {
       unit.price_cent = null
       unit.stock_available = null
     }
   }
+  let guestImageDownloads = 0
   const loggedOut = loadPage('pages/product/detail/index.ts', {
     fetchProductDetail: async () => hidden,
+    downloadPublicImage: async () => {
+      guestImageDownloads += 1
+      return 'should-not-download'
+    },
   }, { token: '' })
   loggedOut.page.onLoad({ productId: '1' })
   await flush()
@@ -662,6 +682,8 @@ test('商品详情：价格不可见时按登录态给「去登录/申请审核�
   assert.equal(loggedOut.page.data.priceVisible, false)
   assert.equal(loggedOut.page.data.mainActionMode, 'login')
   assert.equal(loggedOut.page.data.mainActionText, '去登录')
+  assert.equal(guestImageDownloads, 0, '游客详情主图不得请求 GET /files')
+  assert.equal(loggedOut.page.data.cover_url, '')
 
   resetWx()
   const { page, calls } = loadPage('pages/product/detail/index.ts', {
@@ -1991,17 +2013,22 @@ test('返工：注册页 403 / 未登录 / 加载失败三态', async () => {
 test('返工：首页游客态 E4 保留搜索与商品楼层，价格显示「登录查看」、加购降级为登录引导', async (t) => {
   setupTimers(t)
   resetWx()
+  let guestDownloads = 0
   const { page, calls } = loadPage(
     'pages/index/index.ts',
     {
       fetchProducts: async () => ({
-        items: [makeSummary({ product_id: 1, name: '青屿小麦啤酒', price_range_cent: undefined })].map((item) => {
+        items: [makeSummary({ product_id: 1, name: '青屿小麦啤酒', cover_url: '12', price_range_cent: undefined })].map((item) => {
           const copy = { ...item }
           delete copy.price_range_cent
           return copy
         }),
         page: { page: 1, page_size: 6, total: 1 },
       }),
+      downloadPublicImage: async () => {
+        guestDownloads += 1
+        return 'should-not-download'
+      },
     },
     { token: '' },
   )
@@ -2010,8 +2037,10 @@ test('返工：首页游客态 E4 保留搜索与商品楼层，价格显示「�
   await page.loadGuestContent()
   await flush()
   assert.equal(calls.fetchHomeLayout, undefined, '游客态不请求需客户会话的运营位')
+  assert.equal(guestDownloads, 0, '游客态不得请求 GET /files')
   assert.equal(page.data.products.length, 1)
   assert.equal(page.data.products[0].price_text, '登录查看')
+  assert.equal(page.data.products[0].cover_url, '')
 
   page.onGuestAdd({ currentTarget: { dataset: { id: 1 } } })
   assert.equal(wxState.toast.at(-1).title, '登录后查看专属采购价')
@@ -2020,6 +2049,80 @@ test('返工：首页游客态 E4 保留搜索与商品楼层，价格显示「�
   assert.equal(page.data.loginFocus, true)
   page.goCategory()
   assert.equal(wxState.switchTab.at(-1).url, '/pages/category/index')
+})
+
+test('返工：分类页无登录态不请求 GET /files（图标/封面直接占位）', async (t) => {
+  setupTimers(t)
+  resetWx()
+  let downloads = 0
+  const { page } = loadPage(
+    'pages/category/index.ts',
+    {
+      fetchCategories: async () => [
+        { id: 1, name: '酒水', parent_id: null, icon_url: '99', sort_no: 1, product_count: 1 },
+      ],
+      fetchProducts: async () => ({
+        items: [makeSummary({ product_id: 1, name: '啤酒 A', cover_url: '12' })],
+        page: { page: 1, page_size: 10, total: 1 },
+      }),
+      downloadPublicImage: async () => {
+        downloads += 1
+        return 'should-not-download'
+      },
+      fetchCart: async () => makeCart(),
+    },
+    { token: '' },
+  )
+  page.onLoad()
+  await flush()
+  tickSkeletonExit(t)
+  assert.equal(downloads, 0, '游客分类页不得请求 GET /files')
+  assert.equal(page.data.parentTabs[1].icon_path, '')
+  assert.equal(page.data.items[0].cover_url, '')
+})
+
+test('返工：结算页 422 字段错误中文化（走 fieldLabel，不裸显字段名）', async (t) => {
+  setupTimers(t)
+  resetWx()
+  const { page } = loadPage('pages/checkout/index.ts', {
+    fetchCart: async () => makeCart(),
+    fetchWarehouses: async () => [{ warehouse_id: 9, code: 'SZ', name: '深圳仓', is_default: true }],
+    fetchAddresses: async () => [],
+    fetchCoupons: async () => ({ items: [], page: { page: 1, page_size: 20, total: 0 } }),
+    createQuote: async () => ({
+      quote_id: 7,
+      quote_version: 'v1',
+      warehouse_id: 9,
+      items: [],
+      goods_amount_cent: 5500,
+      discount_cent: 0,
+      payable_cent: 5500,
+      coupons: [],
+      payment_methods: ['cod'],
+      min_order_gap_cent: 0,
+      expires_at: '2026-12-26T10:00:00Z',
+    }),
+    submitOrder: async () => {
+      throw apiError(422, '参数校验失败', {
+        details: [
+          { field: 'qty', reason: '库存不足' },
+          { field: 'sku_unit_id', reason: '该规格已下架' },
+        ],
+      })
+    },
+  })
+  page.onLoad()
+  await flush()
+  tickSkeletonExit(t)
+  await page.onSubmit()
+  assert.deepEqual(page.data.fieldErrors, [
+    { label: '数量', reason: '库存不足' },
+    { label: '规格/单位', reason: '该规格已下架' },
+  ])
+  assert.equal(page.data.errorMessage, '参数校验失败')
+  const checkoutWxml = readFileSync(path.join(ROOT, 'pages/checkout/index.wxml'), 'utf8')
+  assert.ok(!checkoutWxml.includes('{{item.field}}'), 'WXML 不得裸显后端字段名')
+  assert.ok(checkoutWxml.includes('{{item.label}}：{{item.reason}}'))
 })
 
 test('返工：utils/api fetchOrders 筛选参数映射（空值省略、keyword 去空白）', async () => {
@@ -2212,12 +2315,21 @@ test('MP-B1 静态：路由与自定义 TabBar 配置齐全，新页面 token-on
   assert.match(checkoutWxml, /class="row-line addr-row-link" wx:else bindtap="goAddressList"/)
   assert.match(read('pages/checkout/index.wxss'), /\.addr-manage\s*\{[\s\S]*?min-height:\s*var\(--layout-tap-target-min\)/)
 
-  // 7) 每箱瓶数 fail-open 与并发上限 6
+  // 7) 每箱瓶数 fail-open 与并发上限 6；分类图标/商品封面取图也走 mapWithConcurrency(6)
   const categoryTs = read('pages/category/index.ts')
   assert.ok(categoryTs.includes('mapWithConcurrency(missing, 6'))
+  assert.ok(categoryTs.includes('mapWithConcurrency(tree.parents, 6'))
+  assert.ok(categoryTs.includes('mapWithConcurrency(filtered, 6'))
   assert.ok(categoryTs.includes('packFailed'))
   assert.ok(categoryTs.includes('packNotice'))
   assert.ok(categoryTs.includes('if (this.data.packFailed[key] === true) return true'))
+  assert.ok(read('utils/catalog.ts').includes('if (!authenticated) return \'\''))
+  assert.ok(categoryTs.includes('resolvePublicFileImage(item.icon_url, downloadPublicImage, authenticated)'))
+  assert.ok(categoryTs.includes('resolvePublicFileImage(item.cover_url, downloadPublicImage, authenticated)'))
+  assert.ok(read('pages/index/index.ts').includes('resolvePublicFileImage(item.cover_url, downloadPublicImage, authenticated)'))
+  assert.ok(read('pages/product/detail/index.ts').includes('resolvePublicFileImage(detail.images[0], downloadPublicImage, hasToken())'))
+  assert.ok(!read('pages/checkout/index.wxml').includes('{{item.field}}'))
+  assert.ok(read('pages/checkout/index.wxml').includes('{{item.label}}：{{item.reason}}'))
 
   // 8) Tab 页跳转守卫：扫描 miniprogram 下全部 .ts（排除 tests/node_modules），
   //    navigateTo/redirectTo 一律不得指向 4 个 Tab 页（路径可以是单/双引号或模板字符串）

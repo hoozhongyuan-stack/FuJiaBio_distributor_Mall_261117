@@ -24,6 +24,7 @@ import {
   Warehouse,
 } from '../../utils/api'
 import { CartRowView, cartQuoteLines, summarizeCart } from '../../utils/cart'
+import { fieldLabel } from '../../utils/customer'
 import { DatasetEvent, InputEvent } from '../../utils/events'
 import { fenTextOrDash, fenToYuan } from '../../utils/money'
 import { formatDateTime, paymentMethodText, thresholdText } from '../../utils/format'
@@ -31,6 +32,15 @@ import { getReduceMotion } from '../../utils/reduceMotion'
 import { describeError, isApiError, newIdempotencyKey } from '../../utils/request'
 import { getActingCustomerProfile, readScopedCache, writeScopedCache } from '../../utils/session'
 import { skeletonGateFor, SkeletonHostPage } from '../../utils/skeleton'
+
+interface FieldErrorView {
+  label: string
+  reason: string
+}
+
+function toFieldErrorViews(details: Array<{ field: string; reason: string }>): FieldErrorView[] {
+  return details.map((detail) => ({ label: fieldLabel(detail.field), reason: detail.reason }))
+}
 
 interface CouponOptionView {
   coupon_instance_id: number
@@ -106,7 +116,7 @@ type CheckoutData = {
   needsAddressRefresh: boolean
   submitting: boolean
   quoting: boolean
-  fieldErrors: Array<{ field: string; reason: string }>
+  fieldErrors: FieldErrorView[]
   errorMessage: string
   quoteErrorKind: string
   reduceMotion: boolean
@@ -503,7 +513,7 @@ Page({
       if (seq !== this.data.quoteSeq) return
       if (retrySkeleton && gate.isTimedOut()) return
       if (isApiError(error) && error.details !== undefined) {
-        this.setData({ fieldErrors: error.details })
+        this.setData({ fieldErrors: toFieldErrorViews(error.details) })
       }
       const view = describeError(error)
       const networkError =
@@ -661,7 +671,7 @@ Page({
         return
       }
       if (isApiError(error) && error.status === 422 && error.details !== undefined) {
-        this.setData({ fieldErrors: error.details })
+        this.setData({ fieldErrors: toFieldErrorViews(error.details) })
       }
       const view = describeError(error)
       this.setData({ errorMessage: view.message, requestId: view.request_id })

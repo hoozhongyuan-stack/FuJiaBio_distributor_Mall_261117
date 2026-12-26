@@ -186,7 +186,8 @@ Page({
     try {
       const detail = await fetchProductDetail(this.data.productId)
       if (showSkeleton && gate.isTimedOut()) return
-      const coverPath = await resolvePublicFileImage(detail.images[0], downloadPublicImage)
+      // GET /files/{id} 需登录态：游客直接返回空串走占位，不发注定 401 的请求
+      const coverPath = await resolvePublicFileImage(detail.images[0], downloadPublicImage, hasToken())
       if (showSkeleton && gate.isTimedOut()) return
       this.applyDetail(detail, coverPath)
       if (showSkeleton) {

@@ -116,6 +116,10 @@ Page({
   },
 
   async loadBanners() {
+    if (!hasToken()) {
+      this.setData({ banners: [], notices: [] })
+      return
+    }
     try {
       const layout = await fetchHomeLayout()
       const view = buildHomeView(layout)
@@ -136,12 +140,13 @@ Page({
         page: 1,
         page_size: 6,
       })
+      const authenticated = hasToken()
       const products = await Promise.all(
         response.items.map(async (item: ProductSummary) => ({
           product_id: item.product_id,
           name: item.name,
-          // cover_url 为公开 file_id 字符串：统一经 GET /files/{id} 取图，失败/非数字走占位
-          cover_url: await resolvePublicFileImage(item.cover_url, downloadPublicImage),
+          // cover_url 为公开 file_id 字符串：已登录经 GET /files/{id} 取图；游客/失败/非数字走占位
+          cover_url: await resolvePublicFileImage(item.cover_url, downloadPublicImage, authenticated),
           price_text: productPriceText(item),
           sku_unit_id: item.sku_unit_id === undefined ? null : item.sku_unit_id,
           min_order_qty:

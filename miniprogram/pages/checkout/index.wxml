@@ -130,7 +130,7 @@
     </view>
 
     <view class="error-box" wx:if="{{fieldErrors.length > 0}}">
-      <view wx:for="{{fieldErrors}}" wx:key="field">{{item.field}}：{{item.reason}}</view>
+      <view wx:for="{{fieldErrors}}" wx:key="label">{{item.label}}：{{item.reason}}</view>
     </view>
 
     <view class="card">
