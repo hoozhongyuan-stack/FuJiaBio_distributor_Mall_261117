@@ -2829,6 +2829,13 @@ for (const path of M5_05_PATHS) {
       String(ordersGet?.description ?? '').includes('重复参数'),
     'MP-B3 GET /orders 说明必须写明代客头员工分支与 customer_id 严格解析/重复参数 422',
   )
+  check(
+    String(doc?.paths?.['/admin/export-jobs']?.post?.description ?? '').includes('salesperson_scope') &&
+      String(doc?.paths?.['/admin/export-jobs']?.post?.description ?? '').includes(
+        'customer_scope=all + salesperson_scope=self',
+      ),
+    'MP-B3 订单导出契约必须写明 salesperson_scope 与订单快照范围口径',
+  )
 
   for (const marker of [
     'B-01',
