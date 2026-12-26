@@ -13,12 +13,14 @@ import {
 } from '../../../utils/marketing'
 import { getReduceMotion } from '../../../utils/reduceMotion'
 import { describeError, isApiError } from '../../../utils/request'
+import { hasToken } from '../../../utils/session'
 import { skeletonGateFor, SkeletonHostPage } from '../../../utils/skeleton'
 
 Page({
   data: {
     loading: false,
     loaded: false,
+    guest: false,
     degraded: false,
     errorKind: '',
     errorMessage: '',
@@ -46,6 +48,10 @@ Page({
   },
 
   async load() {
+    if (!hasToken()) {
+      this.applyGuest()
+      return
+    }
     const showSkeleton = !this.data.loaded
     const gate = skeletonGateFor(
       this as unknown as SkeletonHostPage,
@@ -69,6 +75,7 @@ Page({
     }
     this.setData({
       loading: true,
+      guest: false,
       timedOut: false,
       skeletonSlow: false,
       errorMessage: '',
@@ -129,6 +136,30 @@ Page({
         })
       }
     }
+  },
+
+  /** 游客态（E4）：`/home-layout` 仅客户会话可读（匿名 401），无令牌不发请求。 */
+  applyGuest() {
+    this.setData({
+      guest: true,
+      loading: false,
+      loaded: false,
+      degraded: false,
+      errorKind: '',
+      errorMessage: '',
+      requestId: '',
+      banners: [],
+      navItems: [],
+      popupAds: [],
+      pages: [],
+      skeletonState: 'done',
+      skeletonSlow: false,
+      timedOut: false,
+    })
+  },
+
+  goLogin() {
+    wx.switchTab({ url: '/pages/index/index' })
   },
 
   retry() {

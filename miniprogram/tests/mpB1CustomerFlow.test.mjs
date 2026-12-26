@@ -51,6 +51,8 @@ const wxState = {
   clipboard: [],
   stopPullDown: 0,
   storage: new Map(),
+  phoneCalls: [],
+  phoneCallResult: 'success',
 }
 
 let keyCounter = 0
@@ -66,6 +68,8 @@ function resetWx() {
   wxState.clipboard = []
   wxState.stopPullDown = 0
   wxState.storage = new Map()
+  wxState.phoneCalls = []
+  wxState.phoneCallResult = 'success'
   keyCounter = 0
 }
 
@@ -83,6 +87,14 @@ globalThis.wx = {
   setClipboardData: (options) => wxState.clipboard.push(options),
   stopPullDownRefresh: () => {
     wxState.stopPullDown = 1
+  },
+  makePhoneCall: (options) => {
+    wxState.phoneCalls.push(options)
+    if (wxState.phoneCallResult === 'success') {
+      if (typeof options.success === 'function') options.success({ errMsg: 'makePhoneCall:ok' })
+      return
+    }
+    if (typeof options.fail === 'function') options.fail({ errMsg: wxState.phoneCallResult })
   },
   getCurrentPages: () => [{}, {}],
   getStorageSync: (key) => (wxState.storage.has(key) ? wxState.storage.get(key) : ''),
@@ -1227,11 +1239,23 @@ function makeProfile(overrides = {}) {
   }
 }
 
-test('我的：已审核档案展示、订单快捷带状态、发票入口、客服占位、协议预览与退出登录', async (t) => {
+test('我的：已审核档案展示、订单快捷带状态、发票入口、客服配置、协议预览与退出登录', async (t) => {
   setupTimers(t)
   resetWx()
   const { page, sessionState } = loadPage('pages/profile/index.ts', {
     fetchCustomerProfile: async () => makeProfile(),
+    fetchShopInfo: async () => ({
+      shop_name: '青屿供应链',
+      service_phone: '400-888-8888',
+      service_note: '工作日处理订单、售后与发票问题',
+      logo_key: '',
+      address: '',
+      business_hours: '周一至周五 9:00-18:00',
+      notice: '',
+      min_order_cent: 0,
+      cod_enabled: true,
+      online_pay_enabled: true,
+    }),
     fetchAgreement: async (code) => {
       assert.equal(code, 'register')
       return { code: 'register', name: '注册协议', version_no: 2, title: '采购注册协议', content_html: '<p>正文</p>', published_at: '2026-12-01T00:00:00Z' }
@@ -1257,6 +1281,13 @@ test('我的：已审核档案展示、订单快捷带状态、发票入口、�
   assert.equal(wxState.navigateTo.at(-1).url, '/pages/invoice/list/index')
   page.onServiceTap()
   assert.equal(page.data.serviceVisible, true)
+  await flush()
+  assert.equal(page.data.serviceLoading, false)
+  assert.equal(page.data.serviceShopName, '青屿供应链')
+  assert.equal(page.data.serviceBusinessHours, '周一至周五 9:00-18:00')
+  assert.equal(page.data.servicePhone, '400-888-8888')
+  assert.equal(page.data.serviceServiceNote, '工作日处理订单、售后与发票问题')
+  assert.equal(page.data.serviceCanCall, true)
   page.closeService()
 
   page.openAgreement({ currentTarget: { dataset: { code: 'register' } } })
@@ -1269,6 +1300,162 @@ test('我的：已审核档案展示、订单快捷带状态、发票入口、�
   assert.equal(sessionState.cleared, 1)
   assert.equal(page.data.loggedIn, false)
   assert.equal(wxState.reLaunch.at(-1).url, '/pages/index/index')
+})
+
+test('客服中心：完整配置展示与拨号，取消/失败给轻提示；拨打号码来自接口', async (t) => {
+  setupTimers(t)
+  resetWx()
+  let calls = 0
+  const { page } = loadPage('pages/profile/index.ts', {
+    fetchCustomerProfile: async () => makeProfile(),
+    fetchShopInfo: async () => {
+      calls += 1
+      return {
+        shop_name: '青屿供应链',
+        service_phone: '400-888-8888',
+        service_note: '工作日处理订单、售后与发票问题',
+        logo_key: '',
+        address: '',
+        business_hours: '周一至周五 9:00-18:00',
+        notice: '',
+        min_order_cent: 0,
+        cod_enabled: true,
+        online_pay_enabled: true,
+      }
+    },
+  })
+  page.onShow()
+  await flush()
+  tickSkeletonExit(t)
+  page.onServiceTap()
+  assert.equal(page.data.serviceVisible, true)
+  assert.equal(page.data.serviceLoading, true)
+  await flush()
+  assert.equal(calls, 1)
+  assert.equal(page.data.serviceLoading, false)
+  assert.equal(page.data.serviceError, '')
+  assert.equal(page.data.serviceShopName, '青屿供应链')
+  assert.equal(page.data.serviceBusinessHours, '周一至周五 9:00-18:00')
+  assert.equal(page.data.servicePhone, '400-888-8888')
+  assert.equal(page.data.serviceServiceNote, '工作日处理订单、售后与发票问题')
+  assert.equal(page.data.serviceCanCall, true)
+
+  page.onCallService()
+  assert.equal(wxState.phoneCalls.length, 1)
+  assert.equal(wxState.phoneCalls[0].phoneNumber, '400-888-8888')
+
+  wxState.phoneCallResult = 'makePhoneCall:fail cancel'
+  page.onCallService()
+  assert.equal(wxState.toast.at(-1).title, '已取消拨号')
+
+  wxState.phoneCallResult = 'makePhoneCall:fail system error'
+  page.onCallService()
+  assert.equal(wxState.toast.at(-1).title, '拨号失败，请稍后重试')
+
+  // 每次打开重新拉取（短缓存策略：不把上次成功当永久）
+  page.closeService()
+  page.onServiceTap()
+  await flush()
+  assert.equal(calls, 2)
+
+  const tsSource = readFileSync(path.join(ROOT, 'pages/profile/index.ts'), 'utf8')
+  const wxml = readFileSync(path.join(ROOT, 'pages/profile/index.wxml'), 'utf8')
+  assert.ok(tsSource.includes('wx.makePhoneCall'))
+  assert.ok(!/1[3-9]\d{9}|400-\d{3}-\d{4}/.test(tsSource), '前端不得硬编码电话号码')
+  assert.ok(!/1[3-9]\d{9}|400-\d{3}-\d{4}/.test(wxml), '前端不得硬编码电话号码')
+  assert.ok(wxml.includes('bindtap="onCallService"'))
+  assert.ok(wxml.includes('wx:if="{{serviceCanCall}}"'))
+})
+
+test('客服中心：部分字段为空整行隐藏，无有效号码不显示拨打并保留降级文案', async (t) => {
+  setupTimers(t)
+  resetWx()
+  const { page } = loadPage('pages/profile/index.ts', {
+    fetchCustomerProfile: async () => makeProfile(),
+    fetchShopInfo: async () => ({
+      shop_name: '青屿供应链',
+      service_phone: '   ',
+      service_note: '',
+      logo_key: '',
+      address: '',
+      business_hours: '',
+      notice: '',
+      min_order_cent: 0,
+      cod_enabled: true,
+      online_pay_enabled: true,
+    }),
+  })
+  page.onShow()
+  await flush()
+  tickSkeletonExit(t)
+  page.onServiceTap()
+  await flush()
+  assert.equal(page.data.serviceShopName, '青屿供应链')
+  assert.equal(page.data.serviceBusinessHours, '')
+  assert.equal(page.data.servicePhone, '')
+  assert.equal(page.data.serviceServiceNote, '')
+  assert.equal(page.data.serviceCanCall, false)
+  page.onCallService()
+  assert.equal(wxState.phoneCalls.length, 0, '无有效号码不得调起拨号')
+  const wxml = readFileSync(path.join(ROOT, 'pages/profile/index.wxml'), 'utf8')
+  for (const field of ['serviceShopName', 'serviceBusinessHours', 'servicePhone', 'serviceServiceNote']) {
+    assert.ok(wxml.includes(`wx:if="{{${field}}}"`), `${field} 为空时整行隐藏`)
+  }
+  assert.ok(wxml.includes('店铺暂未公开客服配置'))
+})
+
+test('客服中心：请求失败显示重试与降级文案，失败不缓存；重试成功后恢复展示', async (t) => {
+  setupTimers(t)
+  resetWx()
+  let mode = 'fail'
+  let calls = 0
+  const { page } = loadPage('pages/profile/index.ts', {
+    fetchCustomerProfile: async () => makeProfile(),
+    fetchShopInfo: async () => {
+      calls += 1
+      if (mode === 'fail') throw apiError(500, '服务暂时不可用', { request_id: 'req-500' })
+      return {
+        shop_name: '青屿供应链',
+        service_phone: '0755-12345678',
+        service_note: '服务说明',
+        logo_key: '',
+        address: '',
+        business_hours: '9:00-18:00',
+        notice: '',
+        min_order_cent: 0,
+        cod_enabled: true,
+        online_pay_enabled: true,
+      }
+    },
+  })
+  page.onShow()
+  await flush()
+  tickSkeletonExit(t)
+  page.onServiceTap()
+  await flush()
+  assert.equal(page.data.serviceLoading, false)
+  assert.equal(page.data.serviceError, '服务暂时不可用')
+  assert.equal(page.data.servicePhone, '')
+  assert.equal(page.data.serviceCanCall, false)
+  assert.equal(page.data.serviceShopName, '')
+
+  // 重试仍失败也重新请求（失败不缓存）
+  await page.retryShopInfo()
+  await flush()
+  assert.equal(calls, 2)
+  assert.equal(page.data.serviceError, '服务暂时不可用')
+
+  mode = 'ok'
+  page.retryShopInfo()
+  await flush()
+  assert.equal(calls, 3)
+  assert.equal(page.data.serviceError, '')
+  assert.equal(page.data.servicePhone, '0755-12345678')
+  assert.equal(page.data.serviceCanCall, true)
+
+  const wxml = readFileSync(path.join(ROOT, 'pages/profile/index.wxml'), 'utf8')
+  assert.ok(wxml.includes('bindtap="retryShopInfo"'))
+  assert.ok(wxml.includes('店铺暂未公开客服配置'))
 })
 
 test('我的：未建档/待审核/非客户身份与未登录状态', async (t) => {
@@ -2180,6 +2367,39 @@ test('终审：结算报价 422（address_id）走 fieldLabel，fieldErrors 为 
   assert.deepEqual(page.data.fieldErrors, [{ label: '收货地址', reason: '收货地址不可用' }])
   assert.equal(page.data.quoteErrorKind, 'business')
   assert.equal(page.data.errorMessage, '参数校验失败')
+})
+
+test('返工：fetchShopInfo 匿名 GET /shop-info，无 token 时请求封装不拦截', async () => {
+  resetWx()
+  const originalRequest = globalThis.wx.request
+  const captured = []
+  globalThis.wx.request = (options) => {
+    captured.push(options)
+    options.success({ statusCode: 200, data: { shop_name: '青屿供应链', service_phone: '400-888-8888' }, header: {} })
+  }
+  try {
+    const request = loadTsModule(path.join(ROOT, 'utils/request.ts'), {
+      'utils/session': {
+        clearToken: () => {},
+        getActingCustomerId: () => null,
+        getIdentityKind: () => '',
+        getToken: () => '',
+        setActingCustomerId: () => {},
+      },
+    })
+    const api = loadTsModule(path.join(ROOT, 'utils/api.ts'), {
+      'utils/request': request,
+      'utils/session': { setIdentityKind: () => {} },
+    })
+    const info = await api.fetchShopInfo()
+    assert.equal(captured.length, 1)
+    assert.equal(captured[0].url, '/api/v1/shop-info')
+    assert.equal(captured[0].method, 'GET')
+    assert.equal(captured[0].header.Authorization, undefined, '无 token 不附带 Authorization 且不被拦截')
+    assert.equal(info.shop_name, '青屿供应链')
+  } finally {
+    globalThis.wx.request = originalRequest
+  }
 })
 
 test('返工：utils/api fetchOrders 筛选参数映射（空值省略、keyword 去空白）', async () => {

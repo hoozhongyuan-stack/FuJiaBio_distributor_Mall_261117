@@ -1,6 +1,6 @@
 /**
  * 我的（MP-P06 / W-06）：客户档案头部 + 我的订单快捷 + 业务/配送工作台入口 +
- * 券/地址/发票/售后入口 + 客服中心（占位，缺公开端点 B-12）+ 协议预览（MP-M10）+ 退出登录。
+ * 券/地址/发票/售后入口 + 客服中心（`GET /shop-info` 公开配置）+ 协议预览（MP-M10）+ 退出登录。
  *
  * 状态：
  * - 未登录：E4 引导（立即登录）；
@@ -14,6 +14,8 @@ import {
   CustomerProfile,
   fetchAgreement,
   fetchCustomerProfile,
+  fetchShopInfo,
+  ShopInfo,
 } from '../../utils/api'
 import { DEV_MOCK_NOTICE, isDevMockSession } from '../../utils/devMock'
 import { customerProfileStatusText, identityKindText } from '../../utils/format'
@@ -55,6 +57,13 @@ type ProfileData = {
   rejectReason: string
   avatarGlyph: string
   serviceVisible: boolean
+  serviceLoading: boolean
+  serviceError: string
+  serviceShopName: string
+  serviceBusinessHours: string
+  servicePhone: string
+  serviceServiceNote: string
+  serviceCanCall: boolean
   agreementVisible: boolean
   agreementCode: AgreementCode
   agreementTitle: string
@@ -90,6 +99,13 @@ const initialData: ProfileData = {
   rejectReason: '',
   avatarGlyph: '客',
   serviceVisible: false,
+  serviceLoading: false,
+  serviceError: '',
+  serviceShopName: '',
+  serviceBusinessHours: '',
+  servicePhone: '',
+  serviceServiceNote: '',
+  serviceCanCall: false,
   agreementVisible: false,
   agreementCode: 'register',
   agreementTitle: '采购注册协议',
@@ -97,6 +113,19 @@ const initialData: ProfileData = {
   agreementLoading: false,
   agreementError: '',
 }
+
+function trimField(value: unknown): string {
+  return typeof value === 'string' ? value.trim() : ''
+}
+
+/** 仅判断接口返回的号码是否可拨打；拨打号码一律取接口值，前端不内置任何电话。 */
+function isDialablePhone(phone: string): boolean {
+  if (phone === '') return false
+  if (!/^[0-9+\-() ]+$/.test(phone)) return false
+  return phone.replace(/[^0-9]/g, '').length >= 3
+}
+
+let serviceLoadSeq = 0
 
 Page({
   data: initialData as ProfileData,
@@ -256,6 +285,62 @@ Page({
 
   onServiceTap() {
     this.setData({ serviceVisible: true })
+    void this.loadShopInfo()
+  },
+
+  retryShopInfo() {
+    void this.loadShopInfo()
+  },
+
+  async loadShopInfo() {
+    serviceLoadSeq += 1
+    const seq = serviceLoadSeq
+    this.setData({ serviceLoading: true, serviceError: '' })
+    try {
+      const info = await fetchShopInfo()
+      if (seq !== serviceLoadSeq) return
+      this.applyShopInfo(info)
+      this.setData({ serviceLoading: false, serviceError: '' })
+    } catch (error) {
+      if (seq !== serviceLoadSeq) return
+      const view = describeError(error)
+      this.setData({
+        serviceLoading: false,
+        serviceError: view.message,
+        serviceShopName: '',
+        serviceBusinessHours: '',
+        servicePhone: '',
+        serviceServiceNote: '',
+        serviceCanCall: false,
+      })
+    }
+  },
+
+  applyShopInfo(info: ShopInfo) {
+    const phone = trimField(info.service_phone)
+    this.setData({
+      serviceShopName: trimField(info.shop_name),
+      serviceBusinessHours: trimField(info.business_hours),
+      servicePhone: phone,
+      serviceServiceNote: trimField(info.service_note),
+      serviceCanCall: isDialablePhone(phone),
+    })
+  },
+
+  onCallService() {
+    const phoneNumber = this.data.servicePhone
+    if (!this.data.serviceCanCall || phoneNumber === '') return
+    wx.makePhoneCall({
+      phoneNumber,
+      fail: (error) => {
+        const message = typeof error.errMsg === 'string' ? error.errMsg : ''
+        if (message.includes('cancel')) {
+          wx.showToast({ title: '已取消拨号', icon: 'none' })
+          return
+        }
+        wx.showToast({ title: '拨号失败，请稍后重试', icon: 'none' })
+      },
+    })
   },
 
   closeService() {

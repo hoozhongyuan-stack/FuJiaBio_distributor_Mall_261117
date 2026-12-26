@@ -130,6 +130,34 @@
   line-height: var(--font-body-line-height);
 }
 
+.service-row {
+  display: flex;
+  gap: 16rpx;
+  padding: 12rpx 0;
+  font-size: var(--font-secondary-size);
+  line-height: var(--font-secondary-line-height);
+}
+
+.service-label {
+  flex: none;
+  color: var(--color-text-tertiary);
+}
+
+.service-value {
+  flex: 1;
+  min-width: 0;
+  color: var(--color-text-primary);
+  word-break: break-all;
+}
+
+.service-actions {
+  margin-top: 24rpx;
+}
+
+.service-actions .btn {
+  width: 100%;
+}
+
 .agreement-tabs {
   display: flex;
   gap: 16rpx;

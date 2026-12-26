@@ -52,9 +52,11 @@ function createPage(config) {
   return page
 }
 
-const wxState = { navigate: [], clipboard: [], toast: [], stopPullDown: 0 }
+const wxState = { navigate: [], switchTab: [], reLaunch: [], clipboard: [], toast: [], stopPullDown: 0 }
 globalThis.wx = {
   navigateTo: (options) => wxState.navigate.push(options),
+  switchTab: (options) => wxState.switchTab.push(options),
+  reLaunch: (options) => wxState.reLaunch.push(options),
   setClipboardData: (options) => wxState.clipboard.push(options),
   showToast: (options) => wxState.toast.push(options),
   stopPullDownRefresh: () => {
@@ -65,7 +67,7 @@ globalThis.wx = {
   },
 }
 
-function loadPage(relPath, api) {
+function loadPage(relPath, api, session = { hasToken: () => true }) {
   const requestStub = {
     describeError: (error) => ({ message: error.message ?? String(error), request_id: 'req-1' }),
     isApiError: (error) => Boolean(error && typeof error.status === 'number'),
@@ -77,6 +79,7 @@ function loadPage(relPath, api) {
   loadTsModule(path.join(ROOT, relPath), {
     'utils/api': api,
     'utils/request': requestStub,
+    'utils/session': session,
   })
   assert.notEqual(captured, null, `${relPath} 未调用 Page()`)
   return createPage(captured)
@@ -258,6 +261,81 @@ test('营销首页页面：接口失败降级默认页（清空布局但保留�
   assert.deepEqual(page.data.navItems, [])
   assert.deepEqual(page.data.pages, [])
   assert.equal(page.data.errorMessage, '网络异常')
+})
+
+test('营销首页游客态：无 token 零请求 /home-layout 与 GET /files，展示登录出口', async () => {
+  let layoutCalls = 0
+  let imageCalls = 0
+  const page = loadPage(
+    'pages/marketing/home/index.ts',
+    {
+      fetchHomeLayout: async () => {
+        layoutCalls += 1
+        return { banners: [makeSlot()], nav_items: [], popup_ads: [], pages: [] }
+      },
+      downloadPublicImage: async () => {
+        imageCalls += 1
+        return 'should-not-download'
+      },
+    },
+    { hasToken: () => false },
+  )
+  await page.load()
+  assert.equal(layoutCalls, 0, '无 token 不得请求需客户会话的 /home-layout')
+  assert.equal(imageCalls, 0, '游客态不得请求 GET /files')
+  assert.equal(page.data.guest, true)
+  assert.equal(page.data.loading, false)
+  assert.equal(page.data.degraded, false)
+  assert.equal(page.data.skeletonState, 'done')
+  assert.deepEqual(page.data.banners, [])
+  assert.deepEqual(page.data.pages, [])
+
+  wxState.switchTab.length = 0
+  page.goLogin()
+  assert.equal(wxState.switchTab.at(-1).url, '/pages/index/index')
+  const wxml = readFileSync(path.join(ROOT, 'pages/marketing/home/index.wxml'), 'utf8')
+  assert.ok(wxml.includes('bindtap="goLogin"'))
+  assert.ok(wxml.includes('登录后查看活动内容'))
+})
+
+test('微页面游客态：无 token 零请求 /pages/{slug} 与 GET /files，保留登录与返回出口', async () => {
+  let pageCalls = 0
+  let imageCalls = 0
+  const page = loadPage(
+    'pages/marketing/page/index.ts',
+    {
+      fetchPublishedPage: async () => {
+        pageCalls += 1
+        return { page_id: 1, slug: 'member-day', title: '会员日', version_id: 1, version_no: 1, published_at: null, components: [] }
+      },
+      downloadPublicImage: async () => {
+        imageCalls += 1
+        return 'should-not-download'
+      },
+    },
+    { hasToken: () => false },
+  )
+  page.onLoad({ slug: 'member-day' })
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  assert.equal(pageCalls, 0, '无 token 不得请求需客户会话的 /pages/{slug}')
+  assert.equal(imageCalls, 0, '游客态不得请求 GET /files')
+  assert.equal(page.data.guest, true)
+  assert.equal(page.data.loading, false)
+  assert.equal(page.data.degraded, false)
+  assert.equal(page.data.skeletonState, 'done')
+  assert.equal(page.data.slug, 'member-day')
+  assert.deepEqual(page.data.blocks, [])
+
+  wxState.switchTab.length = 0
+  wxState.reLaunch.length = 0
+  page.goLogin()
+  assert.equal(wxState.switchTab.at(-1).url, '/pages/index/index')
+  page.goHome()
+  assert.equal(wxState.reLaunch.at(-1).url, '/pages/marketing/home/index')
+  const wxml = readFileSync(path.join(ROOT, 'pages/marketing/page/index.wxml'), 'utf8')
+  assert.ok(wxml.includes('bindtap="goLogin"'))
+  assert.ok(wxml.includes('bindtap="goHome"'))
+  assert.ok(wxml.includes('登录后查看活动内容'))
 })
 
 test('微页面：仅渲染服务端清洗后的组件，图片本地化；404 降级默认页', async () => {
