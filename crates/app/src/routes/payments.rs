@@ -11,7 +11,7 @@ use serde_json::Value;
 
 use crate::error::ApiError;
 use crate::request_id;
-use crate::routes::extract::{ActingCustomer, AuthedSession};
+use crate::routes::extract::AuthedSession;
 use crate::routes::platform::parse_idempotency_key;
 use crate::state::AppState;
 
@@ -19,7 +19,6 @@ use crate::state::AppState;
 pub async fn create(
     State(state): State<AppState>,
     AuthedSession(view): AuthedSession,
-    ActingCustomer(acting): ActingCustomer,
     Path(order_no): Path<String>,
     headers: HeaderMap,
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
@@ -32,7 +31,7 @@ pub async fn create(
 
     let result = state
         .payment_workflow()
-        .create(Some(&view), acting, &order_no, &idempotency_key)
+        .create(Some(&view), &order_no, &idempotency_key)
         .await
         .map_err(ApiError)?;
 
@@ -44,12 +43,11 @@ pub async fn create(
 pub async fn get(
     State(state): State<AppState>,
     AuthedSession(view): AuthedSession,
-    ActingCustomer(acting): ActingCustomer,
     Path(payment_no): Path<String>,
 ) -> Result<Json<Value>, ApiError> {
     let body = state
         .payment_workflow()
-        .get(Some(&view), acting, &payment_no)
+        .get(Some(&view), &payment_no)
         .await
         .map_err(ApiError)?;
     Ok(Json(body))
@@ -59,13 +57,12 @@ pub async fn get(
 pub async fn sync(
     State(state): State<AppState>,
     AuthedSession(view): AuthedSession,
-    ActingCustomer(acting): ActingCustomer,
     Path(payment_no): Path<String>,
 ) -> Result<Json<Value>, ApiError> {
     let request_id = request_id::current();
     let body = state
         .payment_workflow()
-        .sync(Some(&view), acting, &payment_no, request_id.as_deref())
+        .sync(Some(&view), &payment_no, request_id.as_deref())
         .await
         .map_err(ApiError)?;
     Ok(Json(body))

@@ -2001,3 +2001,303 @@ async fn b1_zero_refund_is_422_and_one_cent_completes_review_receive_refund() {
     );
     assert_eq!(detail["refund"]["refund_no"], refund["refund_no"]);
 }
+
+#[allow(clippy::too_many_arguments)]
+async fn add_staff_scoped(
+    pool: &PgPool,
+    tag: &str,
+    suffix: &str,
+    permissions: Vec<String>,
+    salesperson_scope: &str,
+    customer_scope: &str,
+) -> i64 {
+    let group_id: i64 = sqlx::query_scalar(
+        "INSERT INTO permission_groups
+           (name, all_warehouses, warehouse_ids, salesperson_scope, customer_scope,
+            permissions, can_view_cost, months_limit)
+         VALUES ($1, true, '{}', $2, $3, $4, false, NULL)
+         RETURNING id",
+    )
+    .bind(format!("M4-02-scope-{suffix}-{tag}"))
+    .bind(salesperson_scope)
+    .bind(customer_scope)
+    .bind(permissions)
+    .fetch_one(pool)
+    .await
+    .expect("种范围权限组");
+    let login_name = format!("m4_02_{suffix}_{tag}");
+    let user_id: i64 = sqlx::query_scalar("INSERT INTO users (openid) VALUES ($1) RETURNING id")
+        .bind(format!("m4_02_scope_{suffix}_{tag}"))
+        .fetch_one(pool)
+        .await
+        .expect("种范围员工用户");
+    let identity_id: i64 = sqlx::query_scalar(
+        "INSERT INTO identities (user_id, kind, code) VALUES ($1, 'staff', $2) RETURNING id",
+    )
+    .bind(user_id)
+    .bind(format!("M4SC{suffix}{tag}"))
+    .fetch_one(pool)
+    .await
+    .expect("种范围员工身份");
+    sqlx::query(
+        "INSERT INTO staff_credentials (identity_id, login_name, password_hash, group_id)
+         VALUES ($1, $2, $3, $4)",
+    )
+    .bind(identity_id)
+    .bind(&login_name)
+    .bind(hash_password(PASSWORD).expect("口令摘要"))
+    .bind(group_id)
+    .execute(pool)
+    .await
+    .expect("种范围员工凭据");
+    identity_id
+}
+
+/// 第三轮质量返工：售后发起/详情/审核统一走共享四维范围（含 `salesperson_scope`
+/// 与订单快照 `orders.salesperson_id`）；`customer_scope=all + salesperson_scope=self`
+/// 跨业务员与快照不一致均拒绝，本人/`all` 正向可用。
+#[tokio::test]
+async fn after_sale_scope_salesperson_and_order_snapshot() {
+    let tag = format!("m402sp{}", run_suffix());
+    let Some(fx) = fixture(&tag).await else {
+        return;
+    };
+    let owner_user: i64 = sqlx::query_scalar("INSERT INTO users (openid) VALUES ($1) RETURNING id")
+        .bind(format!("m4_owner_{tag}"))
+        .fetch_one(&fx.pool)
+        .await
+        .expect("种归属业务员用户");
+    let owner_identity: i64 = sqlx::query_scalar(
+        "INSERT INTO identities (user_id, kind, code) VALUES ($1, 'salesperson', $2) RETURNING id",
+    )
+    .bind(owner_user)
+    .bind(format!("M4OWN{tag}"))
+    .fetch_one(&fx.pool)
+    .await
+    .expect("种归属业务员身份");
+
+    // self 组：customer_scope=all + salesperson_scope=self（复现 PoC）。
+    let _self_identity = add_staff_scoped(
+        &fx.pool,
+        &tag,
+        "self",
+        vec!["after_sale.view".to_owned(), "after_sale.manage".to_owned()],
+        "self",
+        "all",
+    )
+    .await;
+    // 上面 helper 内部的登录缓存占位不参与断言；这里直接查询真实身份并登录。
+    let self_login = format!("m4_02_self_{tag}");
+    let self_token = staff_login(&fx.router, &self_login).await;
+    let self_identity: i64 = sqlx::query_scalar(
+        "SELECT sc.identity_id FROM staff_credentials sc WHERE sc.login_name = $1",
+    )
+    .bind(&self_login)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("读 self 员工身份");
+
+    sqlx::query("UPDATE customers SET salesperson_id = $1 WHERE id = $2")
+        .bind(owner_identity)
+        .bind(fx.customer_id)
+        .execute(&fx.pool)
+        .await
+        .expect("客户归属他人业务员");
+    let order_other = fx
+        .seed_order("so", "completed", Some(Utc::now()), fx.customer_id)
+        .await;
+    sqlx::query("UPDATE orders SET salesperson_id = $1 WHERE id = $2")
+        .bind(owner_identity)
+        .bind(order_other.order_id)
+        .execute(&fx.pool)
+        .await
+        .expect("订单快照归属他人业务员");
+
+    let create_body = |order_item_id: i64| {
+        json!({
+            "kind": "refund_only",
+            "reason": "范围回归",
+            "items": [{"order_item_id": order_item_id, "qty": 1, "refund_cent": 100}]
+        })
+    };
+    let acting = [("x-acting-customer-id", fx.customer_id.to_string())];
+
+    // 1) 跨业务员发起：customer_scope=all + salesperson_scope=self → 403。
+    let (status, body) = post_with_headers(
+        &fx.router,
+        &format!("/api/v1/orders/{}/after-sales", order_other.order_no),
+        &self_token,
+        &format!("scope-create-cross-{tag}"),
+        create_body(order_other.order_item_id),
+        &acting,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::FORBIDDEN,
+        "跨业务员代客发起应 403：{body}"
+    );
+
+    // 2) 跨业务员详情/审核：客户归属与快照均他人 → 403。
+    let cross_row = fx
+        .seed_after_sale_row(
+            "scross",
+            order_other.order_id,
+            fx.customer_id,
+            "pending_review",
+        )
+        .await;
+    let (status, body) = get(
+        &fx.router,
+        &format!("/api/v1/after-sales/{cross_row}"),
+        &self_token,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::FORBIDDEN,
+        "跨业务员售后详情应 403：{body}"
+    );
+    let (status, body) = post(
+        &fx.router,
+        &format!("/api/v1/after-sales/{cross_row}/review"),
+        &self_token,
+        &format!("scope-review-cross-{tag}"),
+        json!({"decision": "approve"}),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::FORBIDDEN,
+        "跨业务员售后审核应 403：{body}"
+    );
+
+    // 3) 客户归属 self 但订单快照仍归属他人：发起/详情/审核均须 403（读取 order_salesperson_id）。
+    sqlx::query("UPDATE customers SET salesperson_id = $1 WHERE id = $2")
+        .bind(self_identity)
+        .bind(fx.customer_id)
+        .execute(&fx.pool)
+        .await
+        .expect("客户归属 self");
+    let (status, body) = post_with_headers(
+        &fx.router,
+        &format!("/api/v1/orders/{}/after-sales", order_other.order_no),
+        &self_token,
+        &format!("scope-create-snap-{tag}"),
+        create_body(order_other.order_item_id),
+        &acting,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::FORBIDDEN,
+        "订单快照归属他人时代客发起应 403：{body}"
+    );
+    let (status, body) = get(
+        &fx.router,
+        &format!("/api/v1/after-sales/{cross_row}"),
+        &self_token,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::FORBIDDEN,
+        "订单快照归属他人时售后详情应 403：{body}"
+    );
+    let (status, body) = post(
+        &fx.router,
+        &format!("/api/v1/after-sales/{cross_row}/review"),
+        &self_token,
+        &format!("scope-review-snap-{tag}"),
+        json!({"decision": "approve"}),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::FORBIDDEN,
+        "订单快照归属他人时售后审核应 403：{body}"
+    );
+
+    // 4) 正向本人：客户归属与订单快照均为 self → 发起 201、详情 200、审核 200。
+    sqlx::query("UPDATE orders SET salesperson_id = $1 WHERE id = $2")
+        .bind(self_identity)
+        .bind(order_other.order_id)
+        .execute(&fx.pool)
+        .await
+        .expect("订单快照归属 self");
+    let (status, created) = post_with_headers(
+        &fx.router,
+        &format!("/api/v1/orders/{}/after-sales", order_other.order_no),
+        &self_token,
+        &format!("scope-create-self-{tag}"),
+        create_body(order_other.order_item_id),
+        &acting,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "本人范围发起应 201：{created}");
+    let self_after_sale_no = created["after_sale_no"].as_str().expect("单号").to_owned();
+    let (status, detail) = get(
+        &fx.router,
+        &format!("/api/v1/after-sales/{self_after_sale_no}"),
+        &self_token,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "本人范围详情应 200：{detail}");
+    let (status, reviewed) = post(
+        &fx.router,
+        &format!("/api/v1/after-sales/{self_after_sale_no}/review"),
+        &self_token,
+        &format!("scope-review-self-{tag}"),
+        json!({"decision": "approve"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "本人范围审核应 200：{reviewed}");
+
+    // 5) 正向 all：salesperson_scope=all + customer_scope=all 可代客发起/详情/审核他人快照订单。
+    sqlx::query("UPDATE customers SET salesperson_id = $1 WHERE id = $2")
+        .bind(owner_identity)
+        .bind(fx.customer_id)
+        .execute(&fx.pool)
+        .await
+        .expect("客户归属 owner");
+    let order_all = fx
+        .seed_order("sa", "completed", Some(Utc::now()), fx.customer_id)
+        .await;
+    sqlx::query("UPDATE orders SET salesperson_id = $1 WHERE id = $2")
+        .bind(owner_identity)
+        .bind(order_all.order_id)
+        .execute(&fx.pool)
+        .await
+        .expect("订单快照归属 owner");
+    let (status, created) = post_with_headers(
+        &fx.router,
+        &format!("/api/v1/orders/{}/after-sales", order_all.order_no),
+        &fx.staff,
+        &format!("scope-create-all-{tag}"),
+        create_body(order_all.order_item_id),
+        &acting,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::CREATED,
+        "all 范围代客发起应 201：{created}"
+    );
+    let all_after_sale_no = created["after_sale_no"].as_str().expect("单号").to_owned();
+    let (status, detail) = get(
+        &fx.router,
+        &format!("/api/v1/after-sales/{all_after_sale_no}"),
+        &fx.staff,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "all 范围详情应 200：{detail}");
+    let (status, reviewed) = post(
+        &fx.router,
+        &format!("/api/v1/after-sales/{all_after_sale_no}/review"),
+        &fx.staff,
+        &format!("scope-review-all-{tag}"),
+        json!({"decision": "approve"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "all 范围审核应 200：{reviewed}");
+}

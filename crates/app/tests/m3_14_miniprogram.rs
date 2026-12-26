@@ -2917,3 +2917,150 @@ async fn mp_b3_acting_customer_header_scope_invoice_and_cancel() {
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{no_edit}");
 }
+
+/// 第三轮安全返工：支付三接口只允许客户本人（登录身份 customer 且档案归属本人），
+/// 员工（含零权限 customer_scope=all 与有权限员工）加代客头不得查单/查单入账/建支付单。
+#[tokio::test]
+#[ignore]
+async fn mp_b3_payment_acting_header_denied_and_customer_self() {
+    let tag = format!("mb3p{}", run_suffix());
+    let fx = fixture(&tag).await;
+    let order = fx.seed_order("pay", "pending_payment", "online", 0).await;
+    let payment_no = format!("ZF{tag}pay");
+    let out_trade_no = format!("B2B{payment_no}");
+    sqlx::query(
+        "INSERT INTO payments (payment_no, order_id, channel, amount_cent, status, out_trade_no)
+         VALUES ($1, $2, 'wechat', 48000, 'pending', $3)",
+    )
+    .bind(&payment_no)
+    .bind(order.order_id)
+    .bind(&out_trade_no)
+    .execute(&fx.pool)
+    .await
+    .expect("种支付单");
+
+    // 零权限员工：customer_scope=all + salesperson_scope=all（复现 PoC 前置）。
+    let (_zero_user, _zero_identity, zero_token) =
+        seed_salesperson(&fx.pool, &tag, "zeroall", fx.warehouse_id, &[]).await;
+    sqlx::query(
+        "UPDATE permission_groups
+            SET customer_scope = 'all', salesperson_scope = 'all', all_warehouses = true
+          WHERE name = $1",
+    )
+    .bind(format!("M14PG-{tag}-zeroall"))
+    .execute(&fx.pool)
+    .await
+    .expect("零权限员工设全范围");
+    // 有权限员工：持有订单权限，但支付契约仅客户本人，带代客头仍须 403。
+    let (_priv_user, _priv_identity, priv_token) = seed_salesperson(
+        &fx.pool,
+        &tag,
+        "privall",
+        fx.warehouse_id,
+        &["order.view", "order.edit"],
+    )
+    .await;
+    sqlx::query(
+        "UPDATE permission_groups
+            SET customer_scope = 'all', salesperson_scope = 'all', all_warehouses = true
+          WHERE name = $1",
+    )
+    .bind(format!("M14PG-{tag}-privall"))
+    .execute(&fx.pool)
+    .await
+    .expect("有权限员工设全范围");
+
+    let get_uri = format!("/api/v1/payments/{payment_no}");
+    let sync_uri = format!("/api/v1/payments/{payment_no}/sync");
+    let create_uri = format!("/api/v1/orders/{}/payments", order.order_no);
+    for (label, token) in [("zeroall", &zero_token), ("privall", &priv_token)] {
+        // GET 支付单：不得 200，且不泄露支付单字段。
+        let (status, body) = get_acting(&fx.router, &get_uri, token, fx.customer_id).await;
+        assert_eq!(
+            status,
+            StatusCode::FORBIDDEN,
+            "{label} 代客头查支付单必须 403：{body}"
+        );
+        assert_eq!(body["code"], "FORBIDDEN", "{label}: {body}");
+        assert!(
+            body.get("payment_no").is_none(),
+            "{label} 不得泄露支付单：{body}"
+        );
+
+        // 不带代客头同样 403（员工不是客户本人）。
+        let (status, no_header) = get(&fx.router, &get_uri, token).await;
+        assert_eq!(
+            status,
+            StatusCode::FORBIDDEN,
+            "{label} 无代客头查支付单必须 403：{no_header}"
+        );
+
+        // sync：不得触发渠道查单/入账。
+        let (status, body) = post_acting_with_key(
+            &fx.router,
+            &sync_uri,
+            token,
+            fx.customer_id,
+            &format!("mp3-pay-sync-{label}-{tag}"),
+            json!({}),
+        )
+        .await;
+        assert_eq!(
+            status,
+            StatusCode::FORBIDDEN,
+            "{label} 代客头主动查单必须 403：{body}"
+        );
+
+        // create：不得建支付单、不得占幂等。
+        let key = format!("mp3-pay-create-{label}-{tag}");
+        let (status, body) = post_acting_with_key(
+            &fx.router,
+            &create_uri,
+            token,
+            fx.customer_id,
+            &key,
+            json!({}),
+        )
+        .await;
+        assert_eq!(
+            status,
+            StatusCode::FORBIDDEN,
+            "{label} 代客头发起支付必须 403：{body}"
+        );
+        let idem: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM idempotency_keys WHERE scope = 'payment.create' AND key = $1",
+        )
+        .bind(&key)
+        .fetch_one(&fx.pool)
+        .await
+        .expect("统计支付幂等键");
+        assert_eq!(idem, 0, "{label} 越权发起支付不得占幂等");
+    }
+
+    // 支付单状态未变且无渠道通知/新支付单。
+    let payment_rows: i64 = sqlx::query_scalar("SELECT count(*) FROM payments WHERE order_id = $1")
+        .bind(order.order_id)
+        .fetch_one(&fx.pool)
+        .await
+        .expect("统计支付单");
+    assert_eq!(payment_rows, 1, "越权请求不得新建支付单");
+    let status_value: String =
+        sqlx::query_scalar("SELECT status FROM payments WHERE payment_no = $1")
+            .bind(&payment_no)
+            .fetch_one(&fx.pool)
+            .await
+            .expect("读支付单状态");
+    assert_eq!(status_value, "pending", "越权 sync 不得推进支付单状态");
+    let notifications: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM payment_notifications WHERE out_trade_no = $1")
+            .bind(&out_trade_no)
+            .fetch_one(&fx.pool)
+            .await
+            .expect("统计渠道通知");
+    assert_eq!(notifications, 0, "越权 sync 不得写入渠道通知/入账记录");
+
+    // 正向：客户本人可查自己的支付单。
+    let (status, self_body) = get(&fx.router, &get_uri, &fx.customer_token).await;
+    assert_eq!(status, StatusCode::OK, "客户本人查支付单失败：{self_body}");
+    assert_eq!(self_body["payment_no"], payment_no.as_str());
+}

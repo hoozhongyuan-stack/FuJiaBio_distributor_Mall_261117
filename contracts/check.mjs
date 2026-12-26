@@ -2340,12 +2340,18 @@ for (const path of M5_05_PATHS) {
       node.forEach((item) => collectPropertyNames(item, out, seen))
       return out
     }
-    // 解析本地 `$ref`（带 visited 防环），避免 `$ref` 指向成本 schema 时漏检。
+    // 解析本地 `$ref`（带 visited 防环）；只允许纯 schema 名，子路径/悬空一律报错。
     if (typeof node.$ref === 'string') {
       const match = node.$ref.match(/^#\/components\/schemas\/([A-Za-z0-9_]+)$/)
-      if (match) {
+      if (!match) {
+        check(false, `MP-B3 仅允许本地纯 schema 名 $ref，禁止子路径/外部引用：${node.$ref}`)
+      } else {
         const target = doc?.components?.schemas?.[match[1]]
-        if (target) collectPropertyNames(target, out, seen)
+        if (!target) {
+          check(false, `MP-B3 $ref 指向不存在的 schema：${node.$ref}`)
+        } else {
+          collectPropertyNames(target, out, seen)
+        }
       }
     }
     if (node.properties && typeof node.properties === 'object') {
@@ -2364,11 +2370,28 @@ for (const path of M5_05_PATHS) {
   }
   const forbiddenCostFields = [
     'estimated_delivery_fee_cent',
+    'estimated_delivery_fee',
+    'estimated_cost',
+    'estimated_cost_cent',
+    'cost_price',
     'cost_price_cent',
+    'delivery_fee',
     'delivery_fee_cent',
+    'delivery_cost',
+    'delivery_cost_cent',
+    'line_delivery_fee',
     'line_delivery_fee_cent',
+    'line_delivery_cost',
+    'line_delivery_cost_cent',
+    'unit_delivery_fee',
+    'unit_delivery_fee_cent',
+    'unit_delivery_cost',
+    'unit_delivery_cost_cent',
     'unit_cost',
+    'unit_cost_cent',
     'cost_amount',
+    'courier_cost',
+    'courier_cost_cent',
     'gross_profit',
     'gross_profit_cent',
     'margin',
@@ -2380,6 +2403,43 @@ for (const path of M5_05_PATHS) {
     const names = collectPropertyNames(schema)
     for (const field of forbiddenCostFields) {
       check(!names.has(field), `MP-B3 ${label} 不得出现成本/配送费字段 ${field}`)
+    }
+  }
+  // 闭集/受审 schema 的 $ref 策略：禁止子路径与悬空引用；禁止在同级对象上并挂 $ref
+  // （否则精确键集只检查本地 properties，可由 $ref 目标偷偷注入成本字段）。
+  const assertRefsStrictAndClosed = (node, label, seen = new Set(), path = label) => {
+    if (!node || typeof node !== 'object' || seen.has(node)) return
+    seen.add(node)
+    if (Array.isArray(node)) {
+      node.forEach((item, index) =>
+        assertRefsStrictAndClosed(item, label, seen, `${path}[${index}]`),
+      )
+      return
+    }
+    if (typeof node.$ref === 'string') {
+      const match = node.$ref.match(/^#\/components\/schemas\/([A-Za-z0-9_]+)$/)
+      if (!match) {
+        check(false, `MP-B3 ${path} 禁止子路径/外部 $ref：${node.$ref}`)
+      } else {
+        const target = doc?.components?.schemas?.[match[1]]
+        if (!target) {
+          check(false, `MP-B3 ${path} $ref 指向不存在的 schema：${node.$ref}`)
+        }
+        const siblings = Object.keys(node).filter(
+          (key) => !['$ref', 'description', 'title'].includes(key),
+        )
+        if (siblings.length > 0) {
+          check(
+            false,
+            `MP-B3 ${path} 闭集对象禁止同级 $ref（同级键：${siblings.join(',')}），防止绕过精确键集`,
+          )
+        }
+      }
+    }
+    for (const [key, value] of Object.entries(node)) {
+      if (value && typeof value === 'object') {
+        assertRefsStrictAndClosed(value, label, seen, `${path}.${key}`)
+      }
     }
   }
 
@@ -2721,9 +2781,12 @@ for (const path of M5_05_PATHS) {
   )
   assertNoCostFields(feesProps?.items, 'delivery-fees.items[]')
   assertNoCostFields(feesProps?.pending_items, 'delivery-fees.pending_items[]')
+  assertRefsStrictAndClosed(feesSchema, 'delivery-fees')
 
   // B-16：任务详情顶层与 items[] 精确闭集（不含行级费用/成本）+ history。
   const courierDetail = doc?.components?.schemas?.CourierTaskDetail
+  assertRefsStrictAndClosed(courierDetail, 'CourierTaskDetail')
+  assertRefsStrictAndClosed(poolSchema, 'PoolTaskDetail')
   check(
     courierDetail?.additionalProperties === false,
     'MP-B3 CourierTaskDetail 必须声明 additionalProperties: false',
@@ -2763,6 +2826,7 @@ for (const path of M5_05_PATHS) {
     'transfer_candidates',
   ]
   expectExactProps('CourierTaskDetail', courierDetailFields)
+  expectExactRequired(courierDetail, courierDetailFields, 'CourierTaskDetail')
   const displayItemFields = [
     'order_item_id',
     'product_name',
@@ -2798,9 +2862,119 @@ for (const path of M5_05_PATHS) {
   for (const [field, expected] of Object.entries(displayItemTypes)) {
     expectTypes(poolItems?.properties?.[field], expected, `PoolTaskDetail.items[].${field}`)
   }
+  const historySchema = courierDetail?.properties?.history
   check(
     schemaProperties('CourierTaskDetail').has('history'),
     'MP-B3 CourierTaskDetail 缺少 history 状态变更历史（B-16）',
+  )
+  const historyItemSchema = historySchema?.items
+  const historyItemFields = ['at', 'event', 'result', 'operator']
+  check(
+    historyItemSchema?.additionalProperties === false,
+    'MP-B3 CourierTaskDetail.history[] 必须声明 additionalProperties: false',
+  )
+  expectExactRequired(historyItemSchema, historyItemFields, 'CourierTaskDetail.history[]')
+  check(
+    sameSet(Object.keys(historyItemSchema?.properties ?? {}), historyItemFields),
+    'MP-B3 CourierTaskDetail.history[] 必须精确为 at/event/result/operator',
+  )
+  expectTypes(historyItemSchema?.properties?.at, 'string', 'CourierTaskDetail.history[].at')
+  expectTypes(historyItemSchema?.properties?.event, 'string', 'CourierTaskDetail.history[].event')
+  expectTypes(historyItemSchema?.properties?.result, 'string', 'CourierTaskDetail.history[].result')
+  expectTypes(
+    historyItemSchema?.properties?.operator,
+    ['string', 'null'],
+    'CourierTaskDetail.history[].operator',
+  )
+
+  const transferItemSchema = courierDetail?.properties?.transfers?.items
+  const transferItemFields = [
+    'request_id',
+    'task_no',
+    'from_courier_id',
+    'to_courier_id',
+    'initiated_by',
+    'status',
+    'reason',
+    'created_at',
+    'decided_at',
+  ]
+  check(
+    transferItemSchema?.additionalProperties === false,
+    'MP-B3 CourierTaskDetail.transfers[] 必须声明 additionalProperties: false',
+  )
+  expectExactRequired(transferItemSchema, transferItemFields, 'CourierTaskDetail.transfers[]')
+  check(
+    sameSet(Object.keys(transferItemSchema?.properties ?? {}), transferItemFields),
+    'MP-B3 CourierTaskDetail.transfers[] 必须精确为 9 个字段',
+  )
+
+  const signSchema = courierDetail?.properties?.sign
+  const signFields = [
+    'signer_name',
+    'courier_id',
+    'pay_channel',
+    'actual_collected_cent',
+    'proof_file_id',
+    'signed_at',
+    'items',
+    'recovery_items',
+  ]
+  check(
+    signSchema?.additionalProperties === false,
+    'MP-B3 CourierTaskDetail.sign 必须声明 additionalProperties: false',
+  )
+  expectExactRequired(signSchema, signFields, 'CourierTaskDetail.sign')
+  check(
+    sameSet(Object.keys(signSchema?.properties ?? {}), signFields),
+    'MP-B3 CourierTaskDetail.sign 必须精确为 8 个字段',
+  )
+  const signItemSchema = signSchema?.properties?.items?.items
+  const signItemFields = ['order_item_id', 'qty_received']
+  check(
+    signItemSchema?.additionalProperties === false,
+    'MP-B3 CourierTaskDetail.sign.items[] 必须声明 additionalProperties: false',
+  )
+  expectExactRequired(signItemSchema, signItemFields, 'CourierTaskDetail.sign.items[]')
+  check(
+    sameSet(Object.keys(signItemSchema?.properties ?? {}), signItemFields),
+    'MP-B3 CourierTaskDetail.sign.items[] 必须精确为 order_item_id/qty_received',
+  )
+  const recoveryItemSchema = signSchema?.properties?.recovery_items?.items
+  const recoveryItemFields = [
+    'recovery_product_id',
+    'product_name',
+    'unit_price_cent',
+    'qty',
+    'amount_cent',
+  ]
+  check(
+    recoveryItemSchema?.additionalProperties === false,
+    'MP-B3 CourierTaskDetail.sign.recovery_items[] 必须声明 additionalProperties: false',
+  )
+  expectExactRequired(
+    recoveryItemSchema,
+    recoveryItemFields,
+    'CourierTaskDetail.sign.recovery_items[]',
+  )
+  check(
+    sameSet(Object.keys(recoveryItemSchema?.properties ?? {}), recoveryItemFields),
+    'MP-B3 CourierTaskDetail.sign.recovery_items[] 必须精确为 5 个字段',
+  )
+  const candidateItemSchema = courierDetail?.properties?.transfer_candidates?.items
+  const candidateItemFields = ['courier_id', 'name']
+  check(
+    candidateItemSchema?.additionalProperties === false,
+    'MP-B3 CourierTaskDetail.transfer_candidates[] 必须声明 additionalProperties: false',
+  )
+  expectExactRequired(
+    candidateItemSchema,
+    candidateItemFields,
+    'CourierTaskDetail.transfer_candidates[]',
+  )
+  check(
+    sameSet(Object.keys(candidateItemSchema?.properties ?? {}), candidateItemFields),
+    'MP-B3 CourierTaskDetail.transfer_candidates[] 必须精确为 courier_id/name',
   )
   assertNoCostFields(courierDetail, 'CourierTaskDetail')
   assertNoCostFields(poolSchema?.properties?.items, 'PoolTaskDetail.items[]')
@@ -2836,6 +3010,35 @@ for (const path of M5_05_PATHS) {
       ),
     'MP-B3 订单导出契约必须写明 salesperson_scope 与订单快照范围口径',
   )
+  // 支付/报价详情：仅客户本人，员工与代客头不生效（第三轮安全复核）。
+  const paymentDesc = [
+    String(doc?.paths?.['/orders/{order_no}/payments']?.post?.description ?? ''),
+    String(doc?.paths?.['/payments/{payment_no}']?.get?.description ?? ''),
+    String(doc?.paths?.['/payments/{payment_no}/sync']?.post?.description ?? ''),
+  ]
+  for (const [index, desc] of paymentDesc.entries()) {
+    check(
+      desc.includes('customer') && desc.includes('X-Acting-Customer-Id') && desc.includes('403'),
+      `MP-B3 支付接口[${index}]契约必须写明仅客户本人、代客头不生效与 403`,
+    )
+  }
+  check(
+    String(doc?.paths?.['/quotes/{quote_id}']?.get?.description ?? '').includes(
+      'X-Acting-Customer-Id',
+    ) &&
+      String(doc?.paths?.['/quotes/{quote_id}']?.get?.description ?? '').includes('customer'),
+    'MP-B3 报价详情契约必须写明仅客户本人、代客头不生效',
+  )
+  for (const path of ['/orders', '/admin/orders']) {
+    const params = doc?.paths?.[path]?.get?.parameters ?? []
+    for (const name of ['page', 'page_size']) {
+      const param = params.find((item) => item?.name === name)
+      check(
+        String(param?.description ?? '').includes('越界夹紧'),
+        `MP-B3 ${path} ${name} 契约必须写明越界夹紧口径`,
+      )
+    }
+  }
 
   for (const marker of [
     'B-01',

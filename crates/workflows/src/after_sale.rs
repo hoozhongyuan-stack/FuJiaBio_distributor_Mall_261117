@@ -22,7 +22,7 @@ use b2b_modules::{
     OutboundFacade, PlatformFacade, RefundExecutionFacade, SessionView, TradeFacade,
     after_sale_allowed_actions, after_sale_json,
 };
-use chrono::{DateTime, Duration, Months, Utc};
+use chrono::{Duration, Months};
 use rust_decimal::Decimal;
 use serde_json::{Value, json};
 
@@ -278,12 +278,14 @@ impl AfterSaleWorkflow {
                 return Err(AppError::Forbidden);
             }
             if is_staff {
-                // P2-1：后台代客发起与详情/审核同口径校验仓库/客户归属/近 N 月。
-                ensure_staff_scope(
+                // P2-1：后台代客发起与详情/审核同口径，统一走共享四维范围
+                // （仓库 / customer_scope / salesperson_scope 含订单快照 / 近 N 月）。
+                crate::order::ensure_staff_scope(
                     session,
                     "after_sale.manage",
                     order.warehouse_id.get(),
                     order.customer_salesperson_id,
+                    order.salesperson_id,
                     order.placed_at,
                     now,
                 )?;
@@ -546,11 +548,12 @@ impl AfterSaleWorkflow {
                     return Err(AppError::Forbidden);
                 }
             } else {
-                ensure_staff_scope(
+                crate::order::ensure_staff_scope(
                     session,
                     "after_sale.view",
                     record.scope_warehouse_id,
                     record.customer_salesperson_id,
+                    record.order_salesperson_id,
                     record.order_placed_at,
                     now,
                 )?;
@@ -829,11 +832,12 @@ impl AfterSaleWorkflow {
                 .lock_order_by_no(&mut *tx, &found.order_no)
                 .await?
                 .ok_or(AppError::NotFound)?;
-            ensure_staff_scope(
+            crate::order::ensure_staff_scope(
                 session,
                 "after_sale.manage",
                 order.warehouse_id.get(),
                 order.customer_salesperson_id,
+                order.salesperson_id,
                 order.placed_at,
                 now,
             )?;
@@ -1418,36 +1422,6 @@ fn ensure_staff_permission(session: &SessionView, permission: &str) -> Result<()
         || !session.group.has_permission(permission)
     {
         return Err(AppError::Forbidden);
-    }
-    Ok(())
-}
-
-fn ensure_staff_scope(
-    session: &SessionView,
-    permission: &str,
-    warehouse_id: i64,
-    customer_salesperson_id: Option<IdentityId>,
-    order_placed_at: DateTime<Utc>,
-    now: DateTime<Utc>,
-) -> Result<(), AppError> {
-    ensure_staff_permission(session, permission)?;
-    let data = &session.group.data;
-    if !data.all_warehouses && !data.warehouse_ids.contains(&warehouse_id) {
-        return Err(AppError::Forbidden);
-    }
-    if data.customer_scope == CustomerScope::Own
-        && customer_salesperson_id != Some(session.session.identity_id)
-    {
-        return Err(AppError::Forbidden);
-    }
-    if let Some(months) = data.months_limit {
-        let limit = u32::try_from(months).unwrap_or(u32::MAX);
-        let earliest = now
-            .checked_sub_months(Months::new(limit))
-            .ok_or(AppError::Forbidden)?;
-        if order_placed_at < earliest {
-            return Err(AppError::Forbidden);
-        }
     }
     Ok(())
 }

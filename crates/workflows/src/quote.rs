@@ -148,11 +148,11 @@ impl QuoteWorkflow {
         finish(tx, result).await
     }
 
-    /// 查询报价：仅本人/本代客客户可见；过期与已消费按 409 处理。
+    /// 查询报价：仅客户本人可见（登录身份为 customer 且档案归属本人，忽略代客头）；
+    /// 员工/业务员（含带代客头）一律 403；过期与已消费按 409 处理。
     pub async fn get(
         &self,
         session: Option<&SessionView>,
-        acting_customer_id: Option<CustomerId>,
         quote_id: QuoteId,
     ) -> Result<QuoteView, AppError> {
         let mut tx = self.uow.begin().await?;
@@ -160,11 +160,18 @@ impl QuoteWorkflow {
             let Some(session) = session else {
                 return Err(AppError::Forbidden);
             };
-            let viewer = self
-                .viewer
-                .resolve(&mut *tx, Some(session), acting_customer_id)
-                .await?;
-            let customer_id = viewer.customer_id().ok_or(AppError::CustomerDisabled)?;
+            if session.session.identity_kind != IdentityKind::Customer {
+                return Err(AppError::Forbidden);
+            }
+            let profile = self
+                .customer
+                .find_by_identity(&mut *tx, session.session.identity_id)
+                .await?
+                .ok_or(AppError::CustomerDisabled)?;
+            if !profile.status.can_purchase() {
+                return Err(AppError::CustomerDisabled);
+            }
+            let customer_id = profile.customer_id;
 
             let quote = self
                 .quotes

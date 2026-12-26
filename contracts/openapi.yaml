@@ -619,6 +619,9 @@ paths:
     get:
       tags: [quote]
       summary: 查询报价（含有效期）
+      description: |
+        仅客户本人可查：登录身份必须是 `customer` 且客户档案归属本人；员工/业务员
+        （含带 `X-Acting-Customer-Id` 代客头）一律 403，代客头不生效。
       parameters:
         - name: quote_id
           in: path
@@ -742,9 +745,11 @@ paths:
           schema: { type: integer, format: int64, minimum: 1 }
         - name: page
           in: query
+          description: 页码（越界夹紧：`page < 1` 按 1 处理，不返回 422）
           schema: { type: integer, minimum: 1, default: 1 }
         - name: page_size
           in: query
+          description: 每页条数（越界夹紧：`≤ 0` 按 20、`> 50` 按 50，不返回 422）
           schema: { type: integer, minimum: 1, maximum: 50, default: 20 }
         - $ref: '#/components/parameters/ActingCustomerId'
       responses:
@@ -785,6 +790,8 @@ paths:
         订单快照 `orders.salesperson_id`、近 N 月）。`Order.invoice` 摘要（税号/抬头/金额/发票号/附件）
         仅在客户本人或非本人路径具备 `invoice.manage` 时返回，否则为 `null`（含已开票记录场景）。
         代客头不改变本人判定；PC 后台订单详情未携带代客头，继续按员工路径回归。
+        口径：订单不存在返回 404；客户非本人或员工越范围（跨仓/客户归属/业务员/月份）返回 403
+        （`detail` 越范围不写 `access.denied`）。
       parameters:
         - $ref: '#/components/parameters/OrderNo'
       responses:
@@ -815,6 +822,7 @@ paths:
         `X-Acting-Customer-Id` 代客头）一律按非本人路径，需 `order.edit` + `ensure_staff_scope`
         （含 `salesperson_scope` 与订单快照归属），且响应中的 `Order.invoice` 摘要仅具备
         `invoice.manage` 时返回，否则为 `null`（含已开票记录场景）。
+        口径：订单不存在返回 404；客户非本人或员工越范围返回 403（`cancel` 越范围不写 `access.denied`）。
       parameters:
         - $ref: '#/components/parameters/OrderNo'
         - $ref: '#/components/parameters/IdempotencyKey'
@@ -1053,6 +1061,8 @@ paths:
         渠道超时/5xx 等结果未知时返回 200 且 `payment.status=unknown`；
         `unknown` 仅靠客户端 `POST /payments/{payment_no}/sync` 与渠道回调收敛，
         无自动查单 worker（监控告警为部署前置）。
+        **仅客户本人**：登录身份必须是 `customer` 且客户档案归属本人；员工/业务员（即使带
+        `X-Acting-Customer-Id` 代客头）一律 403，代客头在支付三接口不生效。
       parameters:
         - $ref: '#/components/parameters/OrderNo'
         - $ref: '#/components/parameters/IdempotencyKey'
@@ -1072,6 +1082,9 @@ paths:
     get:
       tags: [payment]
       summary: 查询支付单（含 `unknown` 状态）
+      description: |
+        仅客户本人可查：登录身份必须是 `customer` 且支付单所属订单客户为本人；
+        员工/业务员（含带 `X-Acting-Customer-Id` 代客头）一律 403，代客头不生效。
       parameters:
         - name: payment_no
           in: path
@@ -1089,6 +1102,9 @@ paths:
     post:
       tags: [payment]
       summary: 主动查单（结果未知时使用）
+      description: |
+        仅客户本人可触发渠道查单与到账入账：登录身份必须是 `customer` 且支付单所属订单客户为本人；
+        员工/业务员（含带 `X-Acting-Customer-Id` 代客头）一律 403，代客头不生效。
       parameters:
         - name: payment_no
           in: path
@@ -4485,9 +4501,11 @@ paths:
           schema: { type: boolean }
         - name: page
           in: query
+          description: 页码（越界夹紧：`page < 1` 按 1 处理，不返回 422）
           schema: { type: integer, minimum: 1, default: 1 }
         - name: page_size
           in: query
+          description: 每页条数（越界夹紧：`≤ 0` 按 20、`> 50` 按 50，不返回 422）
           schema: { type: integer, minimum: 1, maximum: 50, default: 20 }
       responses:
         '200':
@@ -14074,6 +14092,12 @@ components:
       type: object
       additionalProperties: false
       description: 配送员任务详情（M3-14）；不含成本与预估配送费，收件资料按 C17 不脱敏；字段为精确闭集
+      required: [task_no, order_no, status, warehouse_name, customer_company, receiver,
+                 receiver_phone, receiver_address, delivery_area, expected_slot, box_count,
+                 estimated_weight_kg, distance_km, eta_minutes, receivable_cent, courier_fee_cent,
+                 recovery_cent, collected_cent, courier_id, courier_name, courier_phone,
+                 abnormal_reason, version, grab_published_at, started_at, signed_at,
+                 allowed_actions, items, history, transfers, sign, transfer_candidates]
       properties:
         task_no: { type: string }
         order_no: { type: string }
@@ -14137,6 +14161,8 @@ components:
             delivery_assigned / delivery_started / signed / rejected，按时间倒序）。
           items:
             type: object
+            additionalProperties: false
+            required: [at, event, result, operator]
             properties:
               at: { type: string, format: date-time }
               event: { type: string }
@@ -14151,6 +14177,9 @@ components:
           description: 交接历史（转单申请按创建时间升序；无记录为空数组）
           items:
             type: object
+            additionalProperties: false
+            required: [request_id, task_no, from_courier_id, to_courier_id, initiated_by, status,
+                       reason, created_at, decided_at]
             properties:
               request_id: { type: integer, format: int64 }
               task_no: { type: string }
@@ -14164,6 +14193,9 @@ components:
         sign:
           type: object
           nullable: true
+          additionalProperties: false
+          required: [signer_name, courier_id, pay_channel, actual_collected_cent, proof_file_id,
+                     signed_at, items, recovery_items]
           description: 签收明细；未签收为 null
           properties:
             signer_name: { type: string }
@@ -14176,6 +14208,8 @@ components:
               type: array
               items:
                 type: object
+                additionalProperties: false
+                required: [order_item_id, qty_received]
                 properties:
                   order_item_id: { type: integer, format: int64 }
                   qty_received: { type: integer, format: int64 }
@@ -14183,6 +14217,8 @@ components:
               type: array
               items:
                 type: object
+                additionalProperties: false
+                required: [recovery_product_id, product_name, unit_price_cent, qty, amount_cent]
                 properties:
                   recovery_product_id: { type: integer, format: int64 }
                   product_name: { type: string }
@@ -14194,6 +14230,8 @@ components:
           description: 可转单对象（在用配送员，排除当前责任人；仅 id 与姓名，不含手机号）
           items:
             type: object
+            additionalProperties: false
+            required: [courier_id, name]
             properties:
               courier_id: { type: integer, format: int64 }
               name: { type: string }
