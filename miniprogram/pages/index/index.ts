@@ -1,8 +1,8 @@
 /**
  * 入口页：登录态展示 + 功能入口。
  *
- * 未登录给手机号直登（开发期后端 `/auth/mini/login`）；已登录按身份给出
- * 购物车 / 我的订单 / 我的券 / 我的售后，非客户身份额外给「代客下单」。
+ * 未登录给手机号直登（开发期后端 `/auth/mini/login`）；已登录首屏保留搜索、Banner、公告、
+ * 4 个主快捷入口与角色工作台卡；活动/消息/券/售后等入口统一归「我的」（C-22 / D7）。
  */
 
 import {
@@ -434,24 +434,8 @@ Page({
     wx.navigateTo({ url: '/pages/order/list/index' })
   },
 
-  goCoupons() {
-    wx.navigateTo({ url: '/pages/coupon/list/index' })
-  },
-
   goCouponCenter() {
     wx.navigateTo({ url: '/pages/coupon/center/index' })
-  },
-
-  goMarketing() {
-    wx.navigateTo({ url: '/pages/marketing/home/index' })
-  },
-
-  goNotifications() {
-    wx.navigateTo({ url: '/pages/notifications/index' })
-  },
-
-  goAfterSales() {
-    wx.navigateTo({ url: '/packages/aftersale/pages/home/index' })
   },
 
   goSalesman() {

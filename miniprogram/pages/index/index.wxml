@@ -20,7 +20,7 @@
     <view class="empty__action" bindtap="retryLoad">重新加载</view>
   </view>
 
-  <!-- 首屏骨架：按真实已登录首屏结构（身份卡 + 8 个 shortcuts 格位） -->
+  <!-- 首屏骨架：按真实已登录首屏结构（身份卡 + 4 个主快捷格位） -->
   <view
     class="skeleton-host {{skeletonState === 'loading' ? 'skeleton-host--loading' : ''}} {{skeletonState === 'exiting' ? 'skeleton-host--exiting' : ''}}"
     wx:elif="{{checking}}"
@@ -36,7 +36,7 @@
       </view>
     </view>
     <view class="shortcuts">
-      <view class="entry" wx:for="{{[1, 2, 3, 4, 5, 6, 7, 8]}}" wx:key="*this">
+      <view class="entry" wx:for="{{[1, 2, 3, 4]}}" wx:key="*this">
         <view class="skeleton skeleton--block sk-entry-icon"></view>
         <view class="entry-name entry-name-skeleton"><view class="skeleton sk-entry-name"></view></view>
       </view>
@@ -185,27 +185,9 @@
       </view>
     </view>
 
-    <!-- 二级入口：保留既有活动/消息/券/售后与角色工作台（C-02/C-03/C-05/C-01） -->
-    <view class="card secondary-entries">
+    <!-- 角色工作台入口卡（按身份显隐；其余功能入口统一归「我的」，C-22 / D7） -->
+    <view class="card secondary-entries" wx:if="{{isSalesman || canAssist || isCourier}}">
       <view class="row secondary-row">
-        <view class="secondary-entry" bindtap="goMarketing">
-          <view class="entry-icon">活</view>
-          <view class="entry-name">活动首页</view>
-        </view>
-        <view class="secondary-entry" bindtap="goNotifications">
-          <view class="entry-icon">信</view>
-          <view class="entry-name">消息中心</view>
-        </view>
-        <view class="secondary-entry" bindtap="goCoupons">
-          <view class="entry-icon">券</view>
-          <view class="entry-name">我的券</view>
-        </view>
-        <view class="secondary-entry" bindtap="goAfterSales">
-          <view class="entry-icon">售</view>
-          <view class="entry-name">我的售后</view>
-        </view>
-      </view>
-      <view class="row secondary-row" wx:if="{{isSalesman || canAssist || isCourier}}">
         <view class="secondary-entry" wx:if="{{isSalesman}}" bindtap="goSalesman">
           <view class="entry-icon">业</view>
           <view class="entry-name">业务员工作台</view>

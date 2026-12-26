@@ -1,6 +1,7 @@
 /**
- * 我的（MP-P06 / W-06）：客户档案头部 + 我的订单快捷 + 业务/配送工作台入口 +
- * 券/地址/发票/售后入口 + 客服中心（`GET /shop-info` 公开配置）+ 协议预览（MP-M10）+ 退出登录。
+ * 我的（MP-P06 / W-06）：客户档案头部 + 我的订单快捷 + 单一功能区列表
+ * （券/地址/发票/售后/活动首页/消息中心/客服/协议）+ 客服中心（`GET /shop-info` 公开配置）
+ * + 协议预览（MP-M10）+ 退出登录。
  *
  * 状态：
  * - 未登录：E4 引导（立即登录）；
@@ -279,6 +280,14 @@ Page({
     wx.navigateTo({ url: '/packages/aftersale/pages/home/index' })
   },
 
+  goMarketing() {
+    wx.navigateTo({ url: '/pages/marketing/home/index' })
+  },
+
+  goNotifications() {
+    wx.navigateTo({ url: '/pages/notifications/index' })
+  },
+
   goInvoice() {
     wx.navigateTo({ url: '/pages/invoice/list/index' })
   },
@@ -406,10 +415,6 @@ Page({
 
   goDelivery() {
     wx.navigateTo({ url: '/packages/delivery/pages/home/index' })
-  },
-
-  goCategory() {
-    wx.switchTab({ url: '/pages/category/index' })
   },
 
   onLogout() {
