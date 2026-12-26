@@ -22,7 +22,7 @@
   border-radius: var(--radius-input);
 }
 
-/* V2-B-06：product_grid 商品卡（对齐首页热销卡，token-only） */
+/* V2-B-06：product_grid 商品卡（对齐首页热销卡，token-only；窄屏最多 2 列 + 1:1 封面） */
 .product-grid {
   display: grid;
   gap: 16rpx;
@@ -36,11 +36,22 @@
   box-sizing: border-box;
 }
 
-.product-cover {
+/* 1:1 固定画幅：列数降级后卡片变窄也不出现细长极端裁切 */
+.product-cover-wrap {
+  position: relative;
   width: 100%;
-  height: 200rpx;
+  padding-top: 100%;
   border-radius: var(--radius-input);
+  overflow: hidden;
   background: var(--color-bg-card);
+}
+
+.product-cover {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 100%;
 }
 
 .product-cover--empty {
@@ -76,12 +87,17 @@
   gap: 8rpx;
 }
 
+/* 价格强制单行：空间不足省略而不折行挤压加购钮 */
 .product-price {
+  flex: 1;
   min-width: 0;
   font-size: var(--font-body-strong-size);
   line-height: var(--font-body-strong-line-height);
   font-weight: var(--font-weight-semibold);
   color: var(--color-text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .product-add {

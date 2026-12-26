@@ -191,6 +191,11 @@ Page({
     if (!Number.isInteger(id) || id <= 0 || this.data.addingProductId !== 0) return
     const product = this.findGridProduct(id)
     if (product === undefined) return
+    if (!product.price_visible) {
+      // 无看价权限（待审核/驳回/停用）：加购钮置灰，不做加购请求。
+      wx.showToast({ title: '审核通过后可查看采购价', icon: 'none' })
+      return
+    }
     if (!product.can_add_to_cart || product.sku_unit_id === null) {
       wx.showToast({ title: '该商品暂不可加购', icon: 'none' })
       return

@@ -75,6 +75,8 @@ export interface ProductGridCard {
   spec_text: string
   unit_name: string
   price_text: string
+  /** 当前客户是否可见价格；不可见时加购按钮置灰（审核通过后可用）。 */
+  price_visible: boolean
   /** `/products` 返回的公开封面 file_id 字符串（无图为 null）；页面换链后写入 `cover_path`。 */
   cover_url: string | null
   cover_path: string
@@ -183,6 +185,8 @@ function positiveInt(value: unknown): number | null {
 
 const PRODUCT_GRID_IDS_MAX = 100
 const PRODUCT_GRID_IMAGE_CONCURRENCY = 6
+/** 已登录但无看价权限（待审核/驳回/停用）的价格位文案；未登录 E4 才使用「登录查看」。 */
+export const PRODUCT_GRID_PRICE_HIDDEN_TEXT = '审核通过后查看'
 
 /** `product_grid.ref_ids` 防御性整理：正整数、去重保序、上限 100（与 `/products?ids=` 契约一致）。 */
 function normalizeProductIds(value: unknown): number[] {
@@ -195,6 +199,14 @@ function normalizeProductIds(value: unknown): number[] {
     if (ids.length >= PRODUCT_GRID_IDS_MAX) break
   }
   return ids
+}
+
+/**
+ * 手机窄屏列数兜底：仅显式 1 列保留，其余（2 列、3–6 列、越界/缺失）统一按 2 列渲染。
+ * 3–6 列在手机宽度下单卡可用宽度不足，会导致价格折行/挤压与封面极端裁切（设计评审阻断）。
+ */
+function normalizeGridColumns(value: unknown): number {
+  return positiveInt(value) === 1 ? 1 : 2
 }
 
 /** 已发布微页面组件 → 纯文本渲染块（按 sort_no 升序；仅接受闭集组件类型）。 */
@@ -262,7 +274,6 @@ export function buildRenderBlocks(components: PublishedComponent[]): RenderBlock
         })
         break
       case 'product_grid': {
-        const columns = positiveInt(config.columns)
         blocks.push({
           key: `product_grid-${component.sort_no}`,
           component_type: 'product_grid',
@@ -270,7 +281,7 @@ export function buildRenderBlocks(components: PublishedComponent[]): RenderBlock
           title,
           text: '',
           image_file_ids: [],
-          columns: columns !== null && columns <= 6 ? columns : null,
+          columns: normalizeGridColumns(config.columns),
           link,
           product_ids: normalizeProductIds(component.ref_ids),
           products: [],
@@ -344,12 +355,15 @@ export async function hydrateBlockImages(
 function toProductGridCard(item: ProductSummary): ProductGridCard {
   const skuUnitId = positiveInt(item.sku_unit_id)
   const minOrderQty = positiveInt(item.min_order_qty)
+  const priceRange = item.price_range_cent
+  const priceVisible = priceRange !== undefined && priceRange !== null
   return {
     product_id: item.product_id,
     name: item.name,
     spec_text: item.spec_text === undefined || item.spec_text === null ? '' : item.spec_text,
     unit_name: item.unit_name === undefined || item.unit_name === null ? '' : item.unit_name,
-    price_text: productSummaryPriceText(item),
+    price_text: priceVisible ? productSummaryPriceText(item) : PRODUCT_GRID_PRICE_HIDDEN_TEXT,
+    price_visible: priceVisible,
     cover_url: item.cover_url === undefined ? null : item.cover_url,
     cover_path: '',
     sku_unit_id: skuUnitId,

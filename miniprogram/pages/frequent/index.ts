@@ -2,7 +2,8 @@
  * 常购清单（MP-P10 / V2-B-05）：接 `GET /customers/me/frequent-products`。
  *
  * 数据口径（契约）：客户本人近 365 天有效订单按 `sku_unit_id` 去重聚合，仅返回当前可售项；
- * `last_unit_price_cent=null`（客户价格不可见）时价格位显示「登录查看」，不冒充 0。
+ * `last_unit_price_cent=null`（已登录但无看价权限：待审核/驳回/停用）时价格位显示
+ * 「审核通过后查看」（未登录 E4 的「登录查看」口径仅用于游客价格位），不冒充 0。
  * 分页：page/page_size（默认 10 条，后端上限 50），上拉加载更多；骨架/E1/E3/E4/E6/E7 齐备。
  */
 
@@ -26,6 +27,8 @@ import { setCartBadge } from '../../utils/tabbar'
 const PAGE_SIZE = 10
 /** 公开封面换链并发上限（与分类页一致）。 */
 const IMAGE_CONCURRENCY = 6
+/** 已登录但无看价权限时的价格位文案（states-spec E4 仅未登录使用「登录查看」，E5/审核态用审核口径）。 */
+const PRICE_HIDDEN_TEXT = '审核通过后查看'
 
 interface FrequentRowView {
   product_id: number
@@ -54,7 +57,7 @@ function toRow(item: FrequentProduct, coverPath: string): FrequentRowView {
     spec_text: item.spec_text === undefined || item.spec_text === null ? '' : item.spec_text,
     unit_name: item.unit_name === undefined || item.unit_name === null ? '' : item.unit_name,
     cover_url: coverPath,
-    price_text: priceVisible ? `¥${fenToYuan(priceCent)}` : '登录查看',
+    price_text: priceVisible ? `¥${fenToYuan(priceCent)}` : PRICE_HIDDEN_TEXT,
     price_visible: priceVisible,
     min_order_qty: minOrderQty,
     order_count: item.order_count,
@@ -136,7 +139,7 @@ Page({
       this.setData({ skeletonState: 'done' })
     }
     const seq = this.data.reqSeq + 1
-    this.setData({
+    const patch: Record<string, unknown> = {
       reqSeq: seq,
       loading: true,
       guest: false,
@@ -146,7 +149,16 @@ Page({
       errorMessage: '',
       requestId: '',
       errorKind: '',
-    })
+      // 刷新/重试取消残留的加载更多态
+      loadingMore: false,
+    }
+    if (showSkeleton) {
+      // 首屏/失败重试复位分页游标，避免沿用上一次的 page/total/finished
+      patch.page = 1
+      patch.total = 0
+      patch.finished = true
+    }
+    this.setData(patch)
     try {
       const response = await fetchFrequentProducts({ page: 1, page_size: PAGE_SIZE })
       if (seq !== this.data.reqSeq) return
@@ -206,16 +218,21 @@ Page({
         this.setData({
           loading: false,
           loaded: false,
+          page: 1,
+          total: 0,
+          finished: true,
+          loadingMore: false,
           skeletonState: 'done',
           errorKind,
           errorMessage: view.message,
           requestId: view.request_id,
         })
       } else {
-        // 已有列表时静默刷新失败：保留内容 + 顶部提示条。
+        // 已有列表时静默刷新失败：保留内容与既有分页游标 + 顶部提示条。
         this.setData({
           loading: false,
           loaded: true,
+          loadingMore: false,
           errorKind,
           errorMessage: view.message,
           requestId: view.request_id,

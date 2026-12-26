@@ -81,19 +81,21 @@
             data-id="{{product.product_id}}"
             bindtap="onProductTap"
           >
-            <image
-              wx:if="{{product.cover_path}}"
-              class="product-cover"
-              src="{{product.cover_path}}"
-              mode="aspectFill"
-            />
-            <view wx:else class="product-cover product-cover--empty">商</view>
+            <view class="product-cover-wrap">
+              <image
+                wx:if="{{product.cover_path}}"
+                class="product-cover"
+                src="{{product.cover_path}}"
+                mode="aspectFill"
+              />
+              <view wx:else class="product-cover product-cover--empty">商</view>
+            </view>
             <view class="product-name">{{product.name}}</view>
             <view class="muted product-spec" wx:if="{{product.spec_text}}">{{product.spec_text}}</view>
             <view class="row product-foot">
               <view class="product-price num">{{product.price_text}}</view>
               <view
-                class="product-add {{addingProductId !== 0 ? 'product-add--disabled' : ''}}"
+                class="product-add {{!product.price_visible || addingProductId !== 0 ? 'product-add--disabled' : ''}}"
                 wx:if="{{product.can_add_to_cart}}"
                 data-id="{{product.product_id}}"
                 catchtap="onAddProduct"

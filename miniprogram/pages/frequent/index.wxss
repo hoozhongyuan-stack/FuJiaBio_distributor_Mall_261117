@@ -4,7 +4,12 @@
 
 .frequent-head {
   align-items: flex-end;
+  min-height: var(--layout-tap-target-min);
   margin-bottom: var(--space-2);
+}
+
+.frequent-head-main {
+  min-width: 0;
 }
 
 .frequent-title {
@@ -52,8 +57,10 @@
   font-weight: var(--font-weight-medium);
 }
 
+/* 名称固定 2 行高度：真实卡与骨架卡行高一致，骨架退场不产生位移（S04） */
 .frequent-name {
   margin-top: 12rpx;
+  height: calc(var(--font-body-line-height) + var(--font-body-line-height));
   font-size: var(--font-body-size);
   line-height: var(--font-body-line-height);
   font-weight: var(--font-body-strong-weight);
@@ -66,6 +73,8 @@
 
 .frequent-spec {
   margin-top: 4rpx;
+  height: var(--font-caption-line-height);
+  line-height: var(--font-caption-line-height);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -73,12 +82,17 @@
 
 .frequent-meta {
   margin-top: 4rpx;
-  font-size: var(--font-micro-size);
+  height: var(--font-micro-line-height);
   line-height: var(--font-micro-line-height);
+  font-size: var(--font-micro-size);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .frequent-foot {
   margin-top: 12rpx;
+  height: 56rpx;
   align-items: flex-end;
   gap: 8rpx;
 }
@@ -131,10 +145,44 @@
   word-break: break-all;
 }
 
-/* 骨架与真实商品卡同构 */
+/* 骨架与真实商品卡同构：页头/统计行/购物车入口 + 封面/两行名称/规格/两行统计/价格+加购钮 */
 .sk-line-wrap {
   display: flex;
   align-items: center;
+}
+
+.sk-title-wrap {
+  height: var(--font-section-title-line-height);
+  display: flex;
+  align-items: center;
+}
+
+.sk-title {
+  width: 160rpx;
+  height: 32rpx;
+}
+
+.sk-stat-wrap {
+  height: var(--font-caption-line-height);
+  display: flex;
+  align-items: center;
+}
+
+.sk-stat {
+  width: 280rpx;
+  height: 24rpx;
+}
+
+.sk-cart-wrap {
+  min-height: var(--layout-tap-target-min);
+  display: flex;
+  align-items: center;
+  padding-left: 16rpx;
+}
+
+.sk-cart {
+  width: 132rpx;
+  height: 24rpx;
 }
 
 .sk-cover {
@@ -143,18 +191,28 @@
 }
 
 .sk-name {
-  height: 42rpx;
   margin-top: 12rpx;
+  height: calc(var(--font-body-line-height) + var(--font-body-line-height));
+  display: flex;
+  flex-direction: column;
+  gap: var(--skeleton-text-gap);
 }
 
 .sk-name-bar {
   width: 76%;
   height: 28rpx;
+  flex: none;
+}
+
+.sk-name-bar--short {
+  width: 52%;
 }
 
 .sk-spec {
-  height: 34rpx;
   margin-top: 4rpx;
+  height: var(--font-caption-line-height);
+  display: flex;
+  align-items: center;
 }
 
 .sk-spec-bar {
@@ -162,12 +220,37 @@
   height: 24rpx;
 }
 
+.sk-meta {
+  margin-top: 4rpx;
+  height: var(--font-micro-line-height);
+  display: flex;
+  align-items: center;
+}
+
+.sk-meta-bar {
+  width: 72%;
+  height: 22rpx;
+}
+
+.sk-meta-bar--short {
+  width: 48%;
+}
+
 .sk-price {
-  height: 42rpx;
-  margin-top: 12rpx;
+  flex: 1;
+  min-width: 0;
+  height: 56rpx;
+  display: flex;
+  align-items: flex-end;
 }
 
 .sk-price-bar {
   width: 48%;
   height: 28rpx;
+}
+
+.sk-add {
+  width: 56rpx;
+  height: 56rpx;
+  flex: none;
 }

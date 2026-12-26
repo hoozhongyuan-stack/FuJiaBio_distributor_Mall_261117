@@ -1,11 +1,13 @@
 /**
  * V2-B-05 常购清单（MP-P10）与 V2-B-06 精选专题 product_grid（MP-P09）断言：
  * - API 映射：`GET /customers/me/frequent-products` 分页参数、`GET /products?ids=` 批量模式；
- * - 常购清单页面：游客零请求 E4、骨架/成功（价格可见/不可见「登录查看」）、E1 空态、
- *   E3 403、E6/E7、8s 超时、分页加载更多、加购与购物车角标、onShow 刷新购物车态；
+ * - 常购清单页面：游客零请求 E4、骨架（页头/统计/加购钮同构）/成功（价格可见/不可见
+ *   「审核通过后查看」）、E1 空态、E3 403、E6/E7、8s 超时、分页加载更多与状态复位、
+ *   加购与购物车角标、onShow 刷新购物车态；
  * - 首页入口从 Toast 改为跳转 `/pages/frequent/index`；
  * - 微页面 product_grid：`ref_ids` 去重保序批量解析、不存在/下架项省略不占位、
- *   columns 兜底/列数、无图占位、空配置占位、点击跳详情与快捷加购；
+ *   窄屏列数兜底（3–6/缺失/越界降为 2 列，1 列保留）、无图占位、空配置占位、
+ *   点击跳详情与快捷加购（无看价权限加购置灰）；
  * - 静态守卫：路由注册、token-only、无原生 button、无「暂无」、骨架/空态锚点。
  */
 import assert from 'node:assert/strict'
@@ -276,7 +278,7 @@ test('V2-B-05 常购清单：游客态零请求，展示登录出口', () => {
   assert.ok(wxml.includes('bindtap="goLogin">立即登录'))
 })
 
-test('V2-B-05 常购清单：首屏骨架、价格可见/不可见（登录查看）、图片换链、跳详情与加购', async (t) => {
+test('V2-B-05 常购清单：首屏骨架、价格可见/不可见（审核通过后查看）、图片换链、跳详情与加购', async (t) => {
   setupTimers(t)
   resetWx()
   const calls = []
@@ -325,7 +327,7 @@ test('V2-B-05 常购清单：首屏骨架、价格可见/不可见（登录查�
   assert.equal(visible.price_visible, true)
   assert.equal(visible.last_ordered_text, '2026-12-20')
   assert.equal(hidden.cover_url, '')
-  assert.equal(hidden.price_text, '登录查看')
+  assert.equal(hidden.price_text, '审核通过后查看')
   assert.equal(hidden.price_visible, false)
   assert.equal(hidden.can_add_to_cart, true)
 
@@ -536,6 +538,94 @@ test('V2-B-05 常购清单：分页加载更多、去重、结束态与加载失
   assert.deepEqual(pages, [1, 2])
 })
 
+test('V2-B-05 常购清单：分页状态复位（刷新回第 1 页、覆盖在途加载更多、首屏失败复位游标）', async (t) => {
+  setupTimers(t)
+  resetWx()
+  let mode = 'unfinished'
+  let releasePage2 = null
+  const calls = []
+  const { page } = loadPage('pages/frequent/index.ts', {
+    fetchFrequentProducts: async (query) => {
+      calls.push(query.page)
+      if (query.page === 2) {
+        if (mode === 'deferred') {
+          return new Promise((resolve) => {
+            releasePage2 = () =>
+              resolve({
+                items: [makeFrequent({ sku_unit_id: 9 })],
+                page: { page: 2, page_size: 10, total: 3 },
+                window_days: 365,
+              })
+          })
+        }
+        return {
+          items: [makeFrequent({ sku_unit_id: 3 })],
+          page: { page: 2, page_size: 10, total: 3 },
+          window_days: 365,
+        }
+      }
+      if (mode === 'refreshed') {
+        return {
+          items: [makeFrequent({ sku_unit_id: 20 }), makeFrequent({ sku_unit_id: 21 })],
+          page: { page: 1, page_size: 10, total: 2 },
+          window_days: 365,
+        }
+      }
+      return {
+        items: [makeFrequent({ sku_unit_id: 1 }), makeFrequent({ sku_unit_id: 2 })],
+        page: { page: 1, page_size: 10, total: 3 },
+        window_days: 365,
+      }
+    },
+    downloadPublicImage: async () => '',
+  })
+  page.onLoad()
+  await flush()
+  tickSkeletonExit(t)
+  assert.equal(page.data.finished, false)
+
+  // 加载更多在途时刷新：旧响应被忽略，分页游标/结束态/loadingMore 复位
+  mode = 'deferred'
+  page.onReachBottom()
+  await flush(5)
+  assert.equal(page.data.loadingMore, true)
+  mode = 'refreshed'
+  await page.load()
+  await flush()
+  assert.equal(page.data.page, 1, '刷新成功回到第 1 页')
+  assert.equal(page.data.total, 2)
+  assert.equal(page.data.finished, true)
+  assert.equal(page.data.loadingMore, false, '刷新复位 loadingMore')
+  assert.deepEqual(page.data.items.map((item) => item.sku_unit_id), [20, 21])
+  assert.equal(releasePage2 !== null, true)
+  releasePage2()
+  await flush()
+  assert.deepEqual(
+    page.data.items.map((item) => item.sku_unit_id),
+    [20, 21],
+    '在途加载更多过期响应不得写入',
+  )
+  const callsBefore = calls.length
+  page.onReachBottom()
+  await flush()
+  assert.equal(calls.length, callsBefore, '复位结束态后触底不再请求')
+
+  // 首屏失败：分页游标复位为第 1 页 / total=0 / finished=true / loadingMore=false
+  resetWx()
+  const failed = loadPage('pages/frequent/index.ts', {
+    fetchFrequentProducts: async () => {
+      throw apiError(500, '失败')
+    },
+    downloadPublicImage: async () => '',
+  })
+  failed.page.onLoad()
+  await flush()
+  assert.equal(failed.page.data.page, 1)
+  assert.equal(failed.page.data.total, 0)
+  assert.equal(failed.page.data.finished, true)
+  assert.equal(failed.page.data.loadingMore, false)
+})
+
 // ---------- V2-B-06 精选专题 product_grid ----------
 
 const marketing = loadTsModule(path.join(ROOT, 'utils/marketing.ts'))
@@ -570,7 +660,7 @@ function makeSummary(overrides = {}) {
   }
 }
 
-test('V2-B-06 纯逻辑：product_grid ref_ids 去重保序、非法/超限整理，columns 越界丢弃', () => {
+test('V2-B-06 纯逻辑：product_grid ref_ids 去重保序/超限整理，手机窄屏 columns 兜底（1 保留、3–6/缺失/越界降为 2）', () => {
   const blocks = marketing.buildRenderBlocks([
     {
       component_type: 'product_grid',
@@ -579,16 +669,25 @@ test('V2-B-06 纯逻辑：product_grid ref_ids 去重保序、非法/超限整�
       config: { columns: 3 },
       ref_ids: [5, 5, 0, -1, 1.5, '7', 8],
     },
+    { component_type: 'product_grid', sort_no: 3, title: '单列', config: { columns: 1 }, ref_ids: [1] },
+    { component_type: 'product_grid', sort_no: 4, title: '六列', config: { columns: 6 }, ref_ids: [1] },
+    { component_type: 'product_grid', sort_no: 5, title: '兜底', config: {}, ref_ids: [1] },
+    { component_type: 'product_grid', sort_no: 6, title: '越界', config: { columns: 9 }, ref_ids: [1] },
     { component_type: 'category_grid', sort_no: 1, title: '类目', config: { columns: 9 }, ref_ids: [1] },
-    { component_type: 'coupon_grid', sort_no: 3, title: '券', config: { columns: 2 }, ref_ids: [2] },
+    { component_type: 'coupon_grid', sort_no: 7, title: '券', config: { columns: 2 }, ref_ids: [2] },
   ])
-  const grid = blocks.find((block) => block.component_type === 'product_grid')
+  const grid = blocks.find((block) => block.sort_no === 2)
   assert.deepEqual(grid.product_ids, [5, 8])
-  assert.equal(grid.columns, 3)
+  assert.equal(grid.columns, 2, '3 列在手机窄屏降级为 2 列')
   assert.deepEqual(grid.products, [])
-  assert.equal(blocks.find((block) => block.component_type === 'category_grid').columns, null)
-  assert.deepEqual(blocks.find((block) => block.component_type === 'category_grid').product_ids, [])
-  assert.deepEqual(blocks.find((block) => block.component_type === 'coupon_grid').product_ids, [])
+  const bySort = (sortNo) => blocks.find((block) => block.sort_no === sortNo)
+  assert.equal(bySort(3).columns, 1, '显式 1 列保留')
+  assert.equal(bySort(4).columns, 2, '6 列降级为 2 列')
+  assert.equal(bySort(5).columns, 2, 'columns 缺失兜底 2 列')
+  assert.equal(bySort(6).columns, 2, 'columns 越界降级为 2 列')
+  assert.equal(bySort(1).columns, null)
+  assert.deepEqual(bySort(1).product_ids, [])
+  assert.deepEqual(bySort(7).product_ids, [])
 
   const tooMany = marketing.buildRenderBlocks([
     makeGridComponent({ ref_ids: Array.from({ length: 130 }, (_, index) => index + 1) }),
@@ -596,7 +695,7 @@ test('V2-B-06 纯逻辑：product_grid ref_ids 去重保序、非法/超限整�
   assert.equal(tooMany[0].product_ids.length, 100, 'ref_ids 超过 100 截断，避免触发 /products?ids= 422')
 })
 
-test('V2-B-06 纯逻辑：批量解析按块内顺序回填、缺失项省略不占位、价格不可见显示「登录查看」', async () => {
+test('V2-B-06 纯逻辑：批量解析按块内顺序回填、缺失项省略不占位、已登录无价格权限显示「审核通过后查看」', async () => {
   const blocks = marketing.buildRenderBlocks([
     makeGridComponent({ sort_no: 1, ref_ids: [3, 1, 999, 2] }),
     { component_type: 'rich_text', sort_no: 2, title: '说明', config: { text: '专题说明' }, ref_ids: [] },
@@ -616,9 +715,11 @@ test('V2-B-06 纯逻辑：批量解析按块内顺序回填、缺失项省略不
   assert.deepEqual(requests, [[3, 1, 999, 2, 4]], '跨块合并去重后一次批量请求')
   const grids = resolved.filter((block) => block.component_type === 'product_grid')
   assert.deepEqual(grids[0].products.map((item) => item.product_id), [3, 1], '999/2 缺失省略且不占位')
-  assert.equal(grids[0].products[0].price_text, '登录查看')
+  assert.equal(grids[0].products[0].price_text, '审核通过后查看')
+  assert.equal(grids[0].products[0].price_visible, false)
   assert.equal(grids[0].products[0].can_add_to_cart, false)
   assert.equal(grids[0].products[1].price_text, '¥49.00')
+  assert.equal(grids[0].products[1].price_visible, true)
   assert.deepEqual(grids[1].products.map((item) => item.product_id), [4, 3])
   assert.equal(grids[1].products[0].cover_url, null)
   assert.equal(grids[1].products[0].min_order_qty, 1)
@@ -717,19 +818,28 @@ test('V2-B-06 微页面：product_grid 批量解析渲染、空配置占位、�
   const blocks = page.data.blocks
   assert.equal(blocks.length, 3)
   assert.equal(blocks[0].component_type, 'product_grid')
-  assert.equal(blocks[0].columns, 3)
+  assert.equal(blocks[0].columns, 2, '配置 3 列在手机窄屏降级为 2 列')
   assert.deepEqual(blocks[0].products.map((item) => item.product_id), [3, 1], '不存在项省略不占位')
-  assert.equal(blocks[0].products[0].price_text, '登录查看')
+  assert.equal(blocks[0].products[0].price_text, '审核通过后查看')
+  assert.equal(blocks[0].products[0].price_visible, false)
+  assert.equal(blocks[0].products[0].can_add_to_cart, true, '后端仍返回可售，但前端因无看价权限置灰')
   assert.equal(blocks[0].products[0].cover_path, '')
   assert.equal(blocks[0].products[1].cover_path, 'wxfile://tmp/101.png')
+  assert.equal(blocks[0].products[1].price_visible, true)
   assert.deepEqual(blocks[1].products, [], '全部不存在/下架时保留空块由页面显示占位')
-  assert.equal(blocks[1].columns, null)
+  assert.equal(blocks[1].columns, 2, 'columns 缺失兜底 2 列')
   assert.equal(blocks[2].text, '专题说明')
 
   page.onProductTap({ currentTarget: { dataset: { id: 1 } } })
   assert.equal(wxState.navigateTo.at(-1).url, '/pages/product/detail/index?productId=1')
 
-  page.onAddProduct({ currentTarget: { dataset: { id: 1 } } })
+  // 无看价权限（price_visible=false）：加购置灰，点击只提示且不发加购请求
+  await page.onAddProduct({ currentTarget: { dataset: { id: 3 } } })
+  await flush()
+  assert.equal(added.length, 0)
+  assert.equal(wxState.toast.at(-1).title, '审核通过后可查看采购价')
+
+  await page.onAddProduct({ currentTarget: { dataset: { id: 1 } } })
   await flush()
   assert.deepEqual(added, [{ skuUnitId: 1001, qty: 2 }])
   assert.equal(wxState.toast.at(-1).title, '已加入购物车')
@@ -830,6 +940,23 @@ test('V2-B-05/06 静态：路由注册、页面锚点、token-only、无原生 b
   assert.ok(frequentWxml.includes('登录后查看常购清单'))
   assert.ok(frequentWxml.includes('去下单'))
   assert.ok(frequentWxml.includes('skeleton skeleton--block sk-cover'))
+  // 骨架与真实首屏同构：页头/统计行/购物车入口 + 两行统计/价格+加购钮
+  const skeletonStart = frequentWxml.indexOf('<!-- 首屏骨架')
+  const skeletonEnd = frequentWxml.indexOf('<!-- E6：', skeletonStart)
+  assert.ok(skeletonStart >= 0 && skeletonEnd > skeletonStart)
+  const skeletonBlock = frequentWxml.slice(skeletonStart, skeletonEnd)
+  for (const anchor of ['frequent-head', 'sk-stat', 'sk-cart', 'sk-name', 'sk-spec', 'sk-meta', 'sk-add', 'frequent-foot']) {
+    assert.ok(skeletonBlock.includes(anchor), `常购首屏骨架缺少同构锚点 ${anchor}`)
+  }
+  assert.ok(frequentWxml.includes('frequent-meta'))
+  assert.ok(frequentWxml.includes('frequent-add'))
+  assert.ok(frequentWxss.includes('.sk-add'))
+  assert.ok(frequentWxss.includes('.sk-cart-wrap'))
+  assert.ok(frequentWxss.includes('.sk-meta'))
+  assert.ok(frequentWxss.includes('height: calc(var(--font-body-line-height) + var(--font-body-line-height))'))
+  assert.ok(frequentWxss.includes('.frequent-head'))
+  assert.ok(frequentWxss.includes('min-height: var(--layout-tap-target-min)'))
+  assert.ok(frequentWxss.includes('height: 56rpx'))
   assert.ok(!frequentWxml.includes('<button'))
   assert.ok(!frequentWxml.includes('暂无'))
   assert.ok(!/#[0-9a-fA-F]{3,6}/.test(frequentWxml), '常购 WXML 不得硬编码十六进制色')
@@ -838,10 +965,11 @@ test('V2-B-05/06 静态：路由注册、页面锚点、token-only、无原生 b
   assert.ok(frequentTs.includes('getReduceMotion'))
   assert.ok(frequentTs.includes('setCartBadge'))
   assert.ok(frequentTs.includes('fetchFrequentProducts'))
-  assert.ok(frequentTs.includes("price_text") && frequentTs.includes("'登录查看'"))
+  assert.ok(frequentTs.includes('price_text') && frequentTs.includes("'审核通过后查看'"))
   assert.ok(frequentTs.includes('resolvePublicFileImage'))
+  assert.ok(frequentTs.includes('loadingMore: false'))
+  assert.ok(frequentTs.includes('patch.page = 1'))
   assert.ok(frequentWxss.includes('.frequent-add::after'))
-  assert.ok(frequentWxss.includes('min-height: var(--layout-tap-target-min)'))
 
   const pageWxml = read('pages/marketing/page/index.wxml')
   const pageWxss = read('pages/marketing/page/index.wxss')
@@ -850,18 +978,24 @@ test('V2-B-05/06 静态：路由注册、页面锚点、token-only、无原生 b
   assert.ok(pageWxml.includes('item.products.length > 0'))
   assert.ok(pageWxml.includes('精选商品准备中'))
   assert.ok(pageWxml.includes('repeat({{item.columns || 2}}, minmax(0, 1fr))'))
+  assert.ok(pageWxml.includes('product-cover-wrap'))
   assert.ok(pageWxml.includes('product.cover_path'))
   assert.ok(!pageWxml.includes('product.cover_url'), '不得裸绑商品 file_id')
+  assert.ok(pageWxml.includes("!product.price_visible || addingProductId !== 0 ? 'product-add--disabled' : ''"))
   assert.ok(pageWxml.includes('catchtap="onAddProduct"'))
   assert.ok(pageWxml.includes('bindtap="onProductTap"'))
   assert.ok(!/#[0-9a-fA-F]{3,6}/.test(pageWxml), '微页面 WXML 不得硬编码十六进制色')
   assert.ok(!/#[0-9a-fA-F]{3,6}/.test(pageWxss), '微页面 WXSS 不得硬编码十六进制色')
+  assert.ok(pageWxss.includes('padding-top: 100%'), '封面使用 1:1 固定画幅')
+  assert.ok(pageWxss.includes('white-space: nowrap'), '价格强制单行')
+  assert.ok(pageWxss.includes('.product-add::after'))
+  assert.ok(!pageWxss.includes('height: 200rpx'), '商品封面不得再用固定高度导致窄卡极端裁切')
   assert.ok(pageTs.includes('resolveProductGrids'))
   assert.ok(pageTs.includes('hydrateProductGridImages'))
   assert.ok(pageTs.includes('fetchProducts({ ids })'))
   assert.ok(pageTs.includes('/pages/product/detail/index?productId='))
   assert.ok(pageTs.includes('setCartBadge'))
-  assert.ok(pageWxss.includes('.product-add::after'))
+  assert.ok(pageTs.includes('审核通过后可查看采购价'))
 
   // 契约边界：/pages/{slug} 的读取类型仍只含 config/ref_ids，不新增价格/库存字段
   const apiSource = read('utils/api.ts')
