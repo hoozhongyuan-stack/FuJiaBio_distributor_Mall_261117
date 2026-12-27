@@ -93,9 +93,9 @@
         <view
           wx:if="{{blockType === 'pending' || blockType === 'stale'}}"
           class="btn btn-plain btn-small"
-          bindtap="goWithdraw"
+          bindtap="onBlockedExit"
         >
-          去撤回
+          {{exitKind === 'back' ? '返回任务详情' : '去撤回'}}
         </view>
       </block>
       <block wx:else>

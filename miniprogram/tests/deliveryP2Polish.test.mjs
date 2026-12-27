@@ -43,6 +43,10 @@ test('P2 静态：凭证摘除、试算器、待抢数量、终态隐藏空底�
   assert.ok(feesTs.includes('calculatorHint'), 'fees 页需展示口径说明（沿用现有 fee 字段）')
   assert.ok(feesTs.includes('pricedCount'), '均值分母需只用有费用单数（pricedCount），杜绝 null 行拉低均值')
   assert.ok(feesTs.includes('recalcCalculator'), '输入即时重算（recalcCalculator）')
+  // dirty 守卫：用户编辑后下拉刷新不覆盖输入与结果
+  assert.ok(feesTs.includes('calculatorDirty'), '试算器需维护 calculatorDirty 标记用户已编辑')
+  assert.ok(feesTs.includes('calculatorDirty: true'), '用户输入时置 calculatorDirty=true')
+  assert.ok(feesTs.includes('this.data.calculatorDirty'), 'load() 需按 calculatorDirty 决定是否重置输入')
   assert.ok(feesWxml.includes('收入试算器'), 'fees 页需展示「收入试算器」卡片')
   assert.ok(feesWxml.includes('逐单计费依据'), 'fees 页需保留「逐单计费依据」明细')
   assert.ok(feesWxml.includes('仅试算，不影响结算'), '试算器需标注「仅试算，不影响结算」')
@@ -67,6 +71,18 @@ test('P2 静态：凭证摘除、试算器、待抢数量、终态隐藏空底�
   assert.ok(transferTs.includes('hasAnyPending'), '任意 pending（含他人 pending）时不展示入口')
   assert.ok(transferTs.includes('hasCollected'), '代收金额 collected_cent>0 也算入门控')
   assert.ok(transferTs.includes('isStalePending'), '重派遗留 stale pending 也算入门控')
+  // 终态词表：六态契约，签收终态是 completed（signed/signed_settled/expired 后端不存在）
+  assert.ok(transferTs.includes("'completed'"), 'terminalStatuses 必须用 completed（非 signed/expired）')
+  assert.ok(!transferTs.includes("'signed'"), 'terminalStatuses 不能含 signed（后端不存在）')
+  // courierChanged 逐行判断 pending from_courier_id 是否仍是当前配送员（非与 myCourierId 互斥）
+  assert.ok(transferTs.includes('item.from_courier_id !== detail.courier_id'),
+    'courierChanged 必须逐行对比 detail.courier_id（非 myCourierId 互斥）')
+  // 出口类型：stale 且 pending 非本人发起时用「返回任务详情」而非「去撤回」
+  assert.ok(transferTs.includes('exitKind'), '门控需维护 exitKind（withdraw/back）')
+  assert.ok(transferTs.includes('onBlockedExit'), '门控出口需分发（onBlockedExit 按 exitKind 选择）')
+  assert.ok(transferWxml.includes('bindtap="onBlockedExit"'), '出口按钮绑 onBlockedExit 分发（非动态表达式）')
+  assert.ok(transferWxml.includes("exitKind === 'back' ? '返回任务详情' : '去撤回'"),
+    '出口文案按 exitKind 切换返回任务详情/去撤回')
   assert.ok(transferTs.includes('当前任务状态'), '不可转单时给出明确原因（任务状态/可执行动作）')
   assert.ok(transferWxml.includes('wx:elif="{{!canTransfer}}"'), '不可转单时不展示表单，改为原因提示')
   assert.ok(transferWxml.includes('wx:else'), '可转单时才渲染申请表单')

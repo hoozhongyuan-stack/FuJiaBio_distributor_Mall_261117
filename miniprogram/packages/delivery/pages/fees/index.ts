@@ -81,6 +81,8 @@ interface FeesData {
   calculatorResult: string
   /** 收入试算器——提示（如均值口径说明）。 */
   calculatorHint: string
+  /** 收入试算器——用户是否已编辑输入（首次预填=false，编辑后=true）；下拉刷新不覆盖已编辑输入。 */
+  calculatorDirty: boolean
 }
 
 function filterFeeItems(items: FeeItemView[], tab: FeeTabKey): FeeItemView[] {
@@ -135,6 +137,7 @@ Page({
     calculatorFeePerOrder: '',
     calculatorResult: '',
     calculatorHint: '',
+    calculatorDirty: false,
   } as FeesData,
 
   onLoad() {
@@ -167,6 +170,7 @@ Page({
       calculatorFeePerOrder: '',
       calculatorResult: '',
       calculatorHint: '',
+      calculatorDirty: false,
     })
     void this.load()
   },
@@ -287,6 +291,8 @@ Page({
       // 收入试算器——均值分母只用「有费用」的单数（courier_fee_cent > 0），
       // 杜绝 null 行（未配置/已取消）拉低均值。预填单笔费率 + 默认 30 单，即时出结果。
       // 预填结果由预填费率（rounded）单一数据源派生，消除费率框与结果跳变。
+      // dirty 守卫：首次预填（calculatorDirty=false）或用户编辑过后（calculatorDirty=true），
+      // 下拉刷新只更新费用列表与均值得参考值，不重置用户输入与结果。
       const pricedItems = (fees.items === undefined ? [] : fees.items).filter(
         (item) => item.courier_fee_cent !== null && item.courier_fee_cent > 0,
       )
@@ -296,22 +302,30 @@ Page({
         0,
       )
       const avgFeeYuan = pricedCount > 0 ? pricedTotalCent / pricedCount / 100 : 0
-      const DEFAULT_ORDERS = 30
-      const prefillOrders = String(DEFAULT_ORDERS)
       const prefillFee = avgFeeYuan > 0 ? avgFeeYuan.toFixed(2) : ''
-      // 结果由预填费率框的值（prefillFee）派生，与用户看到的费率框一致。
-      const prefillResult =
-        avgFeeYuan > 0 ? `¥${(DEFAULT_ORDERS * Number(prefillFee)).toFixed(2)}` : ''
-      const patch2 = {
-        ...patch,
-        calculatorOrders: prefillOrders,
-        calculatorFeePerOrder: prefillFee,
-        calculatorResult: prefillResult,
-        calculatorHint:
-          pricedCount > 0
-            ? `按本月 ${pricedCount} 笔有费用单数的单笔均值 ¥${prefillFee} 预填`
-            : '本月还没有有费用的签收单，请输入预计单量与单笔收益',
-      }
+      const hintText =
+        pricedCount > 0
+          ? `按本月 ${pricedCount} 笔有费用单数的单笔均值 ¥${prefillFee} 预填`
+          : '本月还没有有费用的签收单，请输入预计单量与单笔收益'
+      const patch2 = this.data.calculatorDirty
+        ? {
+            ...patch,
+            calculatorHint: hintText,
+          }
+        : (() => {
+            const DEFAULT_ORDERS = 30
+            const prefillOrders = String(DEFAULT_ORDERS)
+            // 结果由预填费率框的值（prefillFee）派生，与用户看到的费率框一致。
+            const prefillResult =
+              avgFeeYuan > 0 ? `¥${(DEFAULT_ORDERS * Number(prefillFee)).toFixed(2)}` : ''
+            return {
+              ...patch,
+              calculatorOrders: prefillOrders,
+              calculatorFeePerOrder: prefillFee,
+              calculatorResult: prefillResult,
+              calculatorHint: hintText,
+            }
+          })()
       if (showSkeleton) {
         this.setData(patch2)
         gate.finish()
@@ -384,7 +398,7 @@ Page({
     // 整数化：只保留数字字符；超过 200 截断为 200。
     const digits = raw.replace(/\D/g, '')
     const capped = digits === '' ? '' : String(Math.min(parseInt(digits, 10), 200))
-    this.setData({ calculatorOrders: capped })
+    this.setData({ calculatorOrders: capped, calculatorDirty: true })
     this.recalcCalculator()
   },
 
@@ -394,7 +408,7 @@ Page({
     // 只允许数字与小数点；超过两位小数截断；上限 999.99。
     const cleaned = raw.replace(/[^\d.]/g, '')
     const capped = Number(cleaned) > 999.99 ? '999.99' : cleaned
-    this.setData({ calculatorFeePerOrder: capped })
+    this.setData({ calculatorFeePerOrder: capped, calculatorDirty: true })
     this.recalcCalculator()
   },
 
