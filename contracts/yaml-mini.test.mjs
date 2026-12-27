@@ -40,12 +40,68 @@ for (const [label, source, pattern] of [
   assert.throws(() => parseYaml(source), pattern, `${label}必须显式抛错`)
 }
 
-// 引号包裹的普通文本不算锚点/别名（例如 image/* 不误伤）
-assert.deepEqual(parseYaml("a: '&kept'\nb: \"*kept\"\nc: image/*\n"), {
-  a: '&kept',
-  b: '*kept',
-  c: 'image/*',
+// 引号包裹的普通文本不算锚点/别名/标签（例如 image/* 不误伤）
+assert.deepEqual(
+  parseYaml("a: '&kept'\nb: \"*kept\"\nc: image/*\nd: '!kept'\ne: \"!<tag>\"\n"),
+  {
+    a: '&kept',
+    b: '*kept',
+    c: 'image/*',
+    d: '!kept',
+    e: '!<tag>',
+  },
+)
+
+// N-2：普通说明文字中的 `*` / `&` 不得误判为别名/锚点（无合法名称或非 token 起始）
+assert.deepEqual(parseYaml('a: 2 * 3\nb: Tom & Jerry\n'), {
+  a: '2 * 3',
+  b: 'Tom & Jerry',
 })
+
+// R-1：所有未加引号、token 起始的 `!` 标签（含裸 !、!<...>、!!str、局部标签）必须显式抛错
+for (const [label, source] of [
+  ['块值裸 !', 'a: !\n'],
+  ['块值 !<tag>', 'a: !<tag:yaml.org,2002:str> x\n'],
+  ['块值 !!str', 'a: !!str x\n'],
+  ['块值 !foo', 'a: !foo x\n'],
+  ['块值局部标签', 'a: !local-tag:x\n'],
+  ['块键标签', '!foo key: v\n'],
+  ['块键裸 !', '! key: v\n'],
+  ['块键 !<tag>', '!<tag:yaml.org,2002:str> key: v\n'],
+  ['块键 !!str', '!!str key: v\n'],
+  ['块序列项标签', 'a:\n  - !foo\n'],
+  ['flow 键标签', 'a: {!foo: v}\n'],
+  ['flow 键裸 !', 'a: {! : v}\n'],
+  ['flow 键 !<tag>', 'a: {!<tag:yaml.org,2002:str> k: v}\n'],
+  ['flow 值标签', 'a: {b: !foo x}\n'],
+  ['flow 值 !<tag>', 'a: {b: !<tag:yaml.org,2002:str> x}\n'],
+  ['flow 值 !!str', 'a: {b: !!str x}\n'],
+  ['flow 序列项标签', 'a: [!foo]\n'],
+  ['flow 序列项裸 !', 'a: [!]\n'],
+  ['行内值标签', 'a: !<tag:yaml.org,2002:str> x\n'],
+]) {
+  assert.throws(() => parseYaml(source), /标签/, `${label}必须显式抛错`)
+}
+
+// 映射重复键（块/flow，含普通键与 __proto__）必须抛错，不静默 last-wins
+for (const [label, source] of [
+  ['块映射普通重复键', 'a: 1\na: 2\n'],
+  ['块映射嵌套重复键', 'root:\n  a: 1\n  a: 2\n'],
+  ['flow 映射重复键', 'a: {b: 1, b: 2}\n'],
+  ['块映射 __proto__ 重复键', '__proto__: 1\n__proto__: 2\n'],
+  ['flow 映射 __proto__ 重复键', 'a: {__proto__: 1, __proto__: 2}\n'],
+]) {
+  assert.throws(() => parseYaml(source), /映射存在重复键/, `${label}必须显式抛错`)
+}
+
+// 引号闭合后仍有未加引号 token 必须抛错，不留静默字符串
+for (const [label, source] of [
+  ['双引号后跟别名', 'a: "ok" &x\n'],
+  ['单引号后跟文本', "a: 'ok' extra\n"],
+  ['quoted 键后跟 token', '"ok" extra: 1\n'],
+]) {
+  assert.throws(() => parseYaml(source), /引号闭合后存在未加引号内容/, `${label}必须显式抛错`)
+}
 
 // R-1：映射键用自有属性写入，__proto__ 等键不丢且不污染原型
 {

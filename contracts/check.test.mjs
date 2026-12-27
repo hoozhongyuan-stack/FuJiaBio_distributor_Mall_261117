@@ -1,6 +1,6 @@
 // 契约守卫自身的负向回归（无第三方依赖）：防 fail-open。
 //
-// 口径：1 正向 + 6 组负向（展开 65 个变异）。
+// 口径：1 正向 + 7 组负向（展开 77 个变异）。
 // 正向：当前 openapi.yaml 必须零失败；
 // 负向：逐组改坏契约文本，守卫必须失败且给出可定位信息：
 //   1) 路径级 200 绑定（16）：pool-detail 5、delivery-tasks items 1、delivery-tasks
@@ -12,12 +12,14 @@
 //      null/true/[]/字符串（Pool/Courier 各 4）、标量 {}/缺 type/type 含 object、
 //      Pool 子树 phone_number 变体、非闭集根缺失 additionalProperties: false；
 //   5) IncomingTransferRequest 组合关键字（2）：根 oneOf、属性级 oneOf 夹带手机号/成本；
-//   6) N1 大厅列表隐藏手机号说明与类型（2）。
+//   6) N1 大厅列表隐藏手机号说明与类型（2）；
+//   7) YAML 标签/重复键伪造 200（12）：三处 200 的 schema/content/application/json
+//      标签重复键覆盖（9）+ 普通重复键（3）。
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
-import { after, test } from 'node:test'
+import { test } from 'node:test'
 import { validateContract } from './check.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -27,10 +29,6 @@ const POOL_PATH = '/delivery-tasks/{task_no}/pool-detail'
 const INBOX_PATH = '/couriers/me/transfer-requests'
 
 let mutationTotal = 0
-
-after(() => {
-  assert.equal(mutationTotal, 65, '负向回归必须精确展开 65 个变异')
-})
 
 function mutatePath(raw, path, mutate) {
   const marker = `\n  ${path}:\n`
@@ -77,6 +75,37 @@ function assertMutationIncludes(block, needle, label) {
   return block
 }
 
+const EVIL_200_SCHEMA = [
+  '                type: object',
+  '                properties:',
+  '                  receiver_phone: { type: string }',
+  '                  estimated_delivery_fee_cent: { type: integer }',
+].join('\n')
+
+// 在三处受审 200 的 schema/content/application/json 层级插入重复键（可带 YAML 标签前缀）。
+function duplicate200Key(raw, path, level, keyLabel) {
+  return mutatePath(raw, path, (body) => {
+    const marker = "        '200':\n"
+    const start = body.indexOf(marker)
+    assert.notEqual(start, -1, `${path} 缺少 200 响应`)
+    const after = body.slice(start + marker.length)
+    const nextMatch = after.match(/\n {8}'[0-9]{3}':/)
+    const next = nextMatch ? nextMatch.index : -1
+    const block = next < 0 ? after : after.slice(0, next)
+    const suffix = next < 0 ? '' : after.slice(next)
+    const prefix = keyLabel ? `${keyLabel} ` : ''
+    let extra
+    if (level === 'schema') {
+      extra = `\n              ${prefix}schema:\n${EVIL_200_SCHEMA}`
+    } else if (level === 'content') {
+      extra = `\n          ${prefix}content:\n            application/json:\n              schema:\n${EVIL_200_SCHEMA}`
+    } else {
+      extra = `\n            ${prefix}application/json:\n              schema:\n${EVIL_200_SCHEMA}`
+    }
+    return body.slice(0, start + marker.length) + block + extra + suffix
+  })
+}
+
 test('正向：当前 openapi.yaml 通过（零失败）+ 纯 $ref 白名单口径', () => {
   assert.deepEqual(failuresOf(baseline), [])
 
@@ -103,7 +132,7 @@ test('正向：当前 openapi.yaml 通过（零失败）+ 纯 $ref 白名单口�
   )
 })
 
-test('负向 1/6：路径级 200 绑定 pool-detail / delivery-tasks / task detail（16 个变异）', () => {
+test('负向 1/7：路径级 200 绑定 pool-detail / delivery-tasks / task detail（16 个变异）', () => {
   const refLine = "                $ref: '#/components/schemas/PoolTaskDetail'"
 
   const changedRef = mutatePath(baseline, POOL_PATH, (body) => {
@@ -259,7 +288,7 @@ test('负向 1/6：路径级 200 绑定 pool-detail / delivery-tasks / task deta
   }
 })
 
-test('负向 2/6：路径级 200 绑定 inbox（7 个变异）', () => {
+test('负向 2/7：路径级 200 绑定 inbox（7 个变异）', () => {
   const itemsRef = "                  $ref: '#/components/schemas/IncomingTransferRequest'"
 
   const changedRef = mutatePath(baseline, INBOX_PATH, (body) => {
@@ -320,7 +349,7 @@ test('负向 2/6：路径级 200 绑定 inbox（7 个变异）', () => {
   expectFailure(no401, 'inbox 缺 401', ['transfer-requests', '401'])
 })
 
-test('负向 3/6：鉴权 security（8 个变异：[] / 多方案 / 混匿名 / 非空 scope）', () => {
+test('负向 3/7：鉴权 security（8 个变异：[] / 多方案 / 混匿名 / 非空 scope）', () => {
   const secBlock = '      security:\n        - miniBearer: []\n'
   for (const path of [POOL_PATH, INBOX_PATH]) {
     const empty = mutatePath(baseline, path, (body) => {
@@ -357,7 +386,7 @@ const PATTERN_BLOCK =
 const NESTED_PATTERN_BLOCK =
   "          patternProperties:\n            x_:\n              type: object\n              properties:\n                receiver_phone: { type: string }\n                cost_price: { type: integer }\n"
 
-test('负向 4/6：闭集关键字白名单、属性对象与 patternProperties（30 个变异）', () => {
+test('负向 4/7：闭集关键字白名单、属性对象与 patternProperties（30 个变异）', () => {
   const incomingRoot = mutateSchema(baseline, 'IncomingTransferRequest', (body) => {
     const target = '      type: object\n      additionalProperties: false\n'
     assertMutationIncludes(body, target, 'Incoming root')
@@ -592,7 +621,7 @@ test('负向 4/6：闭集关键字白名单、属性对象与 patternProperties�
   ])
 })
 
-test('负向 5/6：IncomingTransferRequest 组合关键字（2 个变异：根/属性 oneOf 夹带）', () => {
+test('负向 5/7：IncomingTransferRequest 组合关键字（2 个变异：根/属性 oneOf 夹带）', () => {
   const rootOneOf = mutateSchema(baseline, 'IncomingTransferRequest', (body) => {
     const target = '      type: object\n      additionalProperties: false\n'
     assertMutationIncludes(body, target, 'Incoming root')
@@ -624,7 +653,7 @@ test('负向 5/6：IncomingTransferRequest 组合关键字（2 个变异：根/�
   ])
 })
 
-test('负向 6/6：N1 大厅列表隐藏手机号守卫（2 个变异）', () => {
+test('负向 6/7：N1 大厅列表隐藏手机号守卫（2 个变异）', () => {
   const descBroken = mutatePath(baseline, '/delivery-tasks', (body) => {
     const target = '**抢单前隐藏电话（N1）**：`scope=pool` 大厅列表的 `receiver_phone` 固定返回 `null`'
     assertMutationIncludes(body, target, 'N1 desc')
@@ -642,4 +671,37 @@ test('负向 6/6：N1 大厅列表隐藏手机号守卫（2 个变异）', () =>
     'DeliveryTask.receiver_phone',
     'scope=pool',
   ])
+})
+
+test('负向 7/7：三处 200 的 schema/content/application/json 标签重复键与普通重复键（12 个变异）', () => {
+  const paths = [
+    '/delivery-tasks/{task_no}',
+    '/delivery-tasks/{task_no}/pool-detail',
+    '/couriers/me/transfer-requests',
+  ]
+  const levels = ['schema', 'content', 'application/json']
+  const tags = [
+    ['!', '!<tag:yaml.org,2002:str>', '!local'],
+    ['!!str', '!', '!<tag:yaml.org,2002:str>'],
+    ['!<tag:yaml.org,2002:str>', '!!str', '!local'],
+  ]
+  for (let p = 0; p < paths.length; p++) {
+    for (let l = 0; l < levels.length; l++) {
+      const level = levels[l]
+      const tag = tags[p][l]
+      const mutated = duplicate200Key(baseline, paths[p], level, tag)
+      expectFailure(mutated, `${paths[p]} 200 ${level} 标签重复键`, [
+        '不支持的 YAML 超子集语法（标签）',
+      ])
+    }
+    // 普通重复键：每个路径轮换覆盖一层（schema/content/application/json）
+    const level = levels[p]
+    const plainMutated = duplicate200Key(baseline, paths[p], level, '')
+    expectFailure(plainMutated, `${paths[p]} 200 ${level} 普通重复键`, [
+      '映射存在重复键',
+    ])
+  }
+
+  // 计数护栏放在 test() 主体内，避免 Node 22 下 after 钩子失败不改变退出码。
+  assert.equal(mutationTotal, 77, '负向回归必须精确展开 77 个变异')
 })

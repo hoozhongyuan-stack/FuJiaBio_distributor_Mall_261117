@@ -143,7 +143,7 @@ jobs:
       - name: 契约校验
         run: |
           node contracts/check.mjs
-          node contracts/check.test.mjs
+          node --test contracts/check.test.mjs
           node contracts/yaml-mini.test.mjs
 
       # G5-5：告警规则引用指标必须存在，且 outbox 积压/导出失败/归档失败/403 峰值等场景能触发规则。
