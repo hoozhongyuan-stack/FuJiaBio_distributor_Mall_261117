@@ -3995,7 +3995,10 @@ async fn courier_transfer_proof_file_roundtrip() {
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "带凭证转单申请失败：{created}");
-    assert_eq!(created["proof_file_id"], proof_file_id, "创建响应需回显 proof_file_id");
+    assert_eq!(
+        created["proof_file_id"], proof_file_id,
+        "创建响应需回显 proof_file_id"
+    );
     let request_id = created["request_id"].as_i64().expect("request_id");
 
     // 任务详情「交接历史」回显凭证 file_id。
@@ -4004,7 +4007,10 @@ async fn courier_transfer_proof_file_roundtrip() {
     let transfers = body["transfers"].as_array().expect("transfers");
     assert_eq!(transfers.len(), 1);
     assert_eq!(transfers[0]["request_id"], request_id);
-    assert_eq!(transfers[0]["proof_file_id"], proof_file_id, "交接历史需回显凭证 file_id");
+    assert_eq!(
+        transfers[0]["proof_file_id"], proof_file_id,
+        "交接历史需回显凭证 file_id"
+    );
 
     // 同凭证不得被第二条转单申请复用（部分唯一索引 ux_transfer_request_proof_file）。
     let order2 = fx.seed_order("p2", "pending_delivery", "cod", 0).await;
