@@ -47,11 +47,14 @@ SELECT pg_temp.expect_true(
 );
 SELECT pg_temp.expect_true(
   EXISTS (
-    SELECT 1 FROM information_schema.constraint_column_usage ccu
-      JOIN information_schema.table_constraints tc
-        ON tc.constraint_name = ccu.constraint_name AND tc.constraint_type = 'FOREIGN KEY'
-     WHERE ccu.table_name = 'transfer_requests' AND ccu.column_name = 'proof_file_id'
-       AND ccu.constraint_name LIKE '%proof_file%'
+    SELECT 1
+      FROM pg_constraint con
+      JOIN pg_class rel ON rel.oid = con.conrelid
+      JOIN pg_class ref ON ref.oid = con.confrelid
+     WHERE con.contype = 'f'
+       AND rel.relname = 'transfer_requests'
+       AND ref.relname = 'files'
+       AND con.conname LIKE '%proof_file%'
   ),
   '0031 proof_file_id 外键指向 files'
 );
