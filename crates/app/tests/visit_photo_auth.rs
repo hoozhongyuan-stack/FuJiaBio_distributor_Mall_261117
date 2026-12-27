@@ -365,7 +365,7 @@ async fn fixture(tag: &str) -> Fixture {
         tag,
         "sales-limited",
         &["sales.edit", "file.upload"],
-        "all",
+        "self",
         "own",
         Some(1),
     )
@@ -1036,7 +1036,10 @@ async fn visit_photo_old_outside_months_limit_cannot_rebind() {
     // 旧拜访不在 months_limit 列表内（时间窗生效）。
     let (status, visits) = get_json(
         &fx.router,
-        "/api/v1/sales/visits?limit=200",
+        &format!(
+            "/api/v1/sales/visits?customer_id={}&limit=200",
+            fx.customer_b_id
+        ),
         Some(&fx.limited_token),
     )
     .await;
