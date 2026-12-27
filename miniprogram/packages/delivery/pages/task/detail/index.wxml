@@ -224,6 +224,14 @@
         <view class="col history-main">
           <view>{{item.text}}</view>
           <view class="muted">{{item.time_text}}</view>
+          <view
+            wx:if="{{item.can_withdraw}}"
+            class="withdraw-transfer {{withdrawingRequestId === item.request_id ? 'withdraw-transfer--disabled' : ''}}"
+            data-request-id="{{item.request_id}}"
+            bindtap="onWithdrawTransfer"
+          >
+            {{withdrawingRequestId === item.request_id ? '撤回中…' : '撤回转单'}}
+          </view>
         </view>
       </view>
     </view>

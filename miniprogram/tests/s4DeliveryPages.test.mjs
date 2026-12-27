@@ -1107,6 +1107,199 @@ test('task/detail：每次 load 重置 forbidden；交接历史骨架条数随�
   assert.deepEqual(hidden.data.historySkeletonRows, [])
 })
 
+test('task/detail：撤回转单仅本人 pending 申请可见；成功调用 rejectTransfer 并刷新详情', async (t) => {
+  setupTimers(t)
+  resetWxState()
+  let withdrawn = false
+  let fetchCalls = 0
+  const { api, calls } = makeApi({
+    fetchCourierTask: async () => {
+      fetchCalls += 1
+      // 撤回后后端把该行置 withdrawn，模拟详情刷新后的响应。
+      const transfers = [
+        {
+          request_id: 7,
+          task_no: 'SH20261215001',
+          from_courier_id: 1,
+          to_courier_id: 2,
+          initiated_by: 'courier',
+          status: withdrawn ? 'withdrawn' : 'pending',
+          reason: '临时有事',
+          created_at: '2026-12-15T02:00:00Z',
+          decided_at: withdrawn ? '2026-12-15T02:10:00Z' : null,
+        },
+        {
+          request_id: 8,
+          task_no: 'SH20261215001',
+          from_courier_id: 2,
+          to_courier_id: 1,
+          initiated_by: 'staff',
+          status: 'accepted',
+          reason: '后台派单',
+          created_at: '2026-12-15T03:00:00Z',
+          decided_at: '2026-12-15T03:00:00Z',
+        },
+      ]
+      return makeDetail({ transfers })
+    },
+    rejectTransfer: async (requestId, key) => {
+      withdrawn = true
+      return { request_id: requestId, task_no: 'SH20261215001', from_courier_id: 1, to_courier_id: 2, status: 'withdrawn', reason: '临时有事', key }
+    },
+  })
+  const page = loadPage('packages/delivery/pages/task/detail/index.ts', { api })
+  page.onLoad({ task_no: 'SH20261215001' })
+  await flush()
+  await flush()
+  tickSkeletonExit(t)
+
+  // courier_id=1（makeTask 默认），故 request_id=7 本人发起 pending 可见撤回入口；
+  // request_id=8 是别人发起/已终态，不展示撤回入口。
+  assert.equal(page.data.detail.transfers[0].can_withdraw, true, '本人发起的 pending 申请应可撤回')
+  assert.equal(page.data.detail.transfers[1].can_withdraw, false, '非本人/终态申请不应有撤回入口')
+
+  // 重复点击只发一次请求（withdrawingRequestId 守卫）。
+  page.onWithdrawTransfer({ currentTarget: { dataset: { requestId: 7 } } })
+  page.onWithdrawTransfer({ currentTarget: { dataset: { requestId: 7 } } })
+  await flush()
+  assert.equal(calls.rejectTransfer || 0, 1, '重复点击撤回转单只应发一次请求')
+  assert.equal(page.data.withdrawingRequestId, 0, '撤回成功后应复位撤回态')
+  assert.equal(page.data.withdrawKey, '', '撤回成功后应清空幂等键')
+  assert.equal(wxState.toast.at(-1).title, '已撤回转单')
+  assert.ok(fetchCalls >= 2, '撤回成功后应重新拉取任务详情')
+  assert.equal(page.data.detail.transfers[0].can_withdraw, false, '刷新后 pending 已变 withdrawn，撤回入口消失')
+})
+
+test('task/detail：撤回转单 409 读顶层 current_status/allowed_actions 并刷新；403 页面提示不登出', async (t) => {
+  setupTimers(t)
+  resetWxState()
+  let mode = 'conflict'
+  const { api, calls } = makeApi({
+    fetchCourierTask: async () =>
+      makeDetail({
+        transfers: [
+          {
+            request_id: 7,
+            task_no: 'SH20261215001',
+            from_courier_id: 1,
+            to_courier_id: 2,
+            initiated_by: 'courier',
+            status: 'pending',
+            reason: '临时有事',
+            created_at: '2026-12-15T02:00:00Z',
+            decided_at: null,
+          },
+        ],
+      }),
+    rejectTransfer: async () => {
+      if (mode === 'conflict') {
+        const error = new Error('转单已被处理')
+        error.status = 409
+        error.current_status = 'delivering'
+        error.allowed_actions = ['sign', 'transfer']
+        throw error
+      }
+      const error = new Error('无权撤回该转单')
+      error.status = 403
+      throw error
+    },
+  })
+  const page = loadPage('packages/delivery/pages/task/detail/index.ts', { api })
+  page.onLoad({ task_no: 'SH20261215001' })
+  await flush()
+  await flush()
+  tickSkeletonExit(t)
+
+  await page.onWithdrawTransfer({ currentTarget: { dataset: { requestId: 7 } } })
+  assert.equal(calls.rejectTransfer || 0, 1)
+  assert.equal(page.data.withdrawingRequestId, 0)
+  // 409 后 load() 成功会清 errorMessage，但 toast 文案与撤回态复位是稳定断言
+  assert.equal(wxState.toast.at(-1).title, '任务状态已变为「配送中」')
+
+  mode = 'forbidden'
+  await page.onWithdrawTransfer({ currentTarget: { dataset: { requestId: 7 } } })
+  assert.equal(page.data.errorMessage, '无权撤回该转单')
+  assert.equal(page.data.withdrawingRequestId, 0, '403 后复位撤回态')
+})
+
+test('task/detail：本人 pending 转出期间隐藏底部「转单」入口，撤回入口保留；撤回后转单入口恢复', async (t) => {
+  setupTimers(t)
+  resetWxState()
+  let withdrawn = false
+  const { api } = makeApi({
+    fetchCourierTask: async () =>
+      makeDetail({
+        actions: ['transfer'],
+        transfers: [
+          {
+            request_id: 7,
+            task_no: 'SH20261215001',
+            from_courier_id: 1,
+            to_courier_id: 2,
+            initiated_by: 'courier',
+            status: withdrawn ? 'withdrawn' : 'pending',
+            reason: '临时有事',
+            created_at: '2026-12-15T02:00:00Z',
+            decided_at: withdrawn ? '2026-12-15T02:10:00Z' : null,
+          },
+        ],
+      }),
+    rejectTransfer: async () => {
+      withdrawn = true
+      return { request_id: 7, task_no: 'SH20261215001', from_courier_id: 1, to_courier_id: 2, status: 'withdrawn', reason: '临时有事', key: 'k' }
+    },
+  })
+  const page = loadPage('packages/delivery/pages/task/detail/index.ts', { api })
+  page.onLoad({ task_no: 'SH20261215001' })
+  await flush()
+  await flush()
+  tickSkeletonExit(t)
+
+  // 本人 pending：actions 含 transfer 但 can_transfer 应为 false（隐藏底部入口，避免必吃 409）
+  assert.equal(page.data.detail.can_transfer, false, '本人 pending 转出期间应隐藏底部「转单」入口')
+  assert.equal(page.data.detail.transfers[0].can_withdraw, true, '撤回入口应保留')
+
+  // 撤回后转 pending → withdrawn，底部「转单」入口恢复
+  await page.onWithdrawTransfer({ currentTarget: { dataset: { requestId: 7 } } })
+  await flush()
+  assert.equal(page.data.detail.can_transfer, true, '撤回后无 pending 申请，底部「转单」入口应恢复')
+  assert.equal(page.data.detail.transfers[0].can_withdraw, false, '已撤回，行内撤回入口消失')
+})
+
+test('task/detail：can_withdraw 动态断言——非本人发起的 pending 为 false（即便 from_courier_id 不等于当前责任人）', async (t) => {
+  setupTimers(t)
+  resetWxState()
+  // from_courier_id=99 不等于当前责任人（makeTask 默认 courier_id=1）
+  const { api } = makeApi({
+    fetchCourierTask: async () =>
+      makeDetail({
+        actions: ['transfer'],
+        transfers: [
+          {
+            request_id: 9,
+            task_no: 'SH20261215001',
+            from_courier_id: 99,
+            to_courier_id: 1,
+            initiated_by: 'staff',
+            status: 'pending',
+            reason: '后台强制指派',
+            created_at: '2026-12-15T02:00:00Z',
+            decided_at: null,
+          },
+        ],
+      }),
+  })
+  const page = loadPage('packages/delivery/pages/task/detail/index.ts', { api })
+  page.onLoad({ task_no: 'SH20261215001' })
+  await flush()
+  await flush()
+  tickSkeletonExit(t)
+
+  // 非本人发起的 pending：can_withdraw=false；但底部 can_transfer 不受影响（不是本人 pending）
+  assert.equal(page.data.detail.transfers[0].can_withdraw, false, '非本人发起的 pending 不应有撤回入口')
+  assert.equal(page.data.detail.can_transfer, true, '非本人 pending 不影响底部转单入口')
+})
+
 test('迟到响应不写数据：pool / tasks / task/detail / fees 超时后 resolve 旧请求不改状态', async (t) => {
   setupTimers(t)
 
@@ -1816,6 +2009,13 @@ test('S4 静态：骨架/空态/状态标签/无硬编码色/无「暂无」/表
   assert.ok(detailWxml.includes('bindtap="goReject"'))
   assert.ok(detailWxml.includes('bindtap="goSign"'))
   assert.ok(detailWxml.includes('交接历史') && detailWxml.includes('等待派单'))
+  assert.ok(detailWxml.includes('bindtap="onWithdrawTransfer"'), 'task/detail 需接入撤回转单 handler')
+  assert.ok(detailWxml.includes('item.can_withdraw'), '撤回转单入口由 can_withdraw（本人 pending）驱动')
+  assert.ok(detailTs.includes('can_withdraw: item.status === \'pending\' && item.from_courier_id'), '撤回入口判定=pending 且本人发起')
+  assert.ok(detailTs.includes('withdrawingRequestId'), '撤回转单需防重复点击守卫')
+  assert.ok(detailTs.includes('await rejectTransfer(requestId, key)'), '撤回走 POST /transfer-requests/{id}/reject 端点')
+  assert.ok(detailTs.includes('await this.load()'), '撤回成功/冲突后需刷新任务详情')
+  assert.match(detailTs, /can_transfer:\s*\n\s*actions\.indexOf\('transfer'\) >= 0 &&\s*\n\s*!task\.transfers\.some\(/, '本人 pending 转出期间应隐藏底部「转单」入口')
 
   const signWxml = read(`${delivery}/sign/index.wxml`)
   assert.ok(signWxml.includes("{{submitting ? '提交中…' : '确认签收'}}"))
