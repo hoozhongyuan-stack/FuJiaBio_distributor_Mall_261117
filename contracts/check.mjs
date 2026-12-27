@@ -2533,12 +2533,15 @@ for (const path of M5_05_PATHS) {
       }
     }
   }
+  const isPlainSchemaObject = (value) =>
+    value !== null && typeof value === 'object' && !Array.isArray(value)
   const assertClosedKeywordWhitelist = (node, path, seen = new Set(), isRoot = false) => {
     if (!node || typeof node !== 'object' || seen.has(node)) return
     seen.add(node)
-    if (Array.isArray(node)) {
-      node.forEach((item, index) =>
-        assertClosedKeywordWhitelist(item, `${path}[${index}]`, seen, false),
+    if (!isPlainSchemaObject(node)) {
+      check(
+        false,
+        `MP-B3 ${path} 闭集 schema 必须是普通对象（禁止 null/布尔/字符串/数组），实际 ${JSON.stringify(node)}`,
       )
       return
     }
@@ -2568,12 +2571,11 @@ for (const path of M5_05_PATHS) {
     assertPropertyKeywordWhitelist(node, path, seen)
   }
   const assertPropertyKeywordWhitelist = (node, path, seen = new Set()) => {
-    if (!node || typeof node !== 'object') return
-    if (Array.isArray(node)) {
-      if (seen.has(node)) return
-      seen.add(node)
-      node.forEach((item, index) =>
-        assertPropertyKeywordWhitelist(item, `${path}[${index}]`, seen),
+    // 受审闭集节点的属性 schema 必须是普通对象；null/布尔/字符串/数组直接失败。
+    if (!isPlainSchemaObject(node)) {
+      check(
+        false,
+        `MP-B3 ${path} 属性 schema 必须是普通对象（禁止 null/布尔/字符串/数组），实际 ${JSON.stringify(node)}`,
       )
       return
     }
@@ -2687,8 +2689,11 @@ for (const path of M5_05_PATHS) {
     }
     walk(schema, label, new Set())
     for (const entry of entries) {
-      if (entry.field !== 'receiver_phone' && entry.field !== 'phone') continue
-      if (entry.field === 'receiver_phone' && entry.path === `${label}.properties.receiver_phone`) {
+      if (!String(entry.field).toLowerCase().includes('phone')) continue
+      if (
+        entry.field === 'receiver_phone' &&
+        entry.path === `${label}.properties.receiver_phone`
+      ) {
         const type = entry.schema?.type
         check(
           type === 'null' ||
@@ -2698,7 +2703,7 @@ for (const path of M5_05_PATHS) {
       } else {
         check(
           false,
-          `MP-B3 ${entry.path} 不得出现敏感电话字段 ${entry.field}（仅根 receiver_phone 允许且必须为 null）`,
+          `MP-B3 ${entry.path} 不得出现含 phone 的敏感字段 ${entry.field}（不区分大小写；仅根 receiver_phone: null 例外）`,
         )
       }
     }
@@ -2997,6 +3002,33 @@ for (const path of M5_05_PATHS) {
       check(
         schema?.type === 'string',
         `MP-B3 PoolTaskDetail.${field} 必须声明为 string（C17 复用任务详情展示字段）`,
+      )
+    }
+    const poolScalarTypes = {
+      task_no: 'string',
+      order_no: 'string',
+      status: 'string',
+      warehouse_name: 'string',
+      customer_company: 'string',
+      store_short_name: 'string',
+      receiver: 'string',
+      receiver_phone: 'null',
+      receiver_address: 'string',
+      delivery_area: ['string', 'null'],
+      expected_slot: ['string', 'null'],
+      box_count: 'integer',
+      estimated_weight_kg: ['number', 'null'],
+      receivable_cent: 'integer',
+      courier_fee_cent: ['integer', 'null'],
+      remark: 'string',
+      allowed_actions: 'array',
+      items: 'array',
+    }
+    for (const [field, expected] of Object.entries(poolScalarTypes)) {
+      expectTypes(
+        poolSchema?.properties?.[field],
+        expected,
+        `PoolTaskDetail.${field}`,
       )
     }
   }
@@ -3621,6 +3653,12 @@ for (const path of M5_05_PATHS) {
   assertExplicitMiniBearerSecurity(
     incomingOp,
     'MP-B3 GET /couriers/me/transfer-requests',
+  )
+  const taskDetailOp = doc?.paths?.['/delivery-tasks/{task_no}']?.get
+  assertExactRefSchema(
+    taskDetailOp?.responses?.['200']?.content?.['application/json']?.schema,
+    '#/components/schemas/CourierTaskDetail',
+    'MP-B3 GET /delivery-tasks/{task_no} 200',
   )
   check(
     poolDetailOp?.responses?.['401']?.$ref === '#/components/responses/Unauthorized',

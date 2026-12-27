@@ -3,6 +3,37 @@
 // 不支持锚点/别名/多文档等 OpenAPI 契约未使用的语法；遇到超出子集的写法会直接抛错，
 // 以便 CI 立刻发现契约里出现了校验器无法理解的格式。
 
+// 仅支持本文件头声明的 YAML 子集；锚点(&)、别名(*)、合并键(<<)、标签(!)等
+// 未加引号的超子集语法必须显式抛错，避免解析器静默产出错误结构或丢失对象引用语义。
+function assertPlainTextSupported(text, context) {
+  // 仅在 token 边界识别锚点/别名/合并键（如 `&a`、`*a`、`<<` 或 `<<: *base`），
+  // 不误伤普通文本中的 `image/*`、`a&b` 等子串。
+  if (
+    /(^|[\s,\[\]{}])[&*][A-Za-z0-9_-]*/.test(text) ||
+    /(^|[\s,\[\]{}])<<(?=$|[\s,\[\]{}:])/.test(text)
+  ) {
+    throw new Error(`不支持的 YAML 超子集语法（锚点/别名/合并键）${context}: ${text}`)
+  }
+  if (/(^|[\s,\[\]{}])![A-Za-z0-9_!\-]+/.test(text)) {
+    throw new Error(`不支持的 YAML 超子集语法（标签）${context}: ${text}`)
+  }
+}
+
+function isQuotedText(text) {
+  const t = text.trim()
+  return t.length >= 2 && ((t[0] === "'" && t.endsWith("'")) || (t[0] === '"' && t.endsWith('"')))
+}
+
+/** 使用自有属性写入映射键，确保 `__proto__` 等键不丢且不污染 Object.prototype。 */
+function setOwnEntry(target, key, value) {
+  Object.defineProperty(target, key, {
+    value,
+    enumerable: true,
+    writable: true,
+    configurable: true,
+  })
+}
+
 function indentOf(line) {
   let i = 0
   while (i < line.length && line[i] === ' ') i++
@@ -68,6 +99,7 @@ function parseFlowScalar(text) {
   if (t === 'false') return false
   if (t === 'null' || t === '~' || t === '') return null
   if (t[0] === "'" || t[0] === '"') return unquote(t)
+  assertPlainTextSupported(t, 'flow scalar')
   if (/^-?\d+$/.test(t)) return Number(t)
   return t
 }
@@ -146,12 +178,13 @@ function parseFlow(text, start = 0) {
         const from = i
         while (i < n && text[i] !== ':') i++
         key = text.slice(from, i).trim()
+        assertPlainTextSupported(key, 'flow map key')
       }
       skip()
       if (text[i] !== ':') throw new Error('flow 映射缺少冒号')
       i++
       skip()
-      out[key] = parseValue()
+      setOwnEntry(out, key, parseValue())
       skip()
       if (text[i] === ',') {
         i++
@@ -260,20 +293,21 @@ export function parseYaml(text) {
         throw new Error(`不是合法的键值行（超出 YAML 子集或等缩进多行纯量）line ${idx + 1}: ${line}`)
       }
       const [keyRaw, rest] = split
+      if (!isQuotedText(keyRaw)) assertPlainTextSupported(keyRaw, `line ${idx + 1} key`)
       const key = unquote(keyRaw)
       idx++
       if (rest === '|' || rest === '|-' || rest === '>' || rest === '>-') {
         const [value, next] = parseBlockScalar(idx, indent)
-        out[key] = value
+        setOwnEntry(out, key, value)
         idx = next
       } else if (rest === '') {
         const next = nextMeaningful(idx)
         if (next >= lines.length || indentOf(lines[next]) <= indent) {
-          out[key] = null
+          setOwnEntry(out, key, null)
         } else {
           const childIndent = indentOf(lines[next])
           const [value, nextIdx] = parseBlock(next, childIndent)
-          out[key] = value
+          setOwnEntry(out, key, value)
           idx = nextIdx
         }
       } else {
@@ -289,7 +323,7 @@ export function parseYaml(text) {
           balance = flowBalance(full)
           idx++
         }
-        out[key] = parseValueText(full)
+        setOwnEntry(out, key, parseValueText(full))
       }
     }
     return [out, idx]

@@ -1,17 +1,16 @@
 // 契约守卫自身的负向回归（无第三方依赖）：防 fail-open。
 //
-// 口径：1 正向 + 6 组负向（展开 47 个变异）。
+// 口径：1 正向 + 6 组负向（展开 64 个变异）。
 // 正向：当前 openapi.yaml 必须零失败；
 // 负向：逐组改坏契约文本，守卫必须失败且给出可定位信息：
-//   1) 路径级 200 绑定（11）：pool-detail 绑定 5、delivery-tasks items 精确绑定 1、
-//      200 根包装 properties/required/组合关键字/patternProperties/meta 精确 $ref 5；
+//   1) 路径级 200 绑定（16）：pool-detail 5、delivery-tasks items 1、delivery-tasks
+//      根包装 6、任务详情 200 精确 $ref 4（含 sibling properties/description、allOf/oneOf 包装）；
 //   2) 路径级 200 绑定 inbox（7）：items 改指 DeliveryTask / anyOf/allOf 替换 /
 //      items 同级 oneOf / wrapper 同级 anyOf/allOf / 缺 401；
 //   3) 鉴权（8）：两个 operation 的 security: [] / 多方案 / 混匿名 / 非空 scope；
-//   4) 闭集关键字白名单与 patternProperties（17）：Incoming/Pool/Courier 根与嵌套
-//      patternProperties、DeliveryTask 根 patternProperties、allowed_actions.items
-//      type:object/{}/根字段 type:object 夹带、Pool items 嵌套 receiver_phone、
-//      Courier 嵌套闭集 if/then 未知关键字；
+//   4) 闭集关键字白名单与 patternProperties（29）：原有 17 + 非对象属性
+//      null/true/[]/字符串（Pool/Courier 各 4）、标量 {}/缺 type/type 含 object、
+//      Pool 子树 phone_number 变体；
 //   5) IncomingTransferRequest 组合关键字（2）：根 oneOf、属性级 oneOf 夹带手机号/成本；
 //   6) N1 大厅列表隐藏手机号说明与类型（2）。
 import assert from 'node:assert/strict'
@@ -30,7 +29,7 @@ const INBOX_PATH = '/couriers/me/transfer-requests'
 let mutationTotal = 0
 
 after(() => {
-  assert.equal(mutationTotal, 47, '负向回归必须精确展开 47 个变异')
+  assert.equal(mutationTotal, 64, '负向回归必须精确展开 64 个变异')
 })
 
 function mutatePath(raw, path, mutate) {
@@ -82,7 +81,7 @@ test('正向：当前 openapi.yaml 通过（零失败）', () => {
   assert.deepEqual(failuresOf(baseline), [])
 })
 
-test('负向 1/6：路径级 200 绑定 pool-detail / delivery-tasks（11 个变异）', () => {
+test('负向 1/6：路径级 200 绑定 pool-detail / delivery-tasks / task detail（16 个变异）', () => {
   const refLine = "                $ref: '#/components/schemas/PoolTaskDetail'"
 
   const changedRef = mutatePath(baseline, POOL_PATH, (body) => {
@@ -187,6 +186,55 @@ test('负向 1/6：路径级 200 绑定 pool-detail / delivery-tasks（11 个变
     '/delivery-tasks 200.meta',
     'PageMeta',
   ])
+
+  const extraRootKeyword = mutatePath(baseline, '/delivery-tasks', (body) => {
+    const target = '              schema:\n                type: object\n                required: [items, meta]'
+    assertMutationIncludes(body, target, 'delivery-tasks 200 root')
+    return body.replace(
+      target,
+      '              schema:\n                type: object\n                nullable: true\n                required: [items, meta]',
+    )
+  })
+  expectFailure(extraRootKeyword, 'GET /delivery-tasks 200 根包装未知关键字', [
+    '200 根包装仅允许',
+    'nullable',
+  ])
+
+  const taskDetailRef = "                $ref: '#/components/schemas/CourierTaskDetail'"
+  const taskDetailSiblingProps = mutatePath(baseline, '/delivery-tasks/{task_no}', (body) => {
+    assertMutationIncludes(body, taskDetailRef, 'task detail 200 $ref')
+    return body.replace(
+      taskDetailRef,
+      `${taskDetailRef}\n                properties:\n                  estimated_delivery_fee_cent: { type: integer }`,
+    )
+  })
+  expectFailure(taskDetailSiblingProps, '任务详情 200 同级 properties 夹带成本字段', [
+    '/delivery-tasks/{task_no} 200',
+    'CourierTaskDetail',
+  ])
+
+  const taskDetailSiblingDesc = mutatePath(baseline, '/delivery-tasks/{task_no}', (body) => {
+    assertMutationIncludes(body, taskDetailRef, 'task detail 200 $ref')
+    return body.replace(taskDetailRef, `${taskDetailRef}\n                description: 绕过绑定`)
+  })
+  expectFailure(taskDetailSiblingDesc, '任务详情 200 同级 description', [
+    '/delivery-tasks/{task_no} 200',
+    'CourierTaskDetail',
+  ])
+
+  for (const key of ['allOf', 'oneOf']) {
+    const wrapped = mutatePath(baseline, '/delivery-tasks/{task_no}', (body) => {
+      assertMutationIncludes(body, taskDetailRef, 'task detail 200 $ref')
+      return body.replace(
+        taskDetailRef,
+        `                ${key}:\n                  - $ref: '#/components/schemas/CourierTaskDetail'`,
+      )
+    })
+    expectFailure(wrapped, `任务详情 200 用 ${key} 包装`, [
+      '/delivery-tasks/{task_no} 200',
+      'CourierTaskDetail',
+    ])
+  }
 })
 
 test('负向 2/6：路径级 200 绑定 inbox（7 个变异）', () => {
@@ -287,7 +335,7 @@ const PATTERN_BLOCK =
 const NESTED_PATTERN_BLOCK =
   "          patternProperties:\n            x_:\n              type: object\n              properties:\n                receiver_phone: { type: string }\n                cost_price: { type: integer }\n"
 
-test('负向 4/6：闭集关键字白名单与 patternProperties（17 个变异）', () => {
+test('负向 4/6：闭集关键字白名单、属性对象与 patternProperties（29 个变异）', () => {
   const incomingRoot = mutateSchema(baseline, 'IncomingTransferRequest', (body) => {
     const target = '      type: object\n      additionalProperties: false\n'
     assertMutationIncludes(body, target, 'Incoming root')
@@ -445,6 +493,68 @@ test('负向 4/6：闭集关键字白名单与 patternProperties（17 个变异�
       'then',
     ])
   }
+
+  for (const name of schemaNames) {
+    for (const [label, replacement] of [
+      ['null', 'null'],
+      ['true', 'true'],
+      ['[]', '[]'],
+      ['字符串', '"string"'],
+    ]) {
+      const mutated = mutateSchema(baseline, name, (body) => {
+        const target = '        task_no: { type: string }'
+        assertMutationIncludes(body, target, `${name} task_no`)
+        return body.replace(target, `        task_no: ${replacement}`)
+      })
+      expectFailure(mutated, `${name}.task_no 根标量改为 ${label}`, [
+        `${name}.properties.task_no`,
+        '必须是普通对象',
+      ])
+    }
+  }
+
+  const emptyScalar = mutateSchema(baseline, 'IncomingTransferRequest', (body) => {
+    const target = '        task_no: { type: string }'
+    assertMutationIncludes(body, target, 'Incoming task_no')
+    return body.replace(target, '        task_no: {}')
+  })
+  expectFailure(emptyScalar, '标量属性为空对象 {}', [
+    'IncomingTransferRequest.properties.task_no',
+    '空 schema',
+  ])
+
+  const missingType = mutateSchema(baseline, 'IncomingTransferRequest', (body) => {
+    const target = '        task_no: { type: string }'
+    assertMutationIncludes(body, target, 'Incoming task_no')
+    return body.replace(target, '        task_no: { description: 缺失类型 }')
+  })
+  expectFailure(missingType, '标量属性缺少 type', [
+    'IncomingTransferRequest.properties.task_no',
+    '显式声明 type',
+  ])
+
+  const objectInTypeArray = mutateSchema(baseline, 'IncomingTransferRequest', (body) => {
+    const target = '        task_no: { type: string }'
+    assertMutationIncludes(body, target, 'Incoming task_no')
+    return body.replace(target, '        task_no: { type: [string, object] }')
+  })
+  expectFailure(objectInTypeArray, "标量 type: ['string','object']", [
+    'IncomingTransferRequest.properties.task_no',
+    'type 含 object',
+  ])
+
+  const phoneNumberVariant = mutateSchema(baseline, 'PoolTaskDetail', (body) => {
+    const target = "              image_key: { type: [string, 'null'] }\n"
+    assertMutationIncludes(body, target, 'Pool items image_key')
+    return body.replace(
+      target,
+      `${target}              phone_number: { type: string }\n`,
+    )
+  })
+  expectFailure(phoneNumberVariant, 'Pool 子树 phone_number 变体', [
+    'PoolTaskDetail.properties.items.items.properties.phone_number',
+    '含 phone',
+  ])
 })
 
 test('负向 5/6：IncomingTransferRequest 组合关键字（2 个变异：根/属性 oneOf 夹带）', () => {
