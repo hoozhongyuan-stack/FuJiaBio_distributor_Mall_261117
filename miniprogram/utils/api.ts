@@ -1020,6 +1020,8 @@ export interface DeliveryTask {
   status: DeliveryTaskStatus
   warehouse_name: string
   customer_company: string
+  /** 门店简称（未维护为空串，展示可回退公司名）。 */
+  store_short_name?: string
   receiver: string
   receiver_phone: string
   receiver_address: string
@@ -1097,6 +1099,8 @@ export interface CourierTaskDetail extends DeliveryTask {
   grab_published_at: string | null
   started_at: string | null
   signed_at: string | null
+  /** 订单备注（配送备注）；无备注为空串。 */
+  remark: string
   allowed_actions: string[]
   items: CourierTaskItem[]
   /** 状态变更历史（B3/B-16；旧后端可能不返回）。 */
@@ -1104,6 +1108,29 @@ export interface CourierTaskDetail extends DeliveryTask {
   transfers: TransferRecord[]
   sign: SignRecordSummary | null
   transfer_candidates: TransferCandidate[]
+}
+
+/** 抢单大厅池内只读详情（C17：复用任务详情展示字段，隐藏客户手机号）。 */
+export interface PoolTaskDetail {
+  task_no: string
+  order_no: string
+  status: 'pending_grab'
+  warehouse_name: string
+  customer_company: string
+  store_short_name: string
+  receiver: string
+  /** 领取前脱敏固定为 null（不展示客户手机号）。 */
+  receiver_phone: null
+  receiver_address: string
+  delivery_area: string | null
+  expected_slot: ExpectedSlot | null
+  box_count: number
+  estimated_weight_kg: number | null
+  receivable_cent: number
+  courier_fee_cent: number | null
+  remark: string
+  allowed_actions: string[]
+  items: CourierTaskItem[]
 }
 
 export interface IncomingTransferRequest {
@@ -1114,6 +1141,13 @@ export interface IncomingTransferRequest {
   reason: string
   status: string
   created_at: string
+  /** 客户公司名（盲接展示，隐藏电话）。 */
+  customer_company: string
+  /** 门店简称（未维护为空串，展示可回退公司名）。 */
+  store_short_name: string
+  receiver_address: string
+  box_count: number
+  receivable_cent: number
 }
 
 export interface RecoveryProduct {
@@ -1244,6 +1278,11 @@ export function fetchDeliveryTasks(query: {
 
 export function fetchCourierTask(taskNo: string): Promise<CourierTaskDetail> {
   return get<CourierTaskDetail>(`/delivery-tasks/${encodeURIComponent(taskNo)}`)
+}
+
+/** 抢单大厅池内只读详情（仅 `pending_grab`；客户手机号由后端置 null）。 */
+export function fetchPoolTaskDetail(taskNo: string): Promise<PoolTaskDetail> {
+  return get<PoolTaskDetail>(`/delivery-tasks/${encodeURIComponent(taskNo)}/pool-detail`)
 }
 
 export function grabTask(taskNo: string, idempotencyKey: string): Promise<DeliveryTask> {

@@ -9,6 +9,13 @@
   color: var(--color-text-warning);
 }
 
+.remark-value {
+  max-width: 65%;
+  text-align: right;
+  word-break: break-all;
+  line-height: 1.5;
+}
+
 .sign-value {
   max-width: 65%;
   text-align: right;

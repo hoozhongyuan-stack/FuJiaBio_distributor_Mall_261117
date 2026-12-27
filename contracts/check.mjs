@@ -2510,6 +2510,7 @@ for (const path of M5_05_PATHS) {
       'status',
       'warehouse_name',
       'customer_company',
+      'store_short_name',
       'receiver',
       'receiver_phone',
       'receiver_address',
@@ -2519,6 +2520,7 @@ for (const path of M5_05_PATHS) {
       'estimated_weight_kg',
       'receivable_cent',
       'courier_fee_cent',
+      'remark',
       'allowed_actions',
       'items',
     ],
@@ -2594,19 +2596,26 @@ for (const path of M5_05_PATHS) {
     'MP-B3 GET /shop-info 必须匿名可读（security: []）',
   )
 
-  // PoolTaskDetail：白名单闭合、脱敏 null、无配送员/成本字段。
+  // PoolTaskDetail：白名单闭合、C17 裁决（复用任务详情字段 + 隐藏电话）、无配送员/成本字段。
   const poolSchema = doc?.components?.schemas?.PoolTaskDetail
   check(
     poolSchema?.additionalProperties === false,
     'MP-B3 PoolTaskDetail 必须声明 additionalProperties: false',
   )
-  for (const field of ['customer_company', 'receiver', 'receiver_phone', 'receiver_address']) {
-    const schema = poolSchema?.properties?.[field]
+  {
+    const phoneSchema = poolSchema?.properties?.receiver_phone
     check(
-      schema?.type === 'null' ||
-        (Array.isArray(schema?.type) && schema.type.length === 1 && schema.type[0] === 'null'),
-      `MP-B3 PoolTaskDetail.${field} 必须声明为 null（领取前脱敏）`,
+      phoneSchema?.type === 'null' ||
+        (Array.isArray(phoneSchema?.type) && phoneSchema.type.length === 1 && phoneSchema.type[0] === 'null'),
+      'MP-B3 PoolTaskDetail.receiver_phone 必须声明为 null（领取前隐藏客户手机号）',
     )
+    for (const field of ['customer_company', 'store_short_name', 'receiver', 'receiver_address', 'remark']) {
+      const schema = poolSchema?.properties?.[field]
+      check(
+        schema?.type === 'string',
+        `MP-B3 PoolTaskDetail.${field} 必须声明为 string（C17 复用任务详情展示字段）`,
+      )
+    }
   }
   for (const leaked of ['courier_id', 'courier_name', 'courier_phone', 'abnormal_reason']) {
     check(
@@ -2851,6 +2860,7 @@ for (const path of M5_05_PATHS) {
     'status',
     'warehouse_name',
     'customer_company',
+    'store_short_name',
     'receiver',
     'receiver_phone',
     'receiver_address',
@@ -2868,6 +2878,7 @@ for (const path of M5_05_PATHS) {
     'courier_name',
     'courier_phone',
     'abnormal_reason',
+    'remark',
     'version',
     'grab_published_at',
     'started_at',
@@ -3095,6 +3106,60 @@ for (const path of M5_05_PATHS) {
   )
   assertNoCostFields(courierDetail, 'CourierTaskDetail')
   assertNoCostFields(poolSchema?.properties?.items, 'PoolTaskDetail.items[]')
+
+  // 转单接收方盲接：精确闭集 + 字段类型 + 禁止手机号/收货人姓名。
+  const incomingFields = [
+    'request_id',
+    'task_no',
+    'from_courier_id',
+    'from_courier_name',
+    'reason',
+    'status',
+    'created_at',
+    'customer_company',
+    'store_short_name',
+    'receiver_address',
+    'box_count',
+    'receivable_cent',
+  ]
+  const incomingSchema = doc?.components?.schemas?.IncomingTransferRequest
+  check(
+    incomingSchema?.additionalProperties === false,
+    'MP-B3 IncomingTransferRequest 必须声明 additionalProperties: false',
+  )
+  expectExactProps('IncomingTransferRequest', incomingFields)
+  expectExactRequired(incomingSchema, incomingFields, 'IncomingTransferRequest')
+  const incomingTypes = {
+    request_id: 'integer',
+    task_no: 'string',
+    from_courier_id: 'integer',
+    from_courier_name: 'string',
+    reason: 'string',
+    status: 'string',
+    created_at: 'string',
+    customer_company: 'string',
+    store_short_name: 'string',
+    receiver_address: 'string',
+    box_count: 'integer',
+    receivable_cent: 'integer',
+  }
+  for (const [field, expected] of Object.entries(incomingTypes)) {
+    expectTypes(
+      incomingSchema?.properties?.[field],
+      expected,
+      `IncomingTransferRequest.${field}`,
+    )
+  }
+  for (const hidden of ['receiver_phone', 'phone', 'receiver']) {
+    check(
+      !schemaProperties('IncomingTransferRequest').has(hidden),
+      `MP-B3 IncomingTransferRequest 不得输出盲接隐藏字段 ${hidden}`,
+    )
+  }
+  check(
+    String(doc?.paths?.['/couriers/me/transfer-requests']?.get?.description ?? '').includes('隐藏客户手机号'),
+    'MP-B3 GET /couriers/me/transfer-requests 说明必须写明隐藏客户手机号',
+  )
 
   check(
     String(doc?.paths?.['/orders/{order_no}']?.get?.description ?? '').includes('salesperson_scope') &&

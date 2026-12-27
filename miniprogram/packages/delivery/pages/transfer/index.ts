@@ -16,6 +16,7 @@ import {
 } from '../../../../utils/api'
 import { DatasetEvent, InputEvent } from '../../../../utils/events'
 import { deliveryTaskStatusText, formatDateTime } from '../../../../utils/format'
+import { fenToYuan } from '../../../../utils/money'
 import {
   describeError,
   isApiError,
@@ -32,6 +33,9 @@ interface IncomingView {
   request_id: number
   task_no: string
   from_courier_name: string
+  customer_name: string
+  address: string
+  summary_text: string
   reason: string
   time_text: string
 }
@@ -150,13 +154,31 @@ Page({
         incomingLoading: false,
         incomingLoaded: true,
         errorKind: '',
-        incoming: rows.map((item) => ({
-          request_id: item.request_id,
-          task_no: item.task_no,
-          from_courier_name: item.from_courier_name,
-          reason: item.reason,
-          time_text: formatDateTime(item.created_at),
-        })),
+        incoming: rows.map((item) => {
+          const shortName =
+            typeof item.store_short_name === 'string' ? item.store_short_name.trim() : ''
+          const company =
+            typeof item.customer_company === 'string' ? item.customer_company.trim() : ''
+          const customerName = shortName !== '' ? shortName : company
+          const address = typeof item.receiver_address === 'string' ? item.receiver_address : ''
+          const hasSummary =
+            typeof item.box_count === 'number' && typeof item.receivable_cent === 'number'
+          const amountText =
+            hasSummary && item.receivable_cent > 0
+              ? `¥${fenToYuan(item.receivable_cent)}`
+              : '在线已付'
+          const summaryText = hasSummary ? `件数 ${item.box_count} 件 · 金额 ${amountText}` : ''
+          return {
+            request_id: item.request_id,
+            task_no: item.task_no,
+            from_courier_name: item.from_courier_name,
+            customer_name: customerName,
+            address,
+            summary_text: summaryText,
+            reason: item.reason,
+            time_text: formatDateTime(item.created_at),
+          }
+        }),
       })
     } catch (error) {
       if (isSessionTerminated(error)) return

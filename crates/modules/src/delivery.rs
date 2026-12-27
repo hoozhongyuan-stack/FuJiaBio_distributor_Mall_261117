@@ -98,6 +98,8 @@ pub struct DeliveryTaskRecord {
     pub warehouse_id: WarehouseId,
     pub warehouse_name: String,
     pub customer_company: String,
+    /// 门店简称（`customers.store_short_name`；可能为空串，由展示层回退公司名）。
+    pub store_short_name: String,
     pub receiver: String,
     pub receiver_phone: String,
     pub receiver_address: String,
@@ -148,7 +150,10 @@ pub struct TransferRequestRecord {
     pub decided_at: Option<DateTime<Utc>>,
 }
 
-/// 待我确认的转单申请（接收方视角，M3-14）：申请本体 + 申请方姓名。
+/// 待我确认的转单申请（接收方视角，M3-14）：申请本体 + 申请方姓名 + 盲接摘要。
+///
+/// 盲接字段集：任务号 / 客户简称（公司名 + 门店简称）/ 地址 / 件数 / 金额；
+/// **不包含客户电话**（`receiver_phone` 不入投影，也不进响应）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IncomingTransferRecord {
     pub request_id: i64,
@@ -158,6 +163,11 @@ pub struct IncomingTransferRecord {
     pub reason: String,
     pub status: String,
     pub created_at: DateTime<Utc>,
+    pub customer_company: String,
+    pub store_short_name: String,
+    pub receiver_address: String,
+    pub box_count: i64,
+    pub receivable_cent: i64,
 }
 
 /// 配送员月度配送费逐单行（M3-14/B-08，`GET /couriers/me/delivery-fees`）。

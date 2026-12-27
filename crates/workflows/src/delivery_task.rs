@@ -1160,6 +1160,7 @@ impl DeliveryTaskWorkflow {
                 .collect::<Vec<_>>();
 
             let mut body = task_json(&task, false, true);
+            body["remark"] = json!(detail.remark);
             body["recovery_cent"] = json!(task.recovery_cent);
             body["collected_cent"] = json!(task.collected_cent);
             body["grab_published_at"] = json!(task.grab_published_at);
@@ -1212,10 +1213,9 @@ impl DeliveryTaskWorkflow {
         finish(tx, result).await
     }
 
-    /// 抢单大厅池内任务详情（B-07）：任何在用配送员可读**待抢单**任务，领取前脱敏。
-    ///
-    /// 隐藏门店（`customer_company`）、联系人（`receiver`/`receiver_phone`）与详细地址
-    /// （`receiver_address`），只保留取送路线（仓库/区域）、时段、货物概要、配送费与代收；
+    /// 抢单大厅池内任务详情（B-07 / C17 裁决）：任何在用配送员可读**待抢单**任务，
+    /// 只读复用任务详情字段（含客户/门店简称、收货人、地址、件数、金额、时段与备注），
+    /// 领取前**隐藏客户手机号**（`receiver_phone` 固定为 `null`，其余收件展示字段与任务详情一致）。
     /// 非待抢单任务返回 409（带 `current_status` 与 `allowed_actions`），不存在返回 404。
     pub async fn pool_detail(
         &self,
@@ -1250,7 +1250,9 @@ impl DeliveryTaskWorkflow {
                 .find_order_detail(&mut *tx, &task.order_no)
                 .await?
                 .ok_or(AppError::NotFound)?;
-            // 池内详情用显式白名单 DTO：不输出任何配送员字段（courier_*）/异常原因/成本或行级费用。
+            // 池内详情用显式白名单 DTO：复用任务详情展示字段，但隐藏客户手机号
+            // （`receiver_phone` 恒为 null），且不输出配送员字段（courier_*）/异常原因/
+            // 成本或行级费用；抢单前仍只读。
             let items = detail
                 .items
                 .iter()
@@ -1270,16 +1272,18 @@ impl DeliveryTaskWorkflow {
                 "order_no": task.order_no,
                 "status": task.status,
                 "warehouse_name": task.warehouse_name,
-                "customer_company": Value::Null,
-                "receiver": Value::Null,
+                "customer_company": task.customer_company,
+                "store_short_name": task.store_short_name,
+                "receiver": task.receiver,
                 "receiver_phone": Value::Null,
-                "receiver_address": Value::Null,
+                "receiver_address": task.receiver_address,
                 "delivery_area": task.delivery_area,
                 "expected_slot": task.expected_slot,
                 "box_count": task.box_count,
                 "estimated_weight_kg": weight_as_f64(task.estimated_weight_kg),
                 "receivable_cent": task.receivable_cent,
                 "courier_fee_cent": courier_fee_for(&task.status, task.courier_fee_cent),
+                "remark": detail.remark,
                 "allowed_actions": task_allowed_actions_for(&task.status),
                 "items": items,
             }))
@@ -1806,6 +1810,7 @@ pub fn task_json(task: &DeliveryTaskRecord, include_fee: bool, include_courier_f
         "status": task.status,
         "warehouse_name": task.warehouse_name,
         "customer_company": task.customer_company,
+        "store_short_name": task.store_short_name,
         "receiver": task.receiver,
         "receiver_phone": task.receiver_phone,
         "receiver_address": task.receiver_address,

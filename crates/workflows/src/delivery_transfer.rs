@@ -116,6 +116,11 @@ impl DeliveryTransferWorkflow {
                             "reason": item.reason,
                             "status": item.status,
                             "created_at": item.created_at,
+                            "customer_company": item.customer_company,
+                            "store_short_name": item.store_short_name,
+                            "receiver_address": item.receiver_address,
+                            "box_count": item.box_count,
+                            "receivable_cent": item.receivable_cent,
                         })
                     })
                     .collect(),

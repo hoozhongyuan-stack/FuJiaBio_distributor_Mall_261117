@@ -1860,7 +1860,8 @@ paths:
       summary: 待我确认的转单申请（M3-14）
       description: |
         当前配送员作为接收方（`to_courier_id`）的 `pending` 转单申请，按创建时间升序；
-        只读，不返回客户/金额字段。
+        盲接展示字段集：任务号 / 客户简称（公司名 + 门店简称）/ 地址 / 件数 / 金额；
+        **隐藏客户手机号**（不返回 `receiver_phone`，也不返回收货人姓名）。
       responses:
         '200':
           description: OK
@@ -2330,12 +2331,13 @@ paths:
       tags: [delivery]
       summary: 抢单大厅池内任务详情（领取前脱敏，B-07）
       description: |
-        任意在用 `courier` 可读**待抢单（`pending_grab`）**任务详情；领取前脱敏：
-        `customer_company` / `receiver` / `receiver_phone` / `receiver_address` 固定返回 `null`，
-        仅保留取送路线（`warehouse_name` / `delivery_area`）、时段、货物概要、`courier_fee_cent` 与
-        `receivable_cent`；不包含成本/毛利/预估配送费字段（`estimated_delivery_fee_cent` 不下发）。
-        任务不存在 404；非 `pending_grab` 状态 409（顶层 `current_status` + `allowed_actions`）；
-        未登录 401、非配送员/停用 403（`IDENTITY_DISABLED`）、任务号空白 422。
+        任意在用 `courier` 可读**待抢单（`pending_grab`）**任务只读详情；按 C17 裁决
+        复用任务详情展示字段（任务号、订单号、客户公司/门店简称、收货人、详细地址、件数、
+        金额、期望时段、备注等），领取前**隐藏客户手机号**：`receiver_phone` 固定返回 `null`；
+        不包含成本/毛利/预估配送费字段（`estimated_delivery_fee_cent` 不下发），也不输出
+        配送员字段（`courier_*`）/`abnormal_reason`。任务不存在 404；非 `pending_grab` 状态 409
+        （顶层 `current_status` + `allowed_actions`）；未登录 401、非配送员/停用 403
+        （`IDENTITY_DISABLED`）、任务号空白 422。
       parameters:
         - $ref: '#/components/parameters/TaskNo'
       responses:
@@ -14154,6 +14156,7 @@ components:
           enum: [pending_assign, pending_grab, pending_delivery, delivering, completed, cancelled]
         warehouse_name: { type: string }
         customer_company: { type: string }
+        store_short_name: { type: string, description: 门店简称（未维护为空串，展示可回退公司名） }
         receiver: { type: string }
         receiver_phone: { type: string }
         receiver_address: { type: string }
@@ -14212,6 +14215,7 @@ components:
           enum: [pending_assign, pending_grab, pending_delivery, delivering, completed, cancelled]
         warehouse_name: { type: string }
         customer_company: { type: string }
+        store_short_name: { type: string, description: 门店简称（未维护为空串） }
         receiver: { type: string }
         receiver_phone: { type: string }
         receiver_address: { type: string }
@@ -14320,11 +14324,11 @@ components:
       type: object
       additionalProperties: false
       description: 配送员任务详情（M3-14）；不含成本与预估配送费，收件资料按 C17 不脱敏；字段为精确闭集
-      required: [task_no, order_no, status, warehouse_name, customer_company, receiver,
-                 receiver_phone, receiver_address, delivery_area, expected_slot, box_count,
+      required: [task_no, order_no, status, warehouse_name, customer_company, store_short_name,
+                 receiver, receiver_phone, receiver_address, delivery_area, expected_slot, box_count,
                  estimated_weight_kg, distance_km, eta_minutes, receivable_cent, courier_fee_cent,
                  recovery_cent, collected_cent, courier_id, courier_name, courier_phone,
-                 abnormal_reason, version, grab_published_at, started_at, signed_at,
+                 abnormal_reason, remark, version, grab_published_at, started_at, signed_at,
                  allowed_actions, items, history, transfers, sign, transfer_candidates]
       properties:
         task_no: { type: string }
@@ -14334,6 +14338,7 @@ components:
           enum: [pending_assign, pending_grab, pending_delivery, delivering, completed, cancelled]
         warehouse_name: { type: string }
         customer_company: { type: string }
+        store_short_name: { type: string, description: 门店简称（未维护为空串） }
         receiver: { type: string }
         receiver_phone: { type: string }
         receiver_address: { type: string }
@@ -14356,6 +14361,7 @@ components:
         courier_name: { type: [string, 'null'] }
         courier_phone: { type: [string, 'null'] }
         abnormal_reason: { type: [string, 'null'] }
+        remark: { type: string, description: 订单备注（配送备注）；无备注为空串 }
         version: { type: integer, format: int64 }
         grab_published_at: { type: [string, 'null'], format: date-time }
         started_at: { type: [string, 'null'], format: date-time }
@@ -14526,27 +14532,30 @@ components:
       additionalProperties: false
       description: |
         抢单大厅池内任务详情（B-07；仅 `pending_grab`）；用显式白名单 DTO 构造：
-        领取前脱敏，门店/联系人/电话/详细地址固定为 null；**永不输出** `courier_id` /
-        `courier_name` / `courier_phone` / `abnormal_reason` / `version` 等字段；
-        不含成本/毛利/预估配送费与任何行级/任务级成本配送费字段。
-      required: [task_no, order_no, status, warehouse_name, customer_company, receiver,
-                 receiver_phone, receiver_address, delivery_area, expected_slot, box_count,
-                 estimated_weight_kg, receivable_cent, courier_fee_cent, allowed_actions, items]
+        按 C17 裁决只读复用任务详情展示字段（客户公司/门店简称、收货人、地址、件数、金额、
+        期望时段、备注等），**领取前脱敏隐藏客户手机号**：`receiver_phone` 固定为 null；
+        **永不输出** `courier_id` / `courier_name` / `courier_phone` / `abnormal_reason` /
+        `version` 等字段；不含成本/毛利/预估配送费与任何行级/任务级成本配送费字段。
+      required: [task_no, order_no, status, warehouse_name, customer_company, store_short_name,
+                 receiver, receiver_phone, receiver_address, delivery_area, expected_slot, box_count,
+                 estimated_weight_kg, receivable_cent, courier_fee_cent, remark, allowed_actions, items]
       properties:
         task_no: { type: string }
         order_no: { type: string }
         status: { type: string, enum: [pending_grab] }
         warehouse_name: { type: string }
-        customer_company: { type: 'null', description: 领取前脱敏固定为 null }
-        receiver: { type: 'null', description: 领取前脱敏固定为 null }
-        receiver_phone: { type: 'null', description: 领取前脱敏固定为 null }
-        receiver_address: { type: 'null', description: 领取前脱敏固定为 null }
+        customer_company: { type: string }
+        store_short_name: { type: string, description: 门店简称（未维护为空串，展示可回退公司名） }
+        receiver: { type: string }
+        receiver_phone: { type: 'null', description: 领取前脱敏固定为 null（隐藏客户手机号） }
+        receiver_address: { type: string }
         delivery_area: { type: [string, 'null'] }
         expected_slot: { type: [string, 'null'], enum: [am, pm, null] }
         box_count: { type: integer }
         estimated_weight_kg: { type: [number, 'null'] }
         receivable_cent: { type: integer, format: int64 }
         courier_fee_cent: { type: [integer, 'null'], format: int64 }
+        remark: { type: string, description: 订单备注（配送备注）；无备注为空串 }
         allowed_actions:
           type: array
           items: { type: string }
@@ -14587,7 +14596,14 @@ components:
 
     IncomingTransferRequest:
       type: object
-      description: 待我确认的转单申请（接收方视角，M3-14）
+      additionalProperties: false
+      description: |
+        待我确认的转单申请（接收方视角，M3-14）；盲接字段集：
+        任务号 / 客户简称（`customer_company` + `store_short_name`）/ 地址 / 件数 / 金额；
+        **隐藏电话**：精确闭集内不得出现 `receiver_phone` 或任何手机号字段。
+      required: [request_id, task_no, from_courier_id, from_courier_name, reason, status,
+                 created_at, customer_company, store_short_name, receiver_address, box_count,
+                 receivable_cent]
       properties:
         request_id: { type: integer, format: int64 }
         task_no: { type: string }
@@ -14596,6 +14612,11 @@ components:
         reason: { type: string }
         status: { type: string, enum: [pending] }
         created_at: { type: string, format: date-time }
+        customer_company: { type: string, description: 客户公司名 }
+        store_short_name: { type: string, description: 门店简称（未维护为空串，展示可回退公司名） }
+        receiver_address: { type: string, description: 收货地址（不含电话） }
+        box_count: { type: integer, description: 件数（订单行 qty 合计） }
+        receivable_cent: { type: integer, format: int64, description: 代收金额（分；在线已付/零元为 0） }
 
     SignRequest:
       type: object

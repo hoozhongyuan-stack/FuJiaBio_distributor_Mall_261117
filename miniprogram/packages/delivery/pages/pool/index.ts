@@ -1,8 +1,9 @@
 /**
  * 抢单大厅：`GET /delivery-tasks?scope=pool`。
  *
- * 按 C17 不脱敏展示客户公司、收货人、电话与详细地址；抢单幂等键在同一次重试中复用，
- * 409 读响应体顶层 `current_status` / `allowed_actions` 刷新列表（不猜状态）。
+ * 按 C17 列表不脱敏展示客户公司、收货人、电话与详细地址；点卡片「详情」进入池内只读详情
+ * （`GET /delivery-tasks/{task_no}/pool-detail`，领取前隐藏客户手机号）；抢单幂等键在同一次
+ * 重试中复用，409 读响应体顶层 `current_status` / `allowed_actions` 刷新列表（不猜状态）。
  * 停用身份由请求层统一提示「配送身份已停用」并退出任务页。
  *
  * 仓库筛选、4 种排序（综合/距离近/配送费高/送达早）、关键词搜索与可抢单计数行
@@ -378,6 +379,14 @@ Page({
 
   retry() {
     void this.load(true)
+  },
+
+  onOpenDetail(event: DatasetEvent<{ taskNo: string }>) {
+    const taskNo = event.currentTarget.dataset.taskNo
+    if (taskNo === undefined || taskNo === '') return
+    wx.navigateTo({
+      url: `/packages/delivery/pages/pool/detail/index?task_no=${encodeURIComponent(taskNo)}`,
+    })
   },
 
   async onGrab(event: DatasetEvent<{ taskNo: string }>) {

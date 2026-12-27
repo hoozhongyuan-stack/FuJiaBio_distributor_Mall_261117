@@ -641,7 +641,7 @@ impl DeliveryTaskRepository for PgDeliveryTasks {
 /// 任务投影（大厅/我的/后台共用；不含成本与提成）。
 const TASK_SELECT: &str = r#"
 SELECT t.id AS task_id, t.task_no, t.order_id, o.order_no, t.status, t.warehouse_id,
-       w.name AS warehouse_name, c.company_name,
+       w.name AS warehouse_name, c.company_name, c.store_short_name,
        o.receiver, o.receiver_phone, o.receiver_address,
        da.name AS delivery_area, o.expected_slot,
        COALESCE((SELECT sum(oi.qty) FROM order_items oi WHERE oi.order_id = o.id), 0)::bigint
@@ -703,6 +703,7 @@ fn task_record(row: &sqlx::postgres::PgRow) -> Result<DeliveryTaskRecord, AppErr
         warehouse_id: WarehouseId::new(row.try_get("warehouse_id").map_err(map_sqlx_error)?),
         warehouse_name: row.try_get("warehouse_name").map_err(map_sqlx_error)?,
         customer_company: row.try_get("company_name").map_err(map_sqlx_error)?,
+        store_short_name: row.try_get("store_short_name").map_err(map_sqlx_error)?,
         receiver: row.try_get("receiver").map_err(map_sqlx_error)?,
         receiver_phone: row.try_get("receiver_phone").map_err(map_sqlx_error)?,
         receiver_address: row.try_get("receiver_address").map_err(map_sqlx_error)?,

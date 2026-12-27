@@ -1,0 +1,181 @@
+<view class="page {{reduceMotion ? 'reduce-motion' : ''}}">
+  <view class="error-box" wx:if="{{errorMessage}}">
+    <view>{{errorMessage}}</view>
+    <view class="error-actions">
+      <view bindtap="retry">重新加载</view>
+      <view wx:if="{{requestId}}" bindtap="copyRequestId">复制 request_id：{{requestId}}</view>
+    </view>
+  </view>
+
+  <!-- 首屏骨架：与真实两卡同构（任务概要卡 + 取送地址卡） -->
+  <view
+    class="skeleton-host {{skeletonState === 'loading' ? 'skeleton-host--loading' : ''}} {{skeletonState === 'exiting' ? 'skeleton-host--exiting' : ''}}"
+    wx:if="{{skeletonState !== 'done' && !timedOut && !unavailable && !loadError}}"
+    data-skeleton-slow="{{skeletonSlow}}"
+  >
+    <view class="card detail-skeleton">
+      <view class="row">
+        <view class="sk-line-wrap sk-status-line"><view class="skeleton sk-status-bar"></view></view>
+        <view class="skeleton skeleton--block sk-tag"></view>
+      </view>
+      <view class="row-line" wx:for="{{[1, 2, 3, 4, 5, 6, 7]}}" wx:key="*this">
+        <view class="sk-line-wrap sk-label-line"><view class="skeleton sk-label-bar"></view></view>
+        <view class="sk-line-wrap sk-value-line"><view class="skeleton sk-value-bar sk-value-bar--{{index + 1}}"></view></view>
+      </view>
+      <view class="row-line" wx:if="{{showFee}}">
+        <view class="sk-line-wrap sk-label-line"><view class="skeleton sk-label-bar"></view></view>
+        <view class="sk-line-wrap sk-value-line"><view class="skeleton sk-value-bar sk-value-bar--8"></view></view>
+      </view>
+    </view>
+    <view class="card detail-skeleton">
+      <view class="sk-line-wrap sk-card-title"><view class="skeleton sk-title-bar"></view></view>
+      <view class="route-node">
+        <view class="skeleton skeleton--block sk-route-dot"></view>
+        <view class="col route-main">
+          <view class="sk-line-wrap sk-route-title"><view class="skeleton sk-route-title-bar"></view></view>
+          <view class="sk-line-wrap sk-route-desc"><view class="skeleton sk-route-desc-bar"></view></view>
+        </view>
+      </view>
+      <view class="route-node">
+        <view class="skeleton skeleton--block sk-route-dot"></view>
+        <view class="col route-main">
+          <view class="sk-line-wrap sk-route-title"><view class="skeleton sk-route-title-bar sk-route-title-bar--short"></view></view>
+          <view class="sk-line-wrap sk-route-desc"><view class="skeleton sk-route-desc-bar sk-route-desc-bar--short"></view></view>
+        </view>
+      </view>
+    </view>
+  </view>
+
+  <!-- E6：加载失败 / 8s 超时 -->
+  <view class="empty" wx:elif="{{!detail && !unavailable && (timedOut || (loadError && errorKind !== 'offline'))}}">
+    <image class="empty__icon" src="/assets/empty/empty-network@3x.png" mode="aspectFit" />
+    <view class="empty__title">内容没加载出来</view>
+    <view class="empty__desc">网络正常时重试一次通常能恢复</view>
+    <view class="empty__action" bindtap="retry">重新加载</view>
+    <view class="muted load-error-detail" wx:if="{{loadError}}">{{loadError}}</view>
+    <view class="empty__link" wx:if="{{requestId}}" bindtap="copyRequestId">复制 request_id：{{requestId}}</view>
+  </view>
+
+  <!-- E7：网络断开 -->
+  <block wx:elif="{{!detail && !unavailable && errorKind === 'offline'}}">
+    <view class="notice-bar">
+      <view class="notice-bar__text">网络已断开</view>
+    </view>
+    <view class="empty">
+      <image class="empty__icon" src="/assets/empty/empty-network@3x.png" mode="aspectFit" />
+      <view class="empty__title">网络已断开</view>
+      <view class="empty__desc">检查网络后下拉刷新，已加载的内容仍可查看</view>
+      <view class="empty__action" bindtap="retry">重新加载</view>
+    </view>
+  </block>
+
+  <!-- 任务已不在大厅/不可查看 -->
+  <view class="empty" wx:elif="{{unavailable}}">
+    <image class="empty__icon" src="/packages/delivery/assets/empty/empty-pool@3x.png" mode="aspectFit" />
+    <view class="empty__title">该单已不可抢</view>
+    <view class="empty__desc">{{unavailableMessage}}</view>
+    <view class="empty__action" bindtap="goBack">返回大厅</view>
+  </view>
+
+  <block wx:elif="{{detail}}">
+    <view class="notice-bar" wx:if="{{noticeMessage}}">
+      <view class="notice-bar__text" wx:if="{{errorKind === 'offline'}}">网络已断开</view>
+      <view class="notice-bar__text" wx:else>刷新失败：{{noticeMessage}}</view>
+      <view class="notice-bar__action" bindtap="retry">重试</view>
+    </view>
+
+    <view class="card">
+      <view class="row">
+        <view class="status status-tone--{{detail.status_tone}}">{{detail.status_text}}</view>
+        <view class="tag tag-warn num" wx:if="{{detail.is_cod}}">货到付款 {{detail.amount_text}}</view>
+        <view class="tag num" wx:else>{{detail.amount_text}}</view>
+      </view>
+      <view class="row-line">
+        <view class="muted">任务号</view>
+        <view class="mono num">{{detail.task_no}}</view>
+      </view>
+      <view class="row-line">
+        <view class="muted">订单号</view>
+        <view class="mono num">{{detail.order_no}}</view>
+      </view>
+      <view class="row-line">
+        <view class="muted">客户/门店</view>
+        <view>{{detail.customer_name}}</view>
+      </view>
+      <view class="row-line" wx:if="{{detail.store_short_name}}">
+        <view class="muted">门店简称</view>
+        <view>{{detail.store_short_name}}</view>
+      </view>
+      <view class="row-line">
+        <view class="muted">仓库</view>
+        <view>{{detail.warehouse_name}}</view>
+      </view>
+      <view class="row-line">
+        <view class="muted">要求时间</view>
+        <view>{{detail.slot_text}}</view>
+      </view>
+      <view class="row-line">
+        <view class="muted">件数 / 估重</view>
+        <view>{{detail.box_text}} · {{detail.weight_text}}</view>
+      </view>
+      <view class="row-line" wx:if="{{detail.show_fee}}">
+        <view class="muted">配送收益</view>
+        <view class="num">{{detail.courier_fee_text}}</view>
+      </view>
+      <view class="row-line">
+        <view class="muted">备注</view>
+        <view class="remark-value">{{detail.remark_text}}</view>
+      </view>
+    </view>
+
+    <view class="card">
+      <view class="card-title">取送地址</view>
+      <view class="route8">
+        <view class="route-node">
+          <view class="route-dot route-dot--pick">取</view>
+          <view class="col route-main">
+            <view class="route-title">{{detail.warehouse_name}}</view>
+            <view class="muted route-desc">请按仓库交接要求取货</view>
+          </view>
+        </view>
+        <view class="route-node">
+          <view class="route-dot route-dot--drop">送</view>
+          <view class="col route-main">
+            <view class="route-title">{{detail.delivery_area}}</view>
+            <view class="muted route-desc">{{detail.receiver_address}}</view>
+          </view>
+        </view>
+      </view>
+      <view class="row-line">
+        <view class="muted">收货人</view>
+        <view>{{detail.receiver}}</view>
+      </view>
+    </view>
+
+    <view class="card">
+      <view class="card-title">货物明细</view>
+      <view class="muted inline-empty" wx:if="{{detail.items.length === 0}}">还没有货物明细</view>
+      <view class="goods-row" wx:for="{{detail.items}}" wx:key="order_item_id">
+        <image class="goods-image" wx:if="{{item.image_path}}" src="{{item.image_path}}" mode="aspectFill" />
+        <image wx:else class="goods-image" src="/packages/delivery/assets/placeholder/ph-product-square@3x.png" mode="aspectFill" />
+        <view class="col goods-main">
+          <view class="goods-name">{{item.product_name}}</view>
+          <view class="muted goods-desc">{{item.spec_text}} · {{item.unit_name}} × {{item.qty}}</view>
+        </view>
+      </view>
+    </view>
+  </block>
+
+  <view class="bar" wx:if="{{detail && skeletonState === 'done'}}">
+    <view class="row-gap bar-actions">
+      <view class="btn btn-plain btn-small" bindtap="goBack">返回</view>
+      <view
+        class="btn btn-primary btn-small {{grabbing ? 'btn-disabled' : ''}}"
+        wx:if="{{detail.can_grab}}"
+        bindtap="onGrab"
+      >
+        {{grabbing ? '抢单中…' : '抢单'}}
+      </view>
+    </view>
+  </view>
+</view>
