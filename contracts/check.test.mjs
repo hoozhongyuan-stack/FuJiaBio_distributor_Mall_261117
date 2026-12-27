@@ -1104,7 +1104,7 @@ test('负向 10/11：B-1 非字符串键与 B-2 指令/合并键文档模型收�
 
 })
 
-test('负向 11/11：继承 miniBearer 收口与 responses/200/content 强制（25 个变异）', () => {
+test('负向 11/11：继承 miniBearer 收口与 responses/200/content 强制（35 个变异）', () => {
   const inheritedPaths = [
     '/delivery-tasks/{task_no}/sign-preview',
     '/delivery-tasks/{task_no}/reject',

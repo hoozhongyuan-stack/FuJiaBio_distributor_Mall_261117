@@ -138,20 +138,26 @@ Page({
           name: item.name,
         }))
         const first = candidates[0]
-        // 门控：按 allowed_actions 含 transfer + 已有 pending + 代收金额 > 0 + 重派遗留 stale pending
+        // 门控：按 allowed_actions 含 transfer + 任意 pending（含他人 pending，对应后端 find_pending_transfer 的 409）
+        // + 代收金额 > 0 + stale pending（任务已终态或 courier_id 已变更时才成立）
         const actions = detail.allowed_actions === undefined ? [] : detail.allowed_actions
         const myCourierId = detail.courier_id ?? 0
-        const myPending = detail.transfers.filter(
-          (item) => item.status === 'pending' && item.from_courier_id === myCourierId,
+        const allPending = detail.transfers.filter((item) => item.status === 'pending')
+        const hasAnyPending = allPending.length > 0
+        const hasMyPending = allPending.some(
+          (item) => item.from_courier_id === myCourierId,
         )
-        const hasPendingTransfer = myPending.length > 0
         const hasCollected = (detail.collected_cent ?? 0) > 0
-        // stale pending：状态非 pending_assign/pending_grab 但仍有 pending 申请（重派遗留）
-        const isStalePending =
-          myPending.length > 0 &&
-          !(detail.status === 'pending_assign' || detail.status === 'pending_grab')
+        // stale pending：本人在 pending_delivery/delivering 上的 pending 属正常，
+        // stale 只在任务已终态（signed/cancelled/expired）或 courier_id 已变更（不再是我）时成立。
+        const terminalStatuses = ['signed', 'signed_settled', 'cancelled', 'expired']
+        const isTerminal = terminalStatuses.indexOf(detail.status) >= 0
+        const courierChanged = detail.courier_id !== null && allPending.some(
+          (item) => item.from_courier_id !== myCourierId,
+        )
+        const isStalePending = hasMyPending && (isTerminal || courierChanged)
         const transferAllowed = actions.indexOf('transfer') >= 0
-        const canTransfer = transferAllowed && !hasPendingTransfer && !hasCollected
+        const canTransfer = transferAllowed && !hasAnyPending && !hasCollected
         let blockType = ''
         let transferBlockedReason = ''
         if (!canTransfer) {
@@ -161,9 +167,9 @@ Page({
           } else if (isStalePending) {
             blockType = 'stale'
             transferBlockedReason = '此单已有历史待确认转单申请且任务状态已变更，请先撤回旧申请'
-          } else if (hasPendingTransfer) {
+          } else if (hasAnyPending) {
             blockType = 'pending'
-            transferBlockedReason = '你已有一条待确认的转单申请，请先撤回或等待对方处理后再发起新申请'
+            transferBlockedReason = '此单已有待确认的转单申请，请先撤回或等待对方处理后再发起新申请'
           } else {
             blockType = 'state'
             transferBlockedReason = `当前任务状态「${deliveryTaskStatusText(detail.status)}」不允许转单（可执行：${
@@ -280,7 +286,7 @@ Page({
   async onSubmitApply() {
     if (this.data.submitting) return
     if (!this.data.canTransfer) {
-      // 0031：门控兜底——表单已按 can_transfer 隐藏，理论上不会走到这里。
+      // 门控兜底——表单已按 can_transfer 隐藏，理论上不会走到这里。
       wx.showToast({ title: this.data.transferBlockedReason || '当前任务不允许转单', icon: 'none' })
       return
     }
@@ -339,9 +345,29 @@ Page({
     }
   },
 
-  /** 「去撤回」出口：跳回任务详情页（任务详情页有撤回转单入口）。 */
+  /** 「去撤回」出口：跳回任务详情页（任务详情页有撤回转单入口）；navigateBack 失败兜底 reLaunch。 */
   goWithdraw() {
-    wx.navigateBack({ delta: 1 })
+    wx.navigateBack({
+      delta: 1,
+      fail: () => {
+        wx.reLaunch({ url: '/packages/delivery/pages/home/index' })
+      },
+    })
+  },
+
+  /** E3 无权限态主 CTA：真正离页到任务列表/工作台，不绑 retry。 */
+  exitToTasks() {
+    wx.reLaunch({ url: '/packages/delivery/pages/home/index' })
+  },
+
+  /** 提交成功中性结果态——返回任务详情查看进度或撤回。 */
+  backToTaskDetail() {
+    wx.navigateBack({
+      delta: 1,
+      fail: () => {
+        wx.reLaunch({ url: '/packages/delivery/pages/home/index' })
+      },
+    })
   },
 
   onAccept(event: DatasetEvent<{ requestId: number }>) {

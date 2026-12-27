@@ -183,7 +183,8 @@ Page({
       filterByKeyword(filterByWarehouse(this.data.allItems, warehouse), this.data.keyword),
       sortKey,
     )
-    const isFiltered = this.data.keyword !== '' || this.data.warehouseIndex > 0 || this.data.sortIndex > 0
+    // isFiltered 只含 keyword/warehouse，排序不改变筛选态与计数。
+    const isFiltered = this.data.keyword !== '' || this.data.warehouseIndex > 0
     this.setData({ items: rows, isFiltered })
   },
 

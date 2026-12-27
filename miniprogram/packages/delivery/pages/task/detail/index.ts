@@ -245,8 +245,10 @@ function toView(task: CourierTaskDetail): DetailView {
     can_start: actions.indexOf('start') >= 0,
     // pending 转出期间（本人已有 pending 申请）隐藏底部「转单」入口：再建一条必吃 409，
     // 用户应通过行内「撤回转单」处理旧申请。撤回入口在 transfers[] 行内，不受此限制。
+    // 与转单页同口径：代收金额 collected_cent > 0 时也不展示转单入口。
     can_transfer:
       actions.indexOf('transfer') >= 0 &&
+      (task.collected_cent ?? 0) <= 0 &&
       !task.transfers.some(
         (item) => item.status === 'pending' && item.from_courier_id === (task.courier_id ?? 0),
       ),

@@ -2075,7 +2075,7 @@ test('S4 静态：骨架/空态/状态标签/无硬编码色/无「暂无」/表
   assert.ok(detailTs.includes('withdrawingRequestId'), '撤回转单需防重复点击守卫')
   assert.ok(detailTs.includes('await rejectTransfer(requestId, key)'), '撤回走 POST /transfer-requests/{id}/reject 端点')
   assert.ok(detailTs.includes('await this.load()'), '撤回成功/冲突后需刷新任务详情')
-  assert.match(detailTs, /can_transfer:\s*\n\s*actions\.indexOf\('transfer'\) >= 0 &&\s*\n\s*!task\.transfers\.some\(/, '本人 pending 转出期间应隐藏底部「转单」入口')
+  assert.match(detailTs, /can_transfer:\s*\n\s*actions\.indexOf\('transfer'\) >= 0 &&\s*\n\s*\(task\.collected_cent \?\? 0\) <= 0 &&\s*\n\s*!task\.transfers\.some\(/, '本人 pending 转出期间应隐藏底部「转单」入口，collected_cent>0 同口径')
 
   const signWxml = read(`${delivery}/sign/index.wxml`)
   assert.ok(signWxml.includes("{{submitting ? '提交中…' : '确认签收'}}"))

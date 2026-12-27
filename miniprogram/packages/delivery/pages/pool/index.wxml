@@ -13,7 +13,7 @@
     <view class="row pool-head">
       <view class="pool-count">
         <text wx:if="{{!loaded}}">待抢任务 · —</text>
-        <text wx:elif="{{isFiltered}}">筛选结果 · <text class="num">{{items.length}}</text></text>
+        <text wx:elif="{{isFiltered}}">筛选结果 · 已加载 <text class="num">{{items.length}}</text></text>
         <text wx:else>待抢任务（全大厅） · <text class="num">{{total}}</text></text>
       </view>
       <picker

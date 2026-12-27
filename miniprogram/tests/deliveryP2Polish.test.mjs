@@ -64,7 +64,7 @@ test('P2 静态：凭证摘除、试算器、待抢数量、终态隐藏空底�
   assert.ok(transferTs.includes('canTransfer'), '转单页需维护 canTransfer 门控状态')
   assert.ok(transferTs.includes('transferBlockedReason'), '转单页需维护不可转单原因')
   assert.ok(transferTs.includes("actions.indexOf('transfer') >= 0"), '按 allowed_actions 含 transfer 判定 can_transfer')
-  assert.ok(transferTs.includes('hasPendingTransfer'), '已有 pending 申请时不展示入口')
+  assert.ok(transferTs.includes('hasAnyPending'), '任意 pending（含他人 pending）时不展示入口')
   assert.ok(transferTs.includes('hasCollected'), '代收金额 collected_cent>0 也算入门控')
   assert.ok(transferTs.includes('isStalePending'), '重派遗留 stale pending 也算入门控')
   assert.ok(transferTs.includes('当前任务状态'), '不可转单时给出明确原因（任务状态/可执行动作）')

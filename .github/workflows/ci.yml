@@ -1326,7 +1326,6 @@ jobs:
           [ "$versions" = '1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30' ] || { echo "::error::版本表应为 1..30，实际 $versions"; exit 1; }
           psql "$UPGRADE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0030_upgrade_assert.sql
           psql "$UPGRADE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0029_future_upgrade_assert.sql
-
           # 5) 二次执行仍然全部跳过
           again=$(MIGRATIONS_DIR=/tmp/migrations-0030-real DATABASE_URL="$UPGRADE_URL" ./target/debug/b2b-migrate)
           echo "$again"
