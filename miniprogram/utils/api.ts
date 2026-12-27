@@ -1211,7 +1211,7 @@ export interface DeliveryTaskPage {
 export function fetchDeliveryTasks(query: {
   scope: 'pool' | 'mine'
   status?: DeliveryTaskStatus
-  /** 仅拉异常单（后端按 abnormal_reason 过滤；已签收/退仓的历史单不再混入）。 */
+  /** 仅拉异常单：后端按「abnormal_reason 非空且状态非 completed/cancelled」过滤（已签收/退仓历史单不混入）。 */
   abnormal_only?: boolean
   page?: number
   page_size?: number
