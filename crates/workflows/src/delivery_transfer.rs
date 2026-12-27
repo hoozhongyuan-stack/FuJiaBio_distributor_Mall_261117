@@ -577,7 +577,6 @@ impl DeliveryTransferWorkflow {
                 request.to_courier_id,
                 "staff",
                 &request.reason,
-                None,
                 now,
             )
             .await?
