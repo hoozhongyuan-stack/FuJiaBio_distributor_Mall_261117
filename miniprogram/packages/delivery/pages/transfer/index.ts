@@ -15,7 +15,8 @@ import {
   rejectTransfer,
 } from '../../../../utils/api'
 import { DatasetEvent, InputEvent } from '../../../../utils/events'
-import { deliveryTaskStatusText, formatDateTime } from '../../../../utils/format'
+import { deliveryTaskActionText, deliveryTaskStatusText, formatDateTime } from '../../../../utils/format'
+import { fenToYuan } from '../../../../utils/money'
 import {
   describeError,
   isApiError,
@@ -32,6 +33,9 @@ interface IncomingView {
   request_id: number
   task_no: string
   from_courier_name: string
+  customer_name: string
+  address: string
+  summary_text: string
   reason: string
   time_text: string
 }
@@ -150,13 +154,31 @@ Page({
         incomingLoading: false,
         incomingLoaded: true,
         errorKind: '',
-        incoming: rows.map((item) => ({
-          request_id: item.request_id,
-          task_no: item.task_no,
-          from_courier_name: item.from_courier_name,
-          reason: item.reason,
-          time_text: formatDateTime(item.created_at),
-        })),
+        incoming: rows.map((item) => {
+          const shortName =
+            typeof item.store_short_name === 'string' ? item.store_short_name.trim() : ''
+          const company =
+            typeof item.customer_company === 'string' ? item.customer_company.trim() : ''
+          const customerName = shortName !== '' ? shortName : company
+          const address = typeof item.receiver_address === 'string' ? item.receiver_address : ''
+          const hasSummary =
+            typeof item.box_count === 'number' && typeof item.receivable_cent === 'number'
+          const amountText =
+            hasSummary && item.receivable_cent > 0
+              ? `¥${fenToYuan(item.receivable_cent)}`
+              : '在线已付'
+          const summaryText = hasSummary ? `件数 ${item.box_count} 件 · 金额 ${amountText}` : ''
+          return {
+            request_id: item.request_id,
+            task_no: item.task_no,
+            from_courier_name: item.from_courier_name,
+            customer_name: customerName,
+            address,
+            summary_text: summaryText,
+            reason: item.reason,
+            time_text: formatDateTime(item.created_at),
+          }
+        }),
       })
     } catch (error) {
       if (isSessionTerminated(error)) return
@@ -227,7 +249,7 @@ Page({
         const title = retryable
           ? '状态已刷新，请重试'
           : current === ''
-            ? error.message
+            ? '任务状态已变更，请刷新后重试'
             : `任务状态已变为「${deliveryTaskStatusText(current)}」`
         this.setData({ submitting: false, transferKey: '' })
         wx.showToast({ title, icon: 'none' })
@@ -283,13 +305,14 @@ Page({
       if (isApiError(error) && error.status === 409) {
         const current = error.current_status === undefined ? '' : error.current_status
         const allowed = error.allowed_actions === undefined ? [] : error.allowed_actions
-        const actionText = allowed.length > 0 ? allowed.join('/') : '无'
+        const statusText = current === '' ? '已变更' : deliveryTaskStatusText(current)
+        const actionText = allowed.length > 0 ? allowed.map(deliveryTaskActionText).join('/') : '无'
         this.setData({ decidingRequestId: 0, decisionKey: '', decisionKeyRequestId: 0 })
         wx.showToast({ title: '转单状态已变更，请刷新', icon: 'none' })
         this.setData({
-          errorMessage: `当前状态「${deliveryTaskStatusText(current)}」，可执行：${actionText}`,
+          errorMessage: `当前状态「${statusText}」，可执行：${actionText}`,
         })
-        await this.load()
+        await this.load(true)
         return
       }
       if (isSessionTerminated(error)) return

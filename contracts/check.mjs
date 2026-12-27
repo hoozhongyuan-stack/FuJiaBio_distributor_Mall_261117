@@ -1,31 +1,344 @@
 #!/usr/bin/env node
-// 契约结构校验（B4）：不依赖第三方库，直接对 openapi.yaml 做定点断言。
+// 契约结构校验（B4）：使用标准 YAML 解析库 yaml（contracts/package.json devDependency）
+// 解析 openapi.yaml 后做定点断言。
 //
 // 校验的不是「YAML 语法对不对」，而是「前后端依赖的几条硬约定有没有被改坏」：
 //   1. 基路径统一 /api/v1（B5 与路由、Nginx、Vite 三处一致）；
 //   2. Error 必须带 request_id；409 字段平铺顶层；details 只放数组；
 //   3. 错误码枚举含 INTERNAL，且不得出现内部占位 NOT_IMPLEMENTED。
+// YAML 解析严格收口：禁止 anchor/tag/Alias（含别名映射键）与重复键，避免词法绕过伪造 200 $ref。
+// 边界：contracts/openapi.yaml 一律使用标准 yaml 库解析；yaml-mini.mjs 仅服务
+// scripts/monitoring/verify_alert_rules.mjs 的告警规则解析，不得作为契约解析入口。
 //
 // 用法：node contracts/check.mjs   （失败退出码 1）
 
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { dirname, join } from 'node:path'
-import { parseYaml } from './yaml-mini.mjs'
+import { dirname, join, resolve } from 'node:path'
+import { parseDocument, isAlias, isMap, isScalar, isSeq } from 'yaml'
 
-const here = dirname(fileURLToPath(import.meta.url))
-const raw = readFileSync(join(here, 'openapi.yaml'), 'utf8')
-
-const failures = []
-const check = (condition, message) => {
-  if (!condition) failures.push(message)
+// 拒绝文档级 %YAML / %TAG 指令（标准解析器默认 directives 里 `yaml.explicit=false`，
+// `tags` 仅含默认 `!!` 前缀；任何显式 %YAML 或额外/改写 %TAG 都失败）。
+function assertNoYamlDirectives(document, raw) {
+  const directives = document?.directives
+  const problems = []
+  const rawDirective = String(raw ?? '').match(/^%(YAML|TAG)\b[^\n]*$/m)
+  if (rawDirective) {
+    problems.push(rawDirective[0].trim())
+  }
+  const yamlDirective = directives?.yaml
+  if (
+    yamlDirective &&
+    (yamlDirective.explicit === true ||
+      (yamlDirective.version !== undefined && String(yamlDirective.version) !== '1.2'))
+  ) {
+    const detail = `%YAML ${String(yamlDirective.version ?? '')}`
+    if (!problems.includes(detail)) problems.push(detail)
+  }
+  for (const [handle, prefix] of Object.entries(directives?.tags ?? {})) {
+    if (handle !== '!!' || prefix !== 'tag:yaml.org,2002:') {
+      const detail = `%TAG ${handle} ${String(prefix)}`
+      if (!problems.some((item) => item.startsWith(`%TAG ${handle}`))) problems.push(detail)
+    }
+  }
+  if (problems.length > 0) {
+    throw new Error(`禁止 YAML 文档指令（%YAML/%TAG）：${problems.join(', ')}`)
+  }
 }
+
+// 遍历标准 YAML 解析 AST：任何节点带 anchor/tag，或出现 Alias（含作为映射键）都拒绝；
+// 同时约束映射键必须是普通字符串标量，显式拒绝 `<<` 合并键。
+function assertNoYamlExtensions(document) {
+  const problems = []
+  const seen = new Set()
+  const walk = (node, path) => {
+    if (!node || typeof node !== 'object' || seen.has(node)) return
+    seen.add(node)
+    if (isAlias(node)) {
+      problems.push(`Alias（别名）${path} -> *${String(node.source ?? '')}`)
+      return
+    }
+    if (node.anchor !== undefined && node.anchor !== null && node.anchor !== '') {
+      problems.push(`anchor(&) ${path}: ${String(node.anchor)}`)
+    }
+    if (node.tag !== undefined && node.tag !== null && node.tag !== '') {
+      problems.push(`tag(!) ${path}: ${String(node.tag)}`)
+    }
+    if (isMap(node)) {
+      for (const pair of node.items) {
+        const keyNode = pair && pair.key
+        const keyValue = keyNode && isScalar(keyNode) ? keyNode.value : undefined
+        const keySource = keyNode?.source === undefined ? '' : String(keyNode.source)
+        const keyIsMerge =
+          keyValue === '<<' ||
+          keySource === '<<' ||
+          (typeof keyValue === 'symbol' && String(keyValue).includes('<<'))
+        if (keyIsMerge) {
+          problems.push(`禁止 YAML 合并键 << ${path}.key`)
+        }
+        const keyIsStringScalar =
+          Boolean(keyNode) && isScalar(keyNode) && typeof keyValue === 'string'
+        if (!keyIsStringScalar) {
+          const keyDesc = keyNode
+            ? `${keyNode?.constructor?.name ?? typeof keyNode} value=${String(keyValue)} source=${JSON.stringify(keySource)}`
+            : 'missing'
+          problems.push(`非字符串映射键 ${path}.key（${keyDesc}）`)
+        } else if (keyNode.tag && keyNode.tag !== 'tag:yaml.org,2002:str') {
+          problems.push(`映射键带非 str 标签 ${path}.key: ${String(keyNode.tag)}`)
+        }
+        let keyLabel = '?'
+        if (keyNode && isScalar(keyNode)) keyLabel = String(keyValue)
+        else if (keyNode && isAlias(keyNode)) keyLabel = `*${String(keyNode.source ?? '')}`
+        walk(keyNode, `${path}.key(${keyLabel})`)
+        walk(pair && pair.value, `${path}[${JSON.stringify(keyLabel)}]`)
+      }
+      return
+    }
+    if (isSeq(node)) {
+      node.items.forEach((item, index) => walk(item, `${path}[${index}]`))
+    }
+  }
+  walk(document?.contents, '$')
+  if (problems.length > 0) {
+    throw new Error(`不支持的 YAML 扩展特性（anchor/tag/Alias/非字符串或 << 键）：${problems.join('; ')}`)
+  }
+}
+
+export function validateContract(raw) {
+  // BOM 开头先归一化，避免绕过 `%YAML/%TAG` 行首匹配 / servers 段匹配。
+  raw = String(raw ?? '').replace(/^\uFEFF/, '')
+  const failures = []
+  const check = (condition, message) => {
+    if (!condition) failures.push(message)
+  }
 
 let doc = null
 try {
-  doc = parseYaml(raw)
+  const document = parseDocument(raw, { uniqueKeys: true, version: '1.2', schema: 'core' })
+  const problems = []
+  try {
+    assertNoYamlDirectives(document, raw)
+  } catch (err) {
+    problems.push(err.message)
+  }
+  try {
+    assertNoYamlExtensions(document)
+  } catch (err) {
+    problems.push(err.message)
+  }
+  if (document.errors.length > 0) {
+    const messages = document.errors.map((err) => String(err.message).split('\n')[0].trim())
+    const duplicate = messages.some((message) =>
+      /Map keys must be unique|Duplicated mapping key/i.test(message),
+    )
+    problems.push(
+      duplicate
+        ? `映射存在重复键（Map keys must be unique）：${messages.join('; ')}`
+        : messages.join('; '),
+    )
+  }
+  if (problems.length > 0) {
+    throw new Error(problems.join('；'))
+  }
+  doc = document.toJS()
 } catch (err) {
-  failures.push(`openapi.yaml 无法按最小 YAML 子集解析：${err.message}`)
+  failures.push(`openapi.yaml 无法按标准 YAML 解析：${err.message}`)
+}
+
+// ---------- 1.0 OpenAPI 200 响应结构键收口 ----------
+// 200 Response 只允许 description/content/headers + x-*；
+// headers 只允许标准标量头（禁止自定义/收件信息头，schema 只允许标量关键字，example 必须标量且匹配 type）；
+// 200 Media Type 只允许 schema + x-*；
+// 配送员受审端点强制显式 security: [{ miniBearer: [] }]（禁止隐式继承全局），
+// 200 必须自有且 content 精确等于 ['application/json']；
+// responses/content/media 非普通对象一律 check(false)（不得 continue 跳过）。
+{
+  const isPlainObject = (value) =>
+    value !== null && typeof value === 'object' && !Array.isArray(value)
+  const HTTP_METHODS = new Set(['get', 'post', 'put', 'patch', 'delete', 'head', 'options', 'trace'])
+  const DELIVERY_MINI_BEARER_ENDPOINTS = new Set([
+    'GET /delivery-tasks/{task_no}',
+    'GET /delivery-tasks/{task_no}/pool-detail',
+    'GET /delivery-tasks',
+    'POST /delivery-tasks/{task_no}/grab',
+    'GET /couriers/me/transfer-requests',
+    'POST /delivery-tasks/{task_no}/sign-preview',
+    'POST /delivery-tasks/{task_no}/reject',
+    'GET /couriers/me/delivery-fees',
+    'GET /couriers/me/cash-collections',
+    'POST /delivery-notes/{note_no}/print-jobs',
+    'POST /print-jobs/{job_id}/confirm',
+    'POST /print-jobs/{job_id}/fail',
+    'POST /transfer-requests/{request_id}/accept',
+    'POST /transfer-requests/{request_id}/reject',
+    'POST /delivery-tasks/{task_no}/start',
+    'POST /delivery-tasks/{task_no}/sign',
+  ])
+  const allowedResponseKeys = new Set(['description', 'content', 'headers'])
+  const allowedMediaKeys = new Set(['schema'])
+  const standardHeaderNames = new Set([
+    'Cache-Control',
+    'ETag',
+    'Retry-After',
+    'Location',
+    'Content-Disposition',
+    'Content-Length',
+    'Content-Encoding',
+    'Vary',
+    'Date',
+  ])
+  const allowedHeaderKeys = new Set(['schema', 'description'])
+  const allowedHeaderSchemaKeys = new Set(['type', 'format', 'enum', 'description', 'example'])
+  const scalarHeaderTypes = new Set(['string', 'integer', 'number', 'boolean'])
+  const isExplicitMiniBearerSecurity = (security) =>
+    Array.isArray(security) &&
+    security.length === 1 &&
+    isPlainObject(security[0]) &&
+    Object.keys(security[0]).length === 1 &&
+    Array.isArray(security[0].miniBearer) &&
+    security[0].miniBearer.length === 0
+  const headerExampleMatchesType = (example, type) => {
+    const types = typeof type === 'string' ? [type] : Array.isArray(type) ? type : []
+    if (typeof example === 'string') return types.includes('string')
+    if (typeof example === 'boolean') return types.includes('boolean')
+    if (typeof example === 'number') {
+      if (Number.isInteger(example) && types.includes('integer')) return true
+      return types.includes('number')
+    }
+    return false
+  }
+  const validateHeaders = (headers, context) => {
+    check(isPlainObject(headers), `${context} 200 headers 必须是普通对象`)
+    if (!isPlainObject(headers)) return
+    for (const [name, header] of Object.entries(headers)) {
+      check(
+        standardHeaderNames.has(name),
+        `${context} 200 headers 仅允许标准标量头，禁止自定义/收件信息头，发现 ${name}`,
+      )
+      check(isPlainObject(header), `${context} 200 header ${name} 必须是普通对象`)
+      if (!isPlainObject(header)) continue
+      for (const key of Object.keys(header)) {
+        check(
+          allowedHeaderKeys.has(key) || key.startsWith('x-'),
+          `${context} 200 header ${name} 仅允许 schema/description/x-*，发现 ${key}`,
+        )
+      }
+      if (header.schema === undefined) {
+        check(false, `${context} 200 header ${name} 缺少 schema`)
+        continue
+      }
+      check(isPlainObject(header.schema), `${context} 200 header ${name} schema 必须是普通对象`)
+      if (!isPlainObject(header.schema)) continue
+      for (const key of Object.keys(header.schema)) {
+        check(
+          allowedHeaderSchemaKeys.has(key),
+          `${context} 200 header ${name} schema 仅允许标量关键字 type/format/enum/description/example，发现 ${key}`,
+        )
+      }
+      const type = header.schema.type
+      const isScalarType =
+        typeof type === 'string'
+          ? scalarHeaderTypes.has(type)
+          : Array.isArray(type) &&
+            type.length > 0 &&
+            type.every((item) => scalarHeaderTypes.has(item))
+      check(
+        isScalarType,
+        `${context} 200 header ${name} 只允许标准标量类型（string/integer/number/boolean）`,
+      )
+      if (header.schema.example !== undefined) {
+        check(
+          headerExampleMatchesType(header.schema.example, type),
+          `${context} 200 header ${name} schema.example 必须是标量且与 type 匹配（禁止对象/数组夹带）`,
+        )
+      }
+    }
+  }
+  for (const [path, pathItem] of Object.entries(doc?.paths ?? {})) {
+    if (!isPlainObject(pathItem)) continue
+    for (const [method, operation] of Object.entries(pathItem)) {
+      if (!HTTP_METHODS.has(method)) continue
+      const context = `${method.toUpperCase()} ${path}`
+      if (!isPlainObject(operation)) {
+        check(false, `${context} operation 必须是普通对象`)
+        continue
+      }
+      const isDeliveryEndpoint = DELIVERY_MINI_BEARER_ENDPOINTS.has(context)
+      const isDeliveryPath =
+        /^\/(?:delivery-tasks|couriers\/me|delivery-notes|print-jobs|transfer-requests)(?:\/|$)/.test(
+          path,
+        )
+      const effectiveSecurity = operation.security === undefined ? doc?.security : operation.security
+      const effectiveHasMiniBearer =
+        Array.isArray(effectiveSecurity) &&
+        effectiveSecurity.some(
+          (requirement) =>
+            isPlainObject(requirement) &&
+            Object.prototype.hasOwnProperty.call(requirement, 'miniBearer'),
+        )
+      if (isDeliveryEndpoint) {
+        check(
+          operation.security !== undefined,
+          `${context} 必须显式声明 security: [{ miniBearer: [] }]（禁止隐式继承全局）`,
+        )
+        check(
+          isExplicitMiniBearerSecurity(operation.security),
+          `${context} 必须显式声明 security: [{ miniBearer: [] }]，实际 ${JSON.stringify(operation.security)}`,
+        )
+      }
+      const responses = operation.responses
+      check(isPlainObject(responses), `${context} responses 必须是普通对象`)
+      if (!isPlainObject(responses)) {
+        if (isDeliveryEndpoint) {
+          check(false, `${context} 必须声明自有 200 响应`)
+        }
+        continue
+      }
+      const hasOwn200 = Object.prototype.hasOwnProperty.call(responses, '200')
+      if (isDeliveryEndpoint) {
+        check(hasOwn200, `${context} 必须声明自有 200 响应`)
+      }
+      if (!hasOwn200) continue
+      const response = responses['200']
+      check(isPlainObject(response), `${context} 200 Response 必须是普通对象`)
+      if (!isPlainObject(response)) continue
+      for (const key of Object.keys(response)) {
+        check(
+          allowedResponseKeys.has(key) || key.startsWith('x-'),
+          `OpenAPI 200 Response 仅允许 description/content/headers/x-*（${context}），发现 ${key}`,
+        )
+      }
+      if (response.headers !== undefined) {
+        validateHeaders(response.headers, context)
+      }
+      const mustBeJsonOnly = isDeliveryEndpoint || (isDeliveryPath && effectiveHasMiniBearer)
+      if (mustBeJsonOnly || response.content !== undefined) {
+        check(
+          isPlainObject(response.content),
+          `${context} 200 content 必须是普通对象${mustBeJsonOnly ? "且精确等于 ['application/json']" : ''}`,
+        )
+        if (isPlainObject(response.content)) {
+          const mediaTypes = Object.keys(response.content)
+          if (mustBeJsonOnly) {
+            check(
+              mediaTypes.length === 1 && mediaTypes[0] === 'application/json',
+              `${context} 200 content 必须精确等于 ['application/json']，不允许额外 media，实际 ${JSON.stringify(mediaTypes)}`,
+            )
+          }
+          for (const [mediaType, media] of Object.entries(response.content)) {
+            check(isPlainObject(media), `${context} 200 Media Type ${mediaType} 必须是普通对象`)
+            if (!isPlainObject(media)) continue
+            for (const key of Object.keys(media)) {
+              check(
+                allowedMediaKeys.has(key) || key.startsWith('x-'),
+                `OpenAPI 200 Media Type 仅允许 schema/x-*（${context} ${mediaType}），发现 ${key}`,
+              )
+            }
+          }
+        }
+      }
+    }
+  }
 }
 
 // ---------- 1. 基路径 ----------
@@ -2382,6 +2695,13 @@ for (const path of M5_05_PATHS) {
         collectPropertyNames(value, out, seen)
       }
     }
+    // patternProperties 若被允许也必须递归收集，避免通过正则键漏检隐藏字段/成本字段。
+    if (node.patternProperties && typeof node.patternProperties === 'object') {
+      for (const [pattern, value] of Object.entries(node.patternProperties)) {
+        out.add(pattern)
+        collectPropertyNames(value, out, seen)
+      }
+    }
     for (const key of ['items', 'additionalProperties']) {
       if (node[key] && typeof node[key] === 'object') collectPropertyNames(node[key], out, seen)
     }
@@ -2447,6 +2767,20 @@ for (const path of M5_05_PATHS) {
       )
       return
     }
+    for (const key of ['oneOf', 'anyOf', 'allOf']) {
+      if (Object.prototype.hasOwnProperty.call(node, key)) {
+        check(
+          false,
+          `MP-B3 ${path} 禁止组合关键字 ${key}（防绕过闭集/脱敏/成本守卫）`,
+        )
+      }
+    }
+    if (Object.prototype.hasOwnProperty.call(node, 'patternProperties')) {
+      check(
+        false,
+        `MP-B3 ${path} 禁止 patternProperties（根级/任意嵌套均不得出现，防绕过 additionalProperties:false 夹带字段）`,
+      )
+    }
     if (typeof node.$ref === 'string') {
       const match = node.$ref.match(/^#\/components\/schemas\/([A-Za-z0-9_]+)$/)
       if (!match) {
@@ -2472,6 +2806,288 @@ for (const path of M5_05_PATHS) {
         assertRefsStrictAndClosed(value, label, seen, `${path}.${key}`)
       }
     }
+  }
+  // 受审闭集节点关键字白名单（防 patternProperties / 任意扩展关键字绕过 additionalProperties:false）：
+  // - 闭集根对象仅允许 type/additionalProperties/description/required/properties；
+  // - 嵌套闭集对象额外允许 nullable（如 CourierTaskDetail.sign）；
+  // - 标量属性仅允许 type/format/enum/description；
+  // - 数组属性仅允许 type/description/items；嵌套对象必须 additionalProperties:false 并递归收口；
+  // - 根级与任意嵌套显式禁止 patternProperties / oneOf / anyOf / allOf。
+  const CLOSED_ROOT_KEYS = new Set([
+    'type',
+    'additionalProperties',
+    'description',
+    'required',
+    'properties',
+  ])
+  const CLOSED_NESTED_KEYS = new Set([...CLOSED_ROOT_KEYS, 'nullable'])
+  const SCALAR_PROPERTY_KEYS = new Set(['type', 'format', 'enum', 'description'])
+  const ARRAY_PROPERTY_KEYS = new Set(['type', 'description', 'items'])
+  const SCALAR_TYPES = new Set(['string', 'integer', 'number', 'boolean', 'null'])
+  const isScalarTypeDeclaration = (type) => {
+    if (Array.isArray(type)) {
+      return (
+        type.length > 0 &&
+        type.every((item) => typeof item === 'string' && SCALAR_TYPES.has(item))
+      )
+    }
+    return typeof type === 'string' && SCALAR_TYPES.has(type)
+  }
+  const typeHasObject = (type) =>
+    type === 'object' || (Array.isArray(type) && type.includes('object'))
+  const checkForbiddenSchemaKeywords = (node, path) => {
+    if (Object.prototype.hasOwnProperty.call(node, 'patternProperties')) {
+      check(
+        false,
+        `MP-B3 ${path} 禁止 patternProperties（根级/任意嵌套均不得出现，防绕过 additionalProperties:false 夹带字段）`,
+      )
+    }
+    for (const key of ['oneOf', 'anyOf', 'allOf']) {
+      if (Object.prototype.hasOwnProperty.call(node, key)) {
+        check(false, `MP-B3 ${path} 禁止组合关键字 ${key}（防绕过闭集/脱敏/成本守卫）`)
+      }
+    }
+  }
+  const isPlainSchemaObject = (value) =>
+    value !== null && typeof value === 'object' && !Array.isArray(value)
+  const assertClosedKeywordWhitelist = (node, path, seen = new Set(), isRoot = false) => {
+    if (!node || typeof node !== 'object' || seen.has(node)) return
+    seen.add(node)
+    if (!isPlainSchemaObject(node)) {
+      check(
+        false,
+        `MP-B3 ${path} 闭集 schema 必须是普通对象（禁止 null/布尔/字符串/数组），实际 ${JSON.stringify(node)}`,
+      )
+      return
+    }
+    checkForbiddenSchemaKeywords(node, path)
+    if (node.additionalProperties === false) {
+      const allowed = isRoot ? CLOSED_ROOT_KEYS : CLOSED_NESTED_KEYS
+      check(
+        node.type === 'object',
+        `MP-B3 ${path} 闭集对象必须声明 type: object，实际 ${JSON.stringify(node.type)}`,
+      )
+      for (const key of Object.keys(node)) {
+        check(
+          allowed.has(key),
+          `MP-B3 ${path} 闭集对象关键字白名单仅允许 ${[...allowed].join('/')}，发现多余关键字 ${key}`,
+        )
+      }
+      const props = node.properties
+      check(
+        props !== null && typeof props === 'object' && !Array.isArray(props),
+        `MP-B3 ${path} 闭集对象必须声明 properties`,
+      )
+      for (const [field, prop] of Object.entries(props ?? {})) {
+        assertPropertyKeywordWhitelist(prop, `${path}.properties.${field}`, seen)
+      }
+      return
+    }
+    check(
+      false,
+      `MP-B3 ${path} 闭集节点必须声明 additionalProperties: false（拒绝非闭集回退，防未知关键字漏检）`,
+    )
+  }
+  const assertPropertyKeywordWhitelist = (node, path, seen = new Set()) => {
+    // 受审闭集节点的属性 schema 必须是普通对象；null/布尔/字符串/数组直接失败。
+    if (!isPlainSchemaObject(node)) {
+      check(
+        false,
+        `MP-B3 ${path} 属性 schema 必须是普通对象（禁止 null/布尔/字符串/数组），实际 ${JSON.stringify(node)}`,
+      )
+      return
+    }
+    // 与 assertRefsStrictAndClosed 的 $ref 口径一致：纯 $ref 属性（可选 description/title）
+    // 允许，不按标量未知关键字处理；本地纯 schema 名校验仍保留。
+    if (Object.prototype.hasOwnProperty.call(node, '$ref')) {
+      const allowedRefKeys = new Set(['$ref', 'description', 'title'])
+      const extras = Object.keys(node).filter((key) => !allowedRefKeys.has(key))
+      const localRef =
+        typeof node.$ref === 'string' &&
+        /^#\/components\/schemas\/[A-Za-z0-9_]+$/.test(node.$ref)
+      check(
+        localRef && extras.length === 0,
+        `MP-B3 ${path} 纯 $ref 属性仅允许 $ref（可选 description/title）且必须是本地纯 schema 名，发现 ${extras.join(',') || '非法 $ref'}`,
+      )
+      return
+    }
+    // 闭集对象由 assertClosedKeywordWhitelist 内部 seen.add；调用方不得预加，
+    // 否则被调用方立即 return 导致嵌套闭集未知关键字（if/then 等）漏检。
+    if (node.additionalProperties === false) {
+      assertClosedKeywordWhitelist(node, path, seen, false)
+      return
+    }
+    if (seen.has(node)) return
+    seen.add(node)
+    checkForbiddenSchemaKeywords(node, path)
+    if (typeHasObject(node.type)) {
+      check(
+        false,
+        `MP-B3 ${path} type 含 object 时必须声明 additionalProperties: false 并走闭集分支，实际 ${JSON.stringify(node)}`,
+      )
+      return
+    }
+    if (Object.prototype.hasOwnProperty.call(node, 'items')) {
+      for (const key of Object.keys(node)) {
+        check(
+          ARRAY_PROPERTY_KEYS.has(key),
+          `MP-B3 ${path} 数组属性仅允许 type/description/items，发现多余关键字 ${key}`,
+        )
+      }
+      check(
+        node.type === 'array',
+        `MP-B3 ${path} 含 items 的数组属性必须声明 type: array，实际 ${JSON.stringify(node.type)}`,
+      )
+      assertPropertyKeywordWhitelist(node.items, `${path}.items`, seen)
+      return
+    }
+    if (
+      ['properties', 'required', 'additionalProperties', 'nullable'].some((key) =>
+        Object.prototype.hasOwnProperty.call(node, key),
+      )
+    ) {
+      check(
+        false,
+        `MP-B3 ${path} 嵌套对象必须声明 type: object 与 additionalProperties: false 并纳入闭集关键字白名单`,
+      )
+      return
+    }
+    const keys = Object.keys(node)
+    if (keys.length === 0) {
+      check(
+        false,
+        `MP-B3 ${path} 禁止空 schema {}（必须声明标量 type 或闭集对象）`,
+      )
+      return
+    }
+    for (const key of keys) {
+      check(
+        SCALAR_PROPERTY_KEYS.has(key),
+        `MP-B3 ${path} 标量属性仅允许 type/format/enum/description，发现多余关键字 ${key}`,
+      )
+    }
+    check(
+      Object.prototype.hasOwnProperty.call(node, 'type'),
+      `MP-B3 ${path} 标量属性必须显式声明 type（禁止缺省/空 schema）`,
+    )
+    if (Object.prototype.hasOwnProperty.call(node, 'type')) {
+      check(
+        isScalarTypeDeclaration(node.type),
+        `MP-B3 ${path} 标量属性 type 必须为 string/integer/number/boolean/null（数组时每项均为标量），实际 ${JSON.stringify(node.type)}`,
+      )
+    }
+  }
+  const assertStringArrayProperty = (schema, label) => {
+    check(schema?.type === 'array', `MP-B3 ${label} 必须为 type=array`)
+    const items = schema?.items
+    check(
+      items !== null && typeof items === 'object' && !Array.isArray(items),
+      `MP-B3 ${label}.items 缺失`,
+    )
+    if (items === null || typeof items !== 'object' || Array.isArray(items)) return
+    const keys = Object.keys(items)
+    check(
+      items.type === 'string',
+      `MP-B3 ${label}.items 必须锁定为 { type: string }，实际 ${JSON.stringify(items)}`,
+    )
+    check(
+      keys.every((key) => ['type', 'description'].includes(key)),
+      `MP-B3 ${label}.items 仅允许 type/description，发现多余关键字 ${keys.join(',')}`,
+    )
+  }
+  // PoolTaskDetail 子树敏感电话字段扫描：仅根 receiver_phone 允许且 type 必须为 null；
+  // 其他任意位置（含 items.items 嵌套闭集）出现 receiver_phone/phone 均失败。
+  const assertPoolPhoneFields = (schema, label) => {
+    const entries = []
+    const walk = (node, path, seen) => {
+      if (!node || typeof node !== 'object' || seen.has(node)) return
+      seen.add(node)
+      if (Array.isArray(node)) {
+        node.forEach((item, index) => walk(item, `${path}[${index}]`, seen))
+        return
+      }
+      if (node.properties && typeof node.properties === 'object') {
+        for (const [field, sub] of Object.entries(node.properties)) {
+          entries.push({ field, path: `${path}.properties.${field}`, schema: sub })
+          walk(sub, `${path}.properties.${field}`, seen)
+        }
+      }
+      if (node.items && typeof node.items === 'object') {
+        walk(node.items, `${path}.items`, seen)
+      }
+      if (node.additionalProperties && typeof node.additionalProperties === 'object') {
+        walk(node.additionalProperties, `${path}.additionalProperties`, seen)
+      }
+    }
+    walk(schema, label, new Set())
+    for (const entry of entries) {
+      if (!String(entry.field).toLowerCase().includes('phone')) continue
+      if (
+        entry.field === 'receiver_phone' &&
+        entry.path === `${label}.properties.receiver_phone`
+      ) {
+        const type = entry.schema?.type
+        check(
+          type === 'null' ||
+            (Array.isArray(type) && type.length === 1 && type[0] === 'null'),
+          `MP-B3 ${entry.path} 必须声明为 null（领取前隐藏客户手机号）`,
+        )
+      } else {
+        check(
+          false,
+          `MP-B3 ${entry.path} 不得出现含 phone 的敏感字段 ${entry.field}（不区分大小写；仅根 receiver_phone: null 例外）`,
+        )
+      }
+    }
+  }
+
+  // 路径级 200 schema 精确绑定：只允许精确 `{ $ref: <expectedRef> }`，禁止同级描述
+  // 以外的任何键（oneOf/anyOf/allOf、其它 $ref、properties 夹带等）绕过。
+  const assertExactRefSchema = (schema, expectedRef, label) => {
+    check(
+      schema !== null && typeof schema === 'object' && !Array.isArray(schema),
+      `${label} 缺少 schema`,
+    )
+    if (schema === null || typeof schema !== 'object' || Array.isArray(schema)) return
+    const keys = Object.keys(schema)
+    const exact = keys.length === 1 && keys[0] === '$ref' && schema.$ref === expectedRef
+    check(
+      exact,
+      `${label} 必须精确等于 { $ref: '${expectedRef}' }（禁止 oneOf/anyOf/allOf 或其它 $ref 绕过），实际 ${JSON.stringify(schema)}`,
+    )
+  }
+  // 小程序配送操作显式声明 miniBearer 鉴权：必须非空、不含匿名项、不得回落到全局
+  // `[miniBearer, pcSession]` 或 `security: []`。
+  const assertExplicitMiniBearerSecurity = (operation, label) => {
+    const security = operation?.security
+    check(
+      Array.isArray(security) && security.length > 0,
+      `${label} 必须显式声明非空 security: [{ miniBearer: [] }]（禁止依赖全局或匿名）`,
+    )
+    if (!Array.isArray(security)) return
+    const anonymous = security.some(
+      (entry) =>
+        entry !== null &&
+        typeof entry === 'object' &&
+        !Array.isArray(entry) &&
+        Object.keys(entry).length === 0,
+    )
+    check(
+      !anonymous && security.length > 0,
+      `${label} security 不得包含匿名项（security: [] 或 [{}]）`,
+    )
+    const exact =
+      security.length === 1 &&
+      security[0] !== null &&
+      typeof security[0] === 'object' &&
+      !Array.isArray(security[0]) &&
+      Object.keys(security[0]).length === 1 &&
+      Array.isArray(security[0].miniBearer) &&
+      security[0].miniBearer.length === 0
+    check(
+      exact,
+      `${label} security 必须精确为 [{ miniBearer: [] }]（不得含 pcSession 或匿名项），实际 ${JSON.stringify(security)}`,
+    )
   }
 
   const b3SchemaFields = {
@@ -2510,6 +3126,7 @@ for (const path of M5_05_PATHS) {
       'status',
       'warehouse_name',
       'customer_company',
+      'store_short_name',
       'receiver',
       'receiver_phone',
       'receiver_address',
@@ -2519,6 +3136,7 @@ for (const path of M5_05_PATHS) {
       'estimated_weight_kg',
       'receivable_cent',
       'courier_fee_cent',
+      'remark',
       'allowed_actions',
       'items',
     ],
@@ -2583,6 +3201,12 @@ for (const path of M5_05_PATHS) {
       `MP-B3 PublicShopInfo 不得暴露敏感字段或变体 ${secret}`,
     )
   }
+  assertClosedKeywordWhitelist(
+    doc?.components?.schemas?.PublicShopInfo,
+    'PublicShopInfo',
+    new Set(),
+    true,
+  )
   const shopProps = doc?.components?.schemas?.PublicShopInfo?.properties ?? {}
   expectTypes(shopProps.shop_name, 'string', 'PublicShopInfo.shop_name')
   expectTypes(shopProps.min_order_cent, 'integer', 'PublicShopInfo.min_order_cent')
@@ -2594,19 +3218,151 @@ for (const path of M5_05_PATHS) {
     'MP-B3 GET /shop-info 必须匿名可读（security: []）',
   )
 
-  // PoolTaskDetail：白名单闭合、脱敏 null、无配送员/成本字段。
+  // N1：大厅列表（scope=pool）同样隐藏手机号；领取后 mine/详情可见（契约说明 + 类型闭集）。
+  {
+    const tasksGet = doc?.paths?.['/delivery-tasks']?.get
+    const tasksDesc = String(tasksGet?.description ?? '').replace(/\s+/g, '')
+    check(
+      tasksDesc.includes('**抢单前隐藏电话（N1）**') &&
+        tasksDesc.includes('`scope=pool`大厅列表的`receiver_phone`固定返回`null`') &&
+        tasksDesc.includes('领取后') &&
+        tasksDesc.includes('可见手机号'),
+      'MP-B3 GET /delivery-tasks 说明必须写明 scope=pool 列表隐藏手机号（receiver_phone=null）、领取后可见',
+    )
+    check(
+      !Object.prototype.hasOwnProperty.call(
+        doc?.components?.schemas?.DeliveryTask ?? {},
+        'patternProperties',
+      ),
+      'MP-B3 DeliveryTask 根禁止 patternProperties（后台共用非闭集 schema 不做整体收紧）',
+    )
+    const taskPhone = doc?.components?.schemas?.DeliveryTask?.properties?.receiver_phone
+    check(
+      Array.isArray(taskPhone?.type) &&
+        sameSet(taskPhone.type, ['string', 'null']) &&
+        String(taskPhone?.description ?? '').includes('scope=pool'),
+      'MP-B3 DeliveryTask.receiver_phone 必须声明为 [string, null] 并写明 scope=pool 领取前隐藏',
+    )
+    // 路径级 200 items 精确绑定 DeliveryTask：防改指带成本/恒真手机号的其它 schema。
+    const tasksOkSchema =
+      tasksGet?.responses?.['200']?.content?.['application/json']?.schema
+    check(
+      tasksOkSchema !== null &&
+        typeof tasksOkSchema === 'object' &&
+        !Array.isArray(tasksOkSchema) &&
+        tasksOkSchema.type === 'object',
+      'MP-B3 GET /delivery-tasks 200 根包装必须为 type=object',
+    )
+    if (tasksOkSchema !== null && typeof tasksOkSchema === 'object' && !Array.isArray(tasksOkSchema)) {
+      for (const key of ['oneOf', 'anyOf', 'allOf', 'patternProperties']) {
+        check(
+          !Object.prototype.hasOwnProperty.call(tasksOkSchema, key),
+          `MP-B3 GET /delivery-tasks 200 根包装禁止 ${key}`,
+        )
+      }
+      const allowedTasksRootKeys = new Set(['type', 'description', 'required', 'properties'])
+      check(
+        Object.keys(tasksOkSchema).every((key) => allowedTasksRootKeys.has(key)),
+        `MP-B3 GET /delivery-tasks 200 根包装仅允许 type/required/properties（description 可选），实际 ${JSON.stringify(Object.keys(tasksOkSchema))}`,
+      )
+      check(
+        sameSet(Object.keys(tasksOkSchema.properties ?? {}), ['items', 'meta']),
+        `MP-B3 GET /delivery-tasks 200 根包装 properties 必须精确为 items/meta，实际 ${JSON.stringify(Object.keys(tasksOkSchema.properties ?? {}))}`,
+      )
+      check(
+        Array.isArray(tasksOkSchema.required) &&
+          sameSet(tasksOkSchema.required, ['items', 'meta']),
+        `MP-B3 GET /delivery-tasks 200 根包装 required 必须精确为 items/meta，实际 ${JSON.stringify(tasksOkSchema.required)}`,
+      )
+      assertExactRefSchema(
+        tasksOkSchema.properties?.meta,
+        '#/components/schemas/PageMeta',
+        'MP-B3 GET /delivery-tasks 200.meta',
+      )
+      check(
+        Boolean(doc?.components?.schemas?.PageMeta),
+        'MP-B3 GET /delivery-tasks 200.meta 引用的 PageMeta schema 不存在',
+      )
+    }
+    const tasksItemsSchema = tasksOkSchema?.properties?.items
+    check(
+      tasksItemsSchema !== null &&
+        typeof tasksItemsSchema === 'object' &&
+        !Array.isArray(tasksItemsSchema) &&
+        tasksItemsSchema.type === 'array',
+      'MP-B3 GET /delivery-tasks 200.items 必须为 type=array',
+    )
+    if (
+      tasksItemsSchema !== null &&
+      typeof tasksItemsSchema === 'object' &&
+      !Array.isArray(tasksItemsSchema)
+    ) {
+      for (const key of ['oneOf', 'anyOf', 'allOf', 'patternProperties']) {
+        check(
+          !Object.prototype.hasOwnProperty.call(tasksItemsSchema, key),
+          `MP-B3 GET /delivery-tasks 200.items 禁止同级 ${key}（防绕过路径级绑定）`,
+        )
+      }
+      const allowedTasksItemsKeys = new Set(['type', 'description', 'items'])
+      check(
+        Object.keys(tasksItemsSchema).every((key) => allowedTasksItemsKeys.has(key)),
+        `MP-B3 GET /delivery-tasks 200.items 只允许 type/items（description 可选），实际 ${JSON.stringify(Object.keys(tasksItemsSchema))}`,
+      )
+      assertExactRefSchema(
+        tasksItemsSchema.items,
+        '#/components/schemas/DeliveryTask',
+        'MP-B3 GET /delivery-tasks 200.items.items',
+      )
+    }
+  }
+
+  // PoolTaskDetail：白名单闭合、C17 裁决（复用任务详情字段 + 隐藏电话）、无配送员/成本字段。
   const poolSchema = doc?.components?.schemas?.PoolTaskDetail
   check(
     poolSchema?.additionalProperties === false,
     'MP-B3 PoolTaskDetail 必须声明 additionalProperties: false',
   )
-  for (const field of ['customer_company', 'receiver', 'receiver_phone', 'receiver_address']) {
-    const schema = poolSchema?.properties?.[field]
+  {
+    const phoneSchema = poolSchema?.properties?.receiver_phone
     check(
-      schema?.type === 'null' ||
-        (Array.isArray(schema?.type) && schema.type.length === 1 && schema.type[0] === 'null'),
-      `MP-B3 PoolTaskDetail.${field} 必须声明为 null（领取前脱敏）`,
+      phoneSchema?.type === 'null' ||
+        (Array.isArray(phoneSchema?.type) && phoneSchema.type.length === 1 && phoneSchema.type[0] === 'null'),
+      'MP-B3 PoolTaskDetail.receiver_phone 必须声明为 null（领取前隐藏客户手机号）',
     )
+    for (const field of ['customer_company', 'store_short_name', 'receiver', 'receiver_address', 'remark']) {
+      const schema = poolSchema?.properties?.[field]
+      check(
+        schema?.type === 'string',
+        `MP-B3 PoolTaskDetail.${field} 必须声明为 string（C17 复用任务详情展示字段）`,
+      )
+    }
+    const poolScalarTypes = {
+      task_no: 'string',
+      order_no: 'string',
+      status: 'string',
+      warehouse_name: 'string',
+      customer_company: 'string',
+      store_short_name: 'string',
+      receiver: 'string',
+      receiver_phone: 'null',
+      receiver_address: 'string',
+      delivery_area: ['string', 'null'],
+      expected_slot: ['string', 'null'],
+      box_count: 'integer',
+      estimated_weight_kg: ['number', 'null'],
+      receivable_cent: 'integer',
+      courier_fee_cent: ['integer', 'null'],
+      remark: 'string',
+      allowed_actions: 'array',
+      items: 'array',
+    }
+    for (const [field, expected] of Object.entries(poolScalarTypes)) {
+      expectTypes(
+        poolSchema?.properties?.[field],
+        expected,
+        `PoolTaskDetail.${field}`,
+      )
+    }
   }
   for (const leaked of ['courier_id', 'courier_name', 'courier_phone', 'abnormal_reason']) {
     check(
@@ -2615,6 +3371,12 @@ for (const path of M5_05_PATHS) {
     )
   }
   assertNoCostFields(poolSchema, 'PoolTaskDetail')
+  assertClosedKeywordWhitelist(poolSchema, 'PoolTaskDetail', new Set(), true)
+  assertPoolPhoneFields(poolSchema, 'PoolTaskDetail')
+  assertStringArrayProperty(
+    poolSchema?.properties?.allowed_actions,
+    'PoolTaskDetail.allowed_actions',
+  )
 
   const poolItems = poolSchema?.properties?.items?.items
   check(
@@ -2783,6 +3545,7 @@ for (const path of M5_05_PATHS) {
     'MP-B3 GET /couriers/me/delivery-fees 根响应字段必须精确为 8 个字段',
   )
   assertNoCostFields(feesSchema, 'GET /couriers/me/delivery-fees response')
+  assertClosedKeywordWhitelist(feesSchema, 'delivery-fees', new Set(), true)
   const feesProps = feesSchema?.properties ?? {}
   expectTypes(feesProps.pending_sign_count, 'integer', 'delivery-fees.pending_sign_count')
   expectTypes(feesProps.pending_sign_cent, 'integer', 'delivery-fees.pending_sign_cent')
@@ -2851,6 +3614,7 @@ for (const path of M5_05_PATHS) {
     'status',
     'warehouse_name',
     'customer_company',
+    'store_short_name',
     'receiver',
     'receiver_phone',
     'receiver_address',
@@ -2868,6 +3632,7 @@ for (const path of M5_05_PATHS) {
     'courier_name',
     'courier_phone',
     'abnormal_reason',
+    'remark',
     'version',
     'grab_published_at',
     'started_at',
@@ -3095,6 +3860,159 @@ for (const path of M5_05_PATHS) {
   )
   assertNoCostFields(courierDetail, 'CourierTaskDetail')
   assertNoCostFields(poolSchema?.properties?.items, 'PoolTaskDetail.items[]')
+  assertClosedKeywordWhitelist(courierDetail, 'CourierTaskDetail', new Set(), true)
+  assertClosedKeywordWhitelist(poolItems, 'PoolTaskDetail.items[]', new Set(), false)
+  assertStringArrayProperty(
+    courierDetail?.properties?.allowed_actions,
+    'CourierTaskDetail.allowed_actions',
+  )
+
+  // 转单接收方盲接：精确闭集 + 字段类型 + 禁止手机号/收货人姓名。
+  const incomingFields = [
+    'request_id',
+    'task_no',
+    'from_courier_id',
+    'from_courier_name',
+    'reason',
+    'status',
+    'created_at',
+    'customer_company',
+    'store_short_name',
+    'receiver_address',
+    'box_count',
+    'receivable_cent',
+  ]
+  const incomingSchema = doc?.components?.schemas?.IncomingTransferRequest
+  check(
+    incomingSchema?.additionalProperties === false,
+    'MP-B3 IncomingTransferRequest 必须声明 additionalProperties: false',
+  )
+  expectExactProps('IncomingTransferRequest', incomingFields)
+  expectExactRequired(incomingSchema, incomingFields, 'IncomingTransferRequest')
+  assertRefsStrictAndClosed(incomingSchema, 'IncomingTransferRequest')
+  assertNoCostFields(incomingSchema, 'IncomingTransferRequest')
+  assertClosedKeywordWhitelist(incomingSchema, 'IncomingTransferRequest', new Set(), true)
+  for (const key of ['oneOf', 'anyOf', 'allOf']) {
+    check(
+      !Object.prototype.hasOwnProperty.call(incomingSchema ?? {}, key),
+      `MP-B3 IncomingTransferRequest 根不得声明组合关键字 ${key}`,
+    )
+    for (const [field, prop] of Object.entries(incomingSchema?.properties ?? {})) {
+      if (prop !== null && typeof prop === 'object') {
+        check(
+          !Object.prototype.hasOwnProperty.call(prop, key),
+          `MP-B3 IncomingTransferRequest.${field} 不得声明组合关键字 ${key}`,
+        )
+      }
+    }
+  }
+  const incomingTypes = {
+    request_id: 'integer',
+    task_no: 'string',
+    from_courier_id: 'integer',
+    from_courier_name: 'string',
+    reason: 'string',
+    status: 'string',
+    created_at: 'string',
+    customer_company: 'string',
+    store_short_name: 'string',
+    receiver_address: 'string',
+    box_count: 'integer',
+    receivable_cent: 'integer',
+  }
+  for (const [field, expected] of Object.entries(incomingTypes)) {
+    expectTypes(
+      incomingSchema?.properties?.[field],
+      expected,
+      `IncomingTransferRequest.${field}`,
+    )
+  }
+  const incomingNames = collectPropertyNames(incomingSchema)
+  for (const hidden of ['receiver_phone', 'phone', 'receiver']) {
+    check(
+      !schemaProperties('IncomingTransferRequest').has(hidden) && !incomingNames.has(hidden),
+      `MP-B3 IncomingTransferRequest 不得输出盲接隐藏字段 ${hidden}`,
+    )
+  }
+  check(
+    String(doc?.paths?.['/couriers/me/transfer-requests']?.get?.description ?? '').includes('隐藏客户手机号'),
+    'MP-B3 GET /couriers/me/transfer-requests 说明必须写明隐藏客户手机号',
+  )
+
+  // 路径级 200 绑定 + 显式 miniBearer 鉴权（防 200 改指其它 schema、组合关键字夹带、
+  // security: [] / 缺省回落全局匿名等 fail-open 绕过）。
+  const poolDetailOp = doc?.paths?.['/delivery-tasks/{task_no}/pool-detail']?.get
+  const incomingOp = doc?.paths?.['/couriers/me/transfer-requests']?.get
+  const taskDetailOp = doc?.paths?.['/delivery-tasks/{task_no}']?.get
+  const poolDetailOk =
+    poolDetailOp?.responses?.['200']?.content?.['application/json']?.schema
+  const incomingOk = incomingOp?.responses?.['200']?.content?.['application/json']?.schema
+  assertExactRefSchema(
+    poolDetailOk,
+    '#/components/schemas/PoolTaskDetail',
+    'MP-B3 GET /delivery-tasks/{task_no}/pool-detail 200',
+  )
+  check(
+    incomingOk !== null &&
+      typeof incomingOk === 'object' &&
+      !Array.isArray(incomingOk) &&
+      incomingOk.type === 'array',
+    'MP-B3 GET /couriers/me/transfer-requests 200 schema 必须为 type=array',
+  )
+  if (incomingOk !== null && typeof incomingOk === 'object' && !Array.isArray(incomingOk)) {
+    for (const key of ['oneOf', 'anyOf', 'allOf']) {
+      check(
+        !Object.prototype.hasOwnProperty.call(incomingOk, key),
+        `MP-B3 GET /couriers/me/transfer-requests 200 schema 禁止同级 ${key}（防绕过路径级绑定）`,
+      )
+    }
+    const allowedWrapperKeys = new Set(['type', 'items', 'description'])
+    check(
+      Object.keys(incomingOk).every((key) => allowedWrapperKeys.has(key)),
+      `MP-B3 GET /couriers/me/transfer-requests 200 schema 只允许 type/items（description 可选），实际 ${JSON.stringify(Object.keys(incomingOk))}`,
+    )
+    assertExactRefSchema(
+      incomingOk.items,
+      '#/components/schemas/IncomingTransferRequest',
+      'MP-B3 GET /couriers/me/transfer-requests 200.items',
+    )
+  } else {
+    check(false, 'MP-B3 GET /couriers/me/transfer-requests 200.items 缺失')
+  }
+  assertExplicitMiniBearerSecurity(
+    poolDetailOp,
+    'MP-B3 GET /delivery-tasks/{task_no}/pool-detail',
+  )
+  assertExplicitMiniBearerSecurity(
+    incomingOp,
+    'MP-B3 GET /couriers/me/transfer-requests',
+  )
+  assertExplicitMiniBearerSecurity(
+    taskDetailOp,
+    'MP-B3 GET /delivery-tasks/{task_no}',
+  )
+  assertExactRefSchema(
+    taskDetailOp?.responses?.['200']?.content?.['application/json']?.schema,
+    '#/components/schemas/CourierTaskDetail',
+    'MP-B3 GET /delivery-tasks/{task_no} 200',
+  )
+  check(
+    poolDetailOp?.responses?.['401']?.$ref === '#/components/responses/Unauthorized',
+    'MP-B3 GET /delivery-tasks/{task_no}/pool-detail 必须声明 401 Unauthorized 响应',
+  )
+  check(
+    incomingOp?.responses?.['401']?.$ref === '#/components/responses/Unauthorized',
+    'MP-B3 GET /couriers/me/transfer-requests 必须声明 401 Unauthorized 响应',
+  )
+  check(
+    taskDetailOp?.responses?.['401']?.$ref === '#/components/responses/Unauthorized',
+    'MP-B3 GET /delivery-tasks/{task_no} 必须声明 401 Unauthorized 响应',
+  )
+  check(
+    doc?.components?.securitySchemes?.miniBearer?.type === 'http' &&
+      doc?.components?.securitySchemes?.miniBearer?.scheme === 'bearer',
+    'MP-B3 components.securitySchemes 必须声明 miniBearer（http bearer）',
+  )
 
   check(
     String(doc?.paths?.['/orders/{order_no}']?.get?.description ?? '').includes('salesperson_scope') &&
@@ -3691,10 +4609,24 @@ for (const path of M5_05_PATHS) {
   )
 }
 
-if (failures.length > 0) {
-  console.error('契约校验失败：')
-  for (const failure of failures) console.error(`  - ${failure}`)
-  process.exit(1)
+  return failures
 }
 
-console.log('契约校验通过：servers=/api/v1，Error 含 request_id，409 平铺，details 为数组，错误码含 INTERNAL 且无 NOT_IMPLEMENTED；M2 九个错误码、多券字段与新增端点齐全；M3 五个新错误码、缺口端点与 M3-14 配送端端点、PrintView 四字段与回单聚合口径齐全；M4 22 个错误码、83 条路径与关键字段齐全，B3/S13 手工入库 3 条路径与 ManualStockIn 成本双条件/成本必填/幂等口径齐全，M5-00 定向发放批次 3 条路径与 CouponBatch 字段齐全、M5-00b 只读预览路径与 CouponBatchPreview 字段齐全，M5-01 装修 14 条路径与 Page/PageVersion/PageComponent/PageComponentInput/DecorationSlot 字段及版本单调/公开文件/草稿归档口径齐全，M5-02 素材 4 条路径与 Material/HomeLayout/PublishedPage/PublishedComponent/PageRollbackResult 字段及公开上传/sanitize 口径齐全，M5-03 通知 7 条路径与 NotificationItem/Preference/Template/Settings/ResendResult 字段及 9 节点/本地适配器/订阅未触达口径齐全，M5-04 报表/导出 7 条路径与 DailyOrderReportRow/DailyStockReportRow/ReportSnapshot/ExportJob 字段及成本双条件/已确认期间不可变/异步导出与私有文件口径齐全，M5-05 归档/工作台 6 条路径与 ArchiveBatch/ArchivedOrderRow/ArchivedStockRow/DashboardSummary 字段及 24/12 月保留期/冷表只追加/成本双条件 cost_total 可空/超时回收与手工取消/按 batch_id 校验/REPEATABLE READ/工作台按订单去重口径齐全，契约阻塞四项（公告槽位 notices/订单筛选/商品详情与加购/配送分页与收益口径单笔配送费）齐全，PC 后台客户模块（客户详情/编辑/启停/等级调整、审核人/审核时间、等级归属与等级价引用计数）契约齐全，$ref 无悬空')
+function main() {
+  const here = dirname(fileURLToPath(import.meta.url))
+  const raw = readFileSync(join(here, 'openapi.yaml'), 'utf8')
+  const failures = validateContract(raw)
+  if (failures.length > 0) {
+    console.error('契约校验失败：')
+    for (const failure of failures) console.error(`  - ${failure}`)
+    process.exit(1)
+  }
+  console.log('契约校验通过：servers=/api/v1，Error 含 request_id，409 平铺，details 为数组，错误码含 INTERNAL 且无 NOT_IMPLEMENTED；M2 九个错误码、多券字段与新增端点齐全；M3 五个新错误码、缺口端点与 M3-14 配送端端点、PrintView 四字段与回单聚合口径齐全；M4 22 个错误码、83 条路径与关键字段齐全，B3/S13 手工入库 3 条路径与 ManualStockIn 成本双条件/成本必填/幂等口径齐全，M5-00 定向发放批次 3 条路径与 CouponBatch 字段齐全、M5-00b 只读预览路径与 CouponBatchPreview 字段齐全，M5-01 装修 14 条路径与 Page/PageVersion/PageComponent/PageComponentInput/DecorationSlot 字段及版本单调/公开文件/草稿归档口径齐全，M5-02 素材 4 条路径与 Material/HomeLayout/PublishedPage/PublishedComponent/PageRollbackResult 字段及公开上传/sanitize 口径齐全，M5-03 通知 7 条路径与 NotificationItem/Preference/Template/Settings/ResendResult 字段及 9 节点/本地适配器/订阅未触达口径齐全，M5-04 报表/导出 7 条路径与 DailyOrderReportRow/DailyStockReportRow/ReportSnapshot/ExportJob 字段及成本双条件/已确认期间不可变/异步导出与私有文件口径齐全，M5-05 归档/工作台 6 条路径与 ArchiveBatch/ArchivedOrderRow/ArchivedStockRow/DashboardSummary 字段及 24/12 月保留期/冷表只追加/成本双条件 cost_total 可空/超时回收与手工取消/按 batch_id 校验/REPEATABLE READ/工作台按订单去重口径齐全，契约阻塞四项（公告槽位 notices/订单筛选/商品详情与加购/配送分页与收益口径单笔配送费）齐全，PC 后台客户模块（客户详情/编辑/启停/等级调整、审核人/审核时间、等级归属与等级价引用计数）契约齐全，$ref 无悬空')
+}
+
+if (
+  process.argv[1] !== undefined &&
+  resolve(process.argv[1]) === fileURLToPath(import.meta.url)
+) {
+  main()
+}

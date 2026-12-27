@@ -71,6 +71,7 @@
       "pages": [
         "pages/home/index",
         "pages/pool/index",
+        "pages/pool/detail/index",
         "pages/tasks/index",
         "pages/task/detail/index",
         "pages/sign/index",

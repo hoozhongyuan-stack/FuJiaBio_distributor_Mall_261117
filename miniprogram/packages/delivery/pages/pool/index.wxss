@@ -79,6 +79,16 @@
   gap: 16rpx;
 }
 
+.task-meta-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.task-actions {
+  gap: 12rpx;
+  flex: none;
+}
+
 .load-error-detail {
   margin-top: var(--space-2);
   word-break: break-all;

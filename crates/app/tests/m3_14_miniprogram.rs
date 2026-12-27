@@ -12,6 +12,7 @@
 //! - `GET /delivery-tasks/{task_no}`：责任人可见（订单行 / 交接历史 / 可转单对象 / 无预估配送费）、
 //!   非责任人 403 不泄露摘要、客户 403、不存在 404、停用身份 403 `IDENTITY_DISABLED`；
 //! - `GET /couriers/me/transfer-requests`：仅接收方看到待确认申请，接受后从列表消失；
+//!   reject 三终态 × 当事人鉴权顺序矩阵（N3，由 m3_05_delivery 迁入）；
 //! - `GET /couriers/me/delivery-fees`：按店铺时区自然月统计、`settled_cent=0`、月份非法 422；
 //! - 小程序登录：仅绑定 `courier` 身份的手机号激活 `courier` 身份，停用身份 403 `IDENTITY_DISABLED`；
 //! - 客户订单详情：`delivery` 段配送员姓名/电话、`items[].qty_received`、`after_sale_deadline_at`。
@@ -270,9 +271,9 @@ impl Fixture {
             "INSERT INTO orders
                (order_no, quote_id, customer_id, placed_by_user_id, channel, warehouse_id,
                 payment_method, status, goods_amount_cent, payable_cent, paid_cent,
-                receiver, receiver_phone, receiver_address)
+                receiver, receiver_phone, receiver_address, remark)
              VALUES ($1, $2, $3, $4, 'self', $5, $6, $7, 48000, 48000, $8,
-                     '丁老板', '13900004444', '上海市浦东新区 M14 路 14 号')
+                     '丁老板', '13900004444', '上海市浦东新区 M14 路 14 号', 'M14 配送备注')
              RETURNING id",
         )
         .bind(&order_no)
@@ -516,11 +517,12 @@ async fn fixture(tag: &str) -> Fixture {
     .await
     .expect("种客户身份");
     let customer_id: i64 = sqlx::query_scalar(
-        "INSERT INTO customers (identity_id, company_name, phone, status, approved_at)
-         VALUES ($1, $2, $3, 'approved', now()) RETURNING id",
+        "INSERT INTO customers (identity_id, company_name, store_short_name, phone, status, approved_at)
+         VALUES ($1, $2, $3, $4, 'approved', now()) RETURNING id",
     )
     .bind(customer_identity_id)
     .bind(format!("M14 配送客户{tag}"))
+    .bind(format!("M14门店{tag}"))
     .bind(&customer_phone)
     .fetch_one(&pool)
     .await
@@ -712,6 +714,9 @@ async fn courier_detail_transfer_and_incoming() {
     assert_eq!(body["task_no"], task_no.as_str());
     assert_eq!(body["order_no"], order.order_no.as_str());
     assert_eq!(body["status"], "pending_delivery");
+    assert_eq!(body["store_short_name"], format!("M14门店{tag}"));
+    assert_eq!(body["remark"], "M14 配送备注");
+    assert_eq!(body["receiver_phone"], "13900004444");
     assert!(
         body.get("estimated_delivery_fee_cent").is_none(),
         "配送员任务详情不得下发预估配送费"
@@ -783,6 +788,20 @@ async fn courier_detail_transfer_and_incoming() {
     assert_eq!(rows[0]["request_id"], request_id);
     assert_eq!(rows[0]["task_no"], task_no.as_str());
     assert_eq!(rows[0]["from_courier_name"], fx.courier1.name.as_str());
+    // 盲接字段集：任务号/客户简称/地址/件数/金额；隐藏电话（不入投影、不出现手机号）。
+    assert_eq!(rows[0]["customer_company"], format!("M14 配送客户{tag}"));
+    assert_eq!(rows[0]["store_short_name"], format!("M14门店{tag}"));
+    assert_eq!(rows[0]["receiver_address"], "上海市浦东新区 M14 路 14 号");
+    assert_eq!(rows[0]["box_count"], 10);
+    assert_eq!(rows[0]["receivable_cent"], 48000);
+    assert!(
+        rows[0].get("receiver_phone").is_none(),
+        "待确认转单不得返回手机号字段"
+    );
+    assert!(
+        !incoming.to_string().contains("13900004444"),
+        "待确认转单响应不得泄露客户手机号：{incoming}"
+    );
     let (status, own) = get(
         &fx.router,
         "/api/v1/couriers/me/transfer-requests",
@@ -824,6 +843,250 @@ async fn courier_detail_transfer_and_incoming() {
     assert_eq!(status, StatusCode::FORBIDDEN);
     assert_eq!(body["code"], "IDENTITY_DISABLED");
     assert!(body.get("task_no").is_none());
+}
+
+/// 转单接收方盲接字段闭集 + 隐藏电话 + reject 鉴权顺序（非当事人先 403、当事人非 pending 409）。
+#[tokio::test]
+#[ignore]
+async fn incoming_transfer_blind_fields_and_reject_auth_order() {
+    let tag = format!("14z{}", run_suffix());
+    let fx = fixture(&tag).await;
+    let order = fx.seed_order("z", "pending_delivery", "cod", 0).await;
+    let (task_no, _) = fx
+        .seed_task(
+            order.order_id,
+            "z",
+            "pending_delivery",
+            fx.courier1.courier_id,
+            None,
+            0,
+        )
+        .await;
+    let courier3 = add_courier(&fx.pool, &tag, 5, "active", "active").await;
+
+    let (status, created) = post_with_key(
+        &fx.router,
+        &format!("/api/v1/delivery-tasks/{task_no}/transfer-requests"),
+        &fx.courier1.token,
+        &format!("blind-{tag}"),
+        json!({"to_courier_id": fx.courier2.courier_id, "reason": "盲接校验"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "转单申请失败：{created}");
+    let request_id = created["request_id"].as_i64().expect("request_id");
+
+    let (status, incoming) = get(
+        &fx.router,
+        "/api/v1/couriers/me/transfer-requests",
+        &fx.courier2.token,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "待确认转单失败：{incoming}");
+    let rows = incoming.as_array().expect("数组");
+    assert_eq!(rows.len(), 1);
+    let row = &rows[0];
+    let expected_keys: std::collections::BTreeSet<&str> = [
+        "request_id",
+        "task_no",
+        "from_courier_id",
+        "from_courier_name",
+        "reason",
+        "status",
+        "created_at",
+        "customer_company",
+        "store_short_name",
+        "receiver_address",
+        "box_count",
+        "receivable_cent",
+    ]
+    .into_iter()
+    .collect();
+    let keys = row
+        .as_object()
+        .expect("待确认转单对象")
+        .keys()
+        .map(String::as_str)
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(keys, expected_keys, "盲接精确字段集：{incoming}");
+    assert_eq!(row["task_no"], task_no.as_str());
+    assert_eq!(row["customer_company"], format!("M14 配送客户{tag}"));
+    assert_eq!(row["store_short_name"], format!("M14门店{tag}"));
+    assert_eq!(row["receiver_address"], "上海市浦东新区 M14 路 14 号");
+    assert_eq!(row["box_count"], 10);
+    assert_eq!(row["receivable_cent"], 48000);
+    let raw = incoming.to_string();
+    assert!(
+        !raw.contains("13900004444") && !raw.contains("receiver_phone") && !raw.contains("phone"),
+        "盲接响应不得含手机号字段/号码：{raw}"
+    );
+
+    // reject 鉴权顺序：非当事人 403（非 pending 下也是 403）；当事人非 pending 409。
+    let reject_uri = format!("/api/v1/transfer-requests/{request_id}/reject");
+    let (status, forbidden) = post_with_key(
+        &fx.router,
+        &reject_uri,
+        &courier3.token,
+        &format!("reject-other-{tag}"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "非当事人应 403：{forbidden}");
+    assert_eq!(forbidden["code"], "FORBIDDEN");
+    assert!(forbidden.get("current_status").is_none());
+    assert!(forbidden.get("task_no").is_none());
+
+    let (status, rejected) = post_with_key(
+        &fx.router,
+        &reject_uri,
+        &fx.courier2.token,
+        &format!("reject-party-{tag}"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "接收方拒绝应 200：{rejected}");
+
+    let (status, forbidden) = post_with_key(
+        &fx.router,
+        &reject_uri,
+        &courier3.token,
+        &format!("reject-other-after-{tag}"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::FORBIDDEN,
+        "终态下非当事人仍 403：{forbidden}"
+    );
+    assert_eq!(forbidden["code"], "FORBIDDEN");
+    assert!(forbidden.get("current_status").is_none());
+
+    let (status, conflict) = post_with_key(
+        &fx.router,
+        &reject_uri,
+        &fx.courier2.token,
+        &format!("reject-party-after-{tag}"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::CONFLICT,
+        "当事人非 pending 应 409：{conflict}"
+    );
+    assert_eq!(conflict["code"], "STATE_CONFLICT");
+}
+
+/// N3：拒绝/撤回转单鉴权顺序三终态 × 当事人矩阵
+/// （非当事人 403 且不泄露状态；接收方/申请人在 accepted/rejected/withdrawn 均 409）。
+/// 由 `m3_05_delivery` 迁入本套件：本套件缺库即 panic 且 CI 真库必跑。
+#[tokio::test]
+#[ignore]
+async fn reject_checks_actor_before_transfer_state_three_terminal_states() {
+    let tag = format!("14r{}", run_suffix());
+    let fx = fixture(&tag).await;
+    let courier3 = add_courier(&fx.pool, &tag, 6, "active", "active").await;
+    let applicant = &fx.courier1;
+    let receiver = &fx.courier2;
+
+    for (state, suffix) in [("accepted", "a"), ("rejected", "b"), ("withdrawn", "c")] {
+        let order = fx.seed_order(suffix, "pending_delivery", "cod", 0).await;
+        let (task_no, _) = fx
+            .seed_task(
+                order.order_id,
+                suffix,
+                "pending_delivery",
+                applicant.courier_id,
+                None,
+                0,
+            )
+            .await;
+        let (status, created) = post_with_key(
+            &fx.router,
+            &format!("/api/v1/delivery-tasks/{task_no}/transfer-requests"),
+            &applicant.token,
+            &format!("m14-{tag}-apply-{state}"),
+            json!({"to_courier_id": receiver.courier_id, "reason": format!("三终态-{state}")}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "发起转单失败：{created}");
+        let request_id = created["request_id"].as_i64().expect("request_id");
+
+        match state {
+            "accepted" => {
+                let (status, body) = post_with_key(
+                    &fx.router,
+                    &format!("/api/v1/transfer-requests/{request_id}/accept"),
+                    &receiver.token,
+                    &format!("m14-{tag}-accept-{state}"),
+                    json!({}),
+                )
+                .await;
+                assert_eq!(status, StatusCode::OK, "接受失败：{body}");
+            }
+            "rejected" => {
+                let (status, body) = post_with_key(
+                    &fx.router,
+                    &format!("/api/v1/transfer-requests/{request_id}/reject"),
+                    &receiver.token,
+                    &format!("m14-{tag}-reject-{state}"),
+                    json!({}),
+                )
+                .await;
+                assert_eq!(status, StatusCode::OK, "接收方拒绝失败：{body}");
+            }
+            "withdrawn" => {
+                let (status, body) = post_with_key(
+                    &fx.router,
+                    &format!("/api/v1/transfer-requests/{request_id}/reject"),
+                    &applicant.token,
+                    &format!("m14-{tag}-withdraw-{state}"),
+                    json!({}),
+                )
+                .await;
+                assert_eq!(status, StatusCode::OK, "申请人撤回失败：{body}");
+            }
+            _ => unreachable!(),
+        }
+
+        // 非当事人（第三人）在三种终态下均 403，不泄露状态字段。
+        let (status, forbidden) = post_with_key(
+            &fx.router,
+            &format!("/api/v1/transfer-requests/{request_id}/reject"),
+            &courier3.token,
+            &format!("m14-{tag}-other-{state}"),
+            json!({}),
+        )
+        .await;
+        assert_eq!(
+            status,
+            StatusCode::FORBIDDEN,
+            "{state} 状态下非当事方应 403：{forbidden}"
+        );
+        assert_eq!(forbidden["code"], "FORBIDDEN");
+        assert!(forbidden.get("current_status").is_none(), "{forbidden}");
+        assert!(forbidden.get("allowed_actions").is_none(), "{forbidden}");
+        assert!(forbidden.get("status").is_none(), "{forbidden}");
+
+        // 接收方 / 申请人在终态仍按状态冲突返回 409，顶层带 current_status。
+        for (role, courier) in [("receiver", receiver), ("applicant", applicant)] {
+            let (status, conflict) = post_with_key(
+                &fx.router,
+                &format!("/api/v1/transfer-requests/{request_id}/reject"),
+                &courier.token,
+                &format!("m14-{tag}-{role}-{state}"),
+                json!({}),
+            )
+            .await;
+            assert_eq!(
+                status,
+                StatusCode::CONFLICT,
+                "{state} 状态下 {role} 应 409：{conflict}"
+            );
+            assert_eq!(conflict["code"], "STATE_CONFLICT");
+            assert_eq!(conflict["current_status"], "pending_delivery");
+        }
+    }
 }
 
 /// 我的配送费：店铺时区自然月、已结恒 0、非法月份 422、非配送员 403。
@@ -988,7 +1251,7 @@ async fn mini_courier_pool_grab_start_sign_fees_flow() {
     assert_eq!(status, StatusCode::OK, "配送员登录失败：{body}");
     let token = body["token"].as_str().expect("token").to_owned();
 
-    // 进厅：C17 不脱敏（公司/收货人/电话/详细地址），不含预估配送费。
+    // 进厅（N1）：大厅列表隐藏客户手机号（receiver_phone=null），公司/收货人/详细地址可见。
     let (status, pool) = get(&fx.router, "/api/v1/delivery-tasks?scope=pool", &token).await;
     assert_eq!(status, StatusCode::OK, "进厅失败：{pool}");
     let row = pool["items"]
@@ -999,7 +1262,14 @@ async fn mini_courier_pool_grab_start_sign_fees_flow() {
         .expect("大厅应包含待抢任务");
     assert_eq!(row["customer_company"], format!("M14 配送客户{tag}"));
     assert_eq!(row["receiver"], "丁老板");
-    assert_eq!(row["receiver_phone"], "13900004444");
+    assert!(
+        row["receiver_phone"].is_null(),
+        "大厅列表必须隐藏手机号：{pool}"
+    );
+    assert!(
+        !pool.to_string().contains("13900004444"),
+        "大厅列表响应不得含客户手机号：{pool}"
+    );
     assert_eq!(row["receiver_address"], "上海市浦东新区 M14 路 14 号");
     assert!(row.get("estimated_delivery_fee_cent").is_none());
     assert_eq!(row["courier_fee_cent"], 3_000);
@@ -1025,12 +1295,29 @@ async fn mini_courier_pool_grab_start_sign_fees_flow() {
     .await;
     assert_eq!(status, StatusCode::OK, "任务详情失败：{detail}");
     assert_eq!(detail["status"], "pending_delivery");
+    assert_eq!(
+        detail["receiver_phone"], "13900004444",
+        "抢单后本人任务详情可见手机号"
+    );
     assert!(
         detail["allowed_actions"]
             .as_array()
             .expect("actions")
             .iter()
             .any(|item| item.as_str() == Some("start"))
+    );
+    // 抢单后本人任务列表（scope=mine）可见手机号。
+    let (status, mine) = get(&fx.router, "/api/v1/delivery-tasks?scope=mine", &token).await;
+    assert_eq!(status, StatusCode::OK, "我的配送失败：{mine}");
+    let mine_row = mine["items"]
+        .as_array()
+        .expect("items 数组")
+        .iter()
+        .find(|item| item["task_no"] == task_no.as_str())
+        .expect("我的配送应包含已抢任务");
+    assert_eq!(
+        mine_row["receiver_phone"], "13900004444",
+        "领取后 mine 列表可见手机号"
     );
 
     // 领货（开始配送）。
@@ -2066,7 +2353,8 @@ async fn mp_b3_courier_pool_cash_and_fees() {
     let tag = format!("mb3c{}", run_suffix());
     let fx = fixture(&tag).await;
 
-    // B-07：待抢单任务脱敏详情（多行不同费率 + 库里异常夹带 courier_id/abnormal_reason 也不得泄露）。
+    // B-07 + C17 裁决：待抢单任务只读复用任务详情字段并隐藏客户手机号
+    // （多行不同费率 + 库里异常夹带 courier_id/abnormal_reason 也不得泄露）。
     let pool_order = fx.seed_order("pool", "pending_grab", "cod", 0).await;
     let pool_unit2: i64 = sqlx::query_scalar(
         "INSERT INTO sku_units (sku_id, unit_name, factor_to_base, base_price_cent)
@@ -2113,6 +2401,7 @@ async fn mp_b3_courier_pool_cash_and_fees() {
         "status",
         "warehouse_name",
         "customer_company",
+        "store_short_name",
         "receiver",
         "receiver_phone",
         "receiver_address",
@@ -2122,6 +2411,7 @@ async fn mp_b3_courier_pool_cash_and_fees() {
         "estimated_weight_kg",
         "receivable_cent",
         "courier_fee_cent",
+        "remark",
         "allowed_actions",
         "items",
     ]
@@ -2138,10 +2428,15 @@ async fn mp_b3_courier_pool_cash_and_fees() {
         "池内详情必须为显式白名单精确键集合（不含 courier_*/abnormal_reason/费用）：{pool}"
     );
     assert_eq!(pool["status"], "pending_grab");
-    assert!(pool["customer_company"].is_null(), "领取前隐藏门店：{pool}");
-    assert!(pool["receiver"].is_null(), "领取前隐藏联系人：{pool}");
-    assert!(pool["receiver_phone"].is_null());
-    assert!(pool["receiver_address"].is_null());
+    assert_eq!(pool["customer_company"], format!("M14 配送客户{tag}"));
+    assert_eq!(pool["store_short_name"], format!("M14门店{tag}"));
+    assert_eq!(pool["receiver"], "丁老板");
+    assert!(
+        pool["receiver_phone"].is_null(),
+        "领取前必须隐藏客户手机号：{pool}"
+    );
+    assert_eq!(pool["receiver_address"], "上海市浦东新区 M14 路 14 号");
+    assert_eq!(pool["remark"], "M14 配送备注");
     assert_eq!(pool["warehouse_name"], "M14 配送仓");
     assert_eq!(pool["courier_fee_cent"], 3000);
     assert_eq!(pool["receivable_cent"], 48000);
@@ -2167,6 +2462,10 @@ async fn mp_b3_courier_pool_cash_and_fees() {
         assert_eq!(keys, expected_item_keys, "池内明细仅展示字段：{pool}");
     }
     let pool_raw = pool.to_string();
+    assert!(
+        !pool_raw.contains("13900004444"),
+        "池内详情不得泄露客户手机号：{pool_raw}"
+    );
     assert!(
         !pool_raw.contains(&fx.courier2.name)
             && !pool_raw.contains("delivery_fee_cent")

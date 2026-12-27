@@ -1,8 +1,10 @@
 /**
  * 抢单大厅：`GET /delivery-tasks?scope=pool`。
  *
- * 按 C17 不脱敏展示客户公司、收货人、电话与详细地址；抢单幂等键在同一次重试中复用，
- * 409 读响应体顶层 `current_status` / `allowed_actions` 刷新列表（不猜状态）。
+ * 按 N1 口径：大厅列表与池内只读详情领取前均隐藏客户手机号（后端 `receiver_phone` 固定 null，
+ * 卡片显示「领取后可见」）；点卡片「详情」进入池内只读详情
+ * （`GET /delivery-tasks/{task_no}/pool-detail`）；抢单后进入本人任务/详情才可见手机号。
+ * 抢单幂等键在同一次重试中复用，409 读响应体顶层 `current_status` / `allowed_actions` 刷新列表（不猜状态）。
  * 停用身份由请求层统一提示「配送身份已停用」并退出任务页。
  *
  * 仓库筛选、4 种排序（综合/距离近/配送费高/送达早）、关键词搜索与可抢单计数行
@@ -31,7 +33,6 @@ interface PoolTaskView {
   customer_company: string
   warehouse_name: string
   receiver: string
-  receiver_phone: string
   receiver_address: string
   delivery_area: string
   slot_text: string
@@ -105,7 +106,6 @@ function toView(task: DeliveryTask): PoolTaskView {
     customer_company: task.customer_company,
     warehouse_name: task.warehouse_name,
     receiver: task.receiver,
-    receiver_phone: task.receiver_phone,
     receiver_address: task.receiver_address,
     delivery_area: task.delivery_area === null ? '' : task.delivery_area,
     slot_text: slotText(task.expected_slot),
@@ -122,7 +122,6 @@ function toView(task: DeliveryTask): PoolTaskView {
       task.customer_company,
       task.warehouse_name,
       task.receiver,
-      task.receiver_phone,
       task.receiver_address,
       task.delivery_area === null ? '' : task.delivery_area,
     ].join(' '),
@@ -380,8 +379,23 @@ Page({
     void this.load(true)
   },
 
+  onOpenDetail(event: DatasetEvent<{ taskNo: string }>) {
+    if (this.data.grabbingTaskNo !== '') {
+      wx.showToast({ title: '抢单处理中，请稍候', icon: 'none' })
+      return
+    }
+    const taskNo = event.currentTarget.dataset.taskNo
+    if (taskNo === undefined || taskNo === '') return
+    wx.navigateTo({
+      url: `/packages/delivery/pages/pool/detail/index?task_no=${encodeURIComponent(taskNo)}`,
+    })
+  },
+
   async onGrab(event: DatasetEvent<{ taskNo: string }>) {
-    if (this.data.grabbingTaskNo !== '') return
+    if (this.data.grabbingTaskNo !== '') {
+      wx.showToast({ title: '抢单处理中，请稍候', icon: 'none' })
+      return
+    }
     const taskNo = event.currentTarget.dataset.taskNo
     const key =
       this.data.grabKey !== '' && this.data.grabKeyTaskNo === taskNo
@@ -407,12 +421,13 @@ Page({
         const allowed = error.allowed_actions === undefined ? [] : error.allowed_actions
         const stillGrabbable = allowed.indexOf('grab') >= 0
         this.setData({ grabbingTaskNo: '', grabKey: '', grabKeyTaskNo: '' })
-        wx.showToast({
-          title: stillGrabbable
-            ? '任务状态已变更，请刷新后重试'
-            : `任务状态已变为「${deliveryTaskStatusText(current)}」，已被他人抢走`,
-          icon: 'none',
-        })
+        const title =
+          current === ''
+            ? '手慢了，该单已被抢走'
+            : stillGrabbable
+              ? '任务状态已变更，请刷新后重试'
+              : `任务状态已变为「${deliveryTaskStatusText(current)}」，已被他人抢走`
+        wx.showToast({ title, icon: 'none' })
         void this.load(true)
         return
       }
@@ -425,6 +440,8 @@ Page({
       }
       const view = describeError(error)
       this.setData({ errorMessage: view.message, requestId: view.request_id })
+      // 非 409 失败就近提示（toast），不只留在页首错误条。
+      wx.showToast({ title: view.message, icon: 'none' })
       if (isApiError(error) && error.status === 403) {
         // 业务 403 留在页面提示并刷新数据（不登出）。
         this.setData({ grabKey: '', grabKeyTaskNo: '' })

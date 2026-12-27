@@ -44,6 +44,9 @@
           <view class="muted">{{item.time_text}}</view>
         </view>
         <view class="muted incoming-line">任务号 <text class="mono num">{{item.task_no}}</text></view>
+        <view class="incoming-line" wx:if="{{item.customer_name}}">客户 <text class="strong">{{item.customer_name}}</text></view>
+        <view class="muted incoming-line" wx:if="{{item.address}}">地址：{{item.address}}</view>
+        <view class="incoming-line" wx:if="{{item.summary_text}}">{{item.summary_text}}</view>
         <view class="muted incoming-line">原因：{{item.reason}}</view>
         <view class="row-gap incoming-actions">
           <view

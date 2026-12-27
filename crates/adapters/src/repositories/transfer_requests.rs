@@ -211,9 +211,17 @@ impl TransferRequestRepository for PgTransferRequests {
             let rows = sqlx::query(
                 r#"
                 SELECT r.id AS request_id, t.task_no, r.from_courier_id, fc.name AS from_courier_name,
-                       r.reason, r.status, r.created_at
+                       r.reason, r.status, r.created_at,
+                       c.company_name AS customer_company, c.store_short_name AS store_short_name,
+                       o.receiver_address AS receiver_address,
+                       COALESCE((SELECT sum(oi.qty) FROM order_items oi WHERE oi.order_id = o.id), 0)::bigint
+                         AS box_count,
+                       CASE WHEN o.payment_method = 'cod'
+                            THEN GREATEST(o.payable_cent - o.paid_cent, 0) ELSE 0 END AS receivable_cent
                   FROM transfer_requests r
                   JOIN delivery_tasks t ON t.id = r.task_id
+                  JOIN orders o ON o.id = t.order_id
+                  JOIN customers c ON c.id = o.customer_id
                   JOIN couriers fc ON fc.id = r.from_courier_id
                  WHERE r.to_courier_id = $1
                    AND r.status = 'pending'
@@ -236,6 +244,17 @@ impl TransferRequestRepository for PgTransferRequests {
                         reason: row.try_get("reason").map_err(map_sqlx_error)?,
                         status: row.try_get("status").map_err(map_sqlx_error)?,
                         created_at: row.try_get("created_at").map_err(map_sqlx_error)?,
+                        customer_company: row
+                            .try_get("customer_company")
+                            .map_err(map_sqlx_error)?,
+                        store_short_name: row
+                            .try_get("store_short_name")
+                            .map_err(map_sqlx_error)?,
+                        receiver_address: row
+                            .try_get("receiver_address")
+                            .map_err(map_sqlx_error)?,
+                        box_count: row.try_get("box_count").map_err(map_sqlx_error)?,
+                        receivable_cent: row.try_get("receivable_cent").map_err(map_sqlx_error)?,
                     })
                 })
                 .collect()

@@ -127,6 +127,10 @@
         <view class="muted">客户公司</view>
         <view>{{detail.customer_company}}</view>
       </view>
+      <view class="row-line" wx:if="{{detail.store_short_name}}">
+        <view class="muted">门店简称</view>
+        <view>{{detail.store_short_name}}</view>
+      </view>
       <view class="row-line">
         <view class="muted">仓库</view>
         <view>{{detail.warehouse_name}}</view>
@@ -150,6 +154,10 @@
       <view class="row-line">
         <view class="muted">签收时间</view>
         <view>{{detail.signed_text}}</view>
+      </view>
+      <view class="row-line">
+        <view class="muted">备注</view>
+        <view class="remark-value">{{detail.remark_text}}</view>
       </view>
       <view class="muted abnormal-line" wx:if="{{detail.abnormal_reason}}">异常原因：{{detail.abnormal_reason}}</view>
     </view>

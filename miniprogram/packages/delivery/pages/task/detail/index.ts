@@ -73,6 +73,7 @@ interface DetailView {
   status_tone: string
   warehouse_name: string
   customer_company: string
+  store_short_name: string
   receiver: string
   receiver_phone: string
   receiver_address: string
@@ -86,6 +87,7 @@ interface DetailView {
   receivable_text: string
   is_cod: boolean
   abnormal_reason: string
+  remark_text: string
   started_text: string
   signed_text: string
   items: GoodsView[]
@@ -191,8 +193,9 @@ function toView(task: CourierTaskDetail): DetailView {
     status_tone: deliveryTaskStatusTone(task.status),
     warehouse_name: task.warehouse_name,
     customer_company: task.customer_company,
+    store_short_name: task.store_short_name === undefined ? '' : task.store_short_name,
     receiver: task.receiver,
-    receiver_phone: task.receiver_phone,
+    receiver_phone: task.receiver_phone === null ? '' : task.receiver_phone,
     receiver_address: task.receiver_address,
     delivery_area: task.delivery_area === null ? '—' : task.delivery_area,
     route_meta: routeParts.join(' · '),
@@ -206,6 +209,10 @@ function toView(task: CourierTaskDetail): DetailView {
       task.receivable_cent > 0 ? `¥${fenToYuan(task.receivable_cent)}` : '在线已付',
     is_cod: task.receivable_cent > 0,
     abnormal_reason: task.abnormal_reason === null ? '' : task.abnormal_reason,
+    remark_text:
+      task.remark === undefined || task.remark === null || task.remark.trim() === ''
+        ? '—'
+        : task.remark,
     started_text: formatDateTime(task.started_at),
     signed_text: formatDateTime(task.signed_at),
     items: (task.items === undefined ? [] : task.items).map((item) => ({
