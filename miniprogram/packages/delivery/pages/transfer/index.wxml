@@ -1,6 +1,14 @@
 <view class="page-plain">
+  <!-- E3：403/404 无权限态 -->
+  <view class="empty" wx:if="{{noPermission}}">
+    <image class="empty__icon" src="/assets/empty/empty-network@3x.png" mode="aspectFit" />
+    <view class="empty__title">你没有转单此任务的权限</view>
+    <view class="empty__desc">任务可能已转派给他人，或你已不是该任务的责任人</view>
+    <view class="empty__action" bindtap="retry">返回任务列表</view>
+  </view>
+
   <!-- E6：任务详情加载失败（整页；表单页不铺骨架） -->
-  <view class="empty" wx:if="{{loadError && errorKind !== 'offline'}}">
+  <view class="empty" wx:elif="{{loadError && errorKind !== 'offline'}}">
     <image class="empty__icon" src="/assets/empty/empty-network@3x.png" mode="aspectFit" />
     <view class="empty__title">内容没加载出来</view>
     <view class="empty__desc">网络正常时重试一次通常能恢复</view>
@@ -71,8 +79,22 @@
     <view class="card" wx:if="{{taskNo && detailLoaded}}">
       <view class="card-title">申请转单</view>
       <view class="muted incoming-line">任务号 <text class="mono num">{{taskNo}}</text></view>
-      <!-- 0031：can_transfer 门控：不可转单时不展示表单，改为明确原因 -->
-      <view class="muted incoming-line transfer-blocked-reason" wx:if="{{!canTransfer}}">{{transferBlockedReason}}</view>
+      <!-- 提交成功中性结果态（不复用阻断警告） -->
+      <view wx:if="{{submitSuccess}}" class="submit-success-box">
+        <view class="strong">转单申请已提交</view>
+        <view class="muted incoming-line">等待接收方确认，可在「待我确认」列表查看进度</view>
+      </view>
+      <!-- 门控：不可转单时不展示表单，改为明确原因 + 就地出口 -->
+      <block wx:elif="{{!canTransfer}}">
+        <view class="muted incoming-line transfer-blocked-reason">{{transferBlockedReason}}</view>
+        <view
+          wx:if="{{blockType === 'pending' || blockType === 'stale'}}"
+          class="btn btn-plain btn-small"
+          bindtap="goWithdraw"
+        >
+          去撤回
+        </view>
+      </block>
       <block wx:else>
       <view class="muted empty-inline" wx:if="{{candidates.length === 0}}">没有可转单的配送员</view>
       <block wx:else>

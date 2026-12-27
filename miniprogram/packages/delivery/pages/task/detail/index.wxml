@@ -1,4 +1,4 @@
-<view class="page {{reduceMotion ? 'reduce-motion' : ''}}">
+<view class="page {{reduceMotion ? 'reduce-motion' : ''}} {{!detail || !(detail.can_start || detail.can_transfer || detail.can_reject || detail.can_sign) ? 'page--no-bar' : ''}}">
   <!-- 操作错误（开始配送失败等，保留后端文案与 request_id） -->
   <view class="error-box" wx:if="{{errorMessage}}">
     <view>{{errorMessage}}</view>
@@ -232,14 +232,6 @@
         <view class="col history-main">
           <view>{{item.text}}</view>
           <view class="muted">{{item.time_text}}</view>
-          <image
-            wx:if="{{item.proof_file_id > 0 && item.proof_image_path}}"
-            class="transfer-proof-image"
-            src="{{item.proof_image_path}}"
-            mode="aspectFill"
-            bindtap="onPreviewTransferProof"
-            data-src="{{item.proof_image_path}}"
-          />
           <view
             wx:if="{{item.can_withdraw}}"
             class="withdraw-transfer {{withdrawingRequestId === item.request_id ? 'withdraw-transfer--disabled' : ''}}"

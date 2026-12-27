@@ -73,14 +73,16 @@ interface FeesData {
   skeletonState: string
   skeletonSlow: boolean
   timedOut: boolean
-  /** 0031：收入试算器——预计单量输入（单）。 */
+  /** 收入试算器——预计单量输入（单，整数）。 */
   calculatorOrders: string
-  /** 0031：收入试算器——预计单笔收益输入（元/单，口径沿用现有 courier_fee_cent 均值）。 */
+  /** 收入试算器——预计单笔收益输入（元/单，口径沿用现有 courier_fee_cent 均值）。 */
   calculatorFeePerOrder: string
-  /** 0031：收入试算器——试算结果（元）；空串=未计算。 */
+  /** 收入试算器——试算结果（元）；空串=未计算。 */
   calculatorResult: string
-  /** 0031：收入试算器——提示（如均值口径说明）。 */
+  /** 收入试算器——提示（如均值口径说明）。 */
   calculatorHint: string
+  /** 收入试算器——是否已加载本月数据（用于预填判定）。 */
+  calculatorReady: boolean
 }
 
 function filterFeeItems(items: FeeItemView[], tab: FeeTabKey): FeeItemView[] {
@@ -135,6 +137,7 @@ Page({
     calculatorFeePerOrder: '',
     calculatorResult: '',
     calculatorHint: '',
+    calculatorReady: false,
   } as FeesData,
 
   onLoad() {
@@ -163,6 +166,11 @@ Page({
       errorMessage: '',
       requestId: '',
       forbidden: false,
+      calculatorOrders: '',
+      calculatorFeePerOrder: '',
+      calculatorResult: '',
+      calculatorHint: '',
+      calculatorReady: false,
     })
     void this.load()
   },
@@ -280,17 +288,32 @@ Page({
         visibleItems: filterFeeItems(items, this.data.activeTab),
         pendingItems,
       }
-      // 0031：收入试算器默认值——用本月已签收单笔均值（沿用现有 fee 字段，不新增计费规则）。
-      const avgFeePerOrder =
-        items.length > 0
-          ? (fees.total_cent / Math.max(1, items.length)) / 100
-          : 0
+      // 收入试算器——均值分母只用「有费用」的单数（courier_fee_cent > 0），
+      // 杜绝 null 行（未配置/已取消）拉低均值。预填单笔费率 + 默认 30 单，即时出结果。
+      const pricedItems = (fees.items === undefined ? [] : fees.items).filter(
+        (item) => item.courier_fee_cent !== null && item.courier_fee_cent > 0,
+      )
+      const pricedCount = pricedItems.length
+      const pricedTotalCent = pricedItems.reduce(
+        (sum, item) => sum + (item.courier_fee_cent ?? 0),
+        0,
+      )
+      const avgFeeYuan = pricedCount > 0 ? pricedTotalCent / pricedCount / 100 : 0
+      const DEFAULT_ORDERS = 30
+      const prefillOrders = String(DEFAULT_ORDERS)
+      const prefillFee = avgFeeYuan > 0 ? avgFeeYuan.toFixed(2) : ''
+      const prefillResult =
+        avgFeeYuan > 0 ? `¥${(DEFAULT_ORDERS * avgFeeYuan).toFixed(2)}` : ''
       const patch2 = {
         ...patch,
+        calculatorOrders: prefillOrders,
+        calculatorFeePerOrder: prefillFee,
+        calculatorResult: prefillResult,
+        calculatorReady: true,
         calculatorHint:
-          items.length > 0
-            ? `按本月已签收 ${items.length} 单的单笔均值 ¥${avgFeePerOrder.toFixed(2)} 试算（口径=现有 courier_fee_cent）`
-            : '本月还没有已签收单，请先在下方输入预计单量与单笔收益',
+          pricedCount > 0
+            ? `按本月 ${pricedCount} 笔有费用单数的单笔均值 ¥${avgFeeYuan.toFixed(2)} 预填（仅试算，不影响结算）`
+            : '本月还没有有费用的签收单，请输入预计单量与单笔收益',
       }
       if (showSkeleton) {
         this.setData(patch2)
@@ -358,29 +381,40 @@ Page({
     wx.showToast({ title: '结算入口暂未开放', icon: 'none' })
   },
 
-  /** 0031：收入试算器——输入预计单量。 */
+  /** 收入试算器——输入预计单量（整数化并加上限 200）。 */
   onCalculatorOrdersInput(event: WechatMiniprogram.Input) {
-    this.setData({ calculatorOrders: event.detail.value, calculatorResult: '' })
+    const raw = event.detail.value
+    // 整数化：只保留数字字符；超过 200 截断为 200。
+    const digits = raw.replace(/\D/g, '')
+    const capped = digits === '' ? '' : String(Math.min(parseInt(digits, 10), 200))
+    this.setData({ calculatorOrders: capped })
+    this.recalcCalculator()
   },
 
-  /** 0031：收入试算器——输入预计单笔收益（元/单）。 */
+  /** 收入试算器——输入预计单笔收益（元/单）。 */
   onCalculatorFeeInput(event: WechatMiniprogram.Input) {
-    this.setData({ calculatorFeePerOrder: event.detail.value, calculatorResult: '' })
+    this.setData({ calculatorFeePerOrder: event.detail.value })
+    this.recalcCalculator()
   },
 
-  /** 0031：收入试算器——计算预计收入 = 单量 × 单笔收益（口径沿用现有 fee 字段，不新增计费规则）。 */
-  onCalculatorTap() {
+  /** 收入试算器——即时重算预计收入 = 单量 × 单笔收益。 */
+  recalcCalculator() {
     const orders = Number(this.data.calculatorOrders)
     const feePerOrder = Number(this.data.calculatorFeePerOrder)
     if (!Number.isFinite(orders) || orders <= 0) {
-      wx.showToast({ title: '请输入有效的预计单量', icon: 'none' })
+      this.setData({ calculatorResult: '' })
       return
     }
     if (!Number.isFinite(feePerOrder) || feePerOrder <= 0) {
-      wx.showToast({ title: '请输入有效的单笔收益', icon: 'none' })
+      this.setData({ calculatorResult: '' })
       return
     }
     const result = orders * feePerOrder
     this.setData({ calculatorResult: `¥${result.toFixed(2)}` })
+  },
+
+  /** 收入试算器——手动试算按钮（即时重算已覆盖，按钮保留用于显式触发）。 */
+  onCalculatorTap() {
+    this.recalcCalculator()
   },
 })

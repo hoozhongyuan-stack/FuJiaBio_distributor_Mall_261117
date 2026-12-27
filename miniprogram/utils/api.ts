@@ -1068,8 +1068,6 @@ export interface TransferRecord {
   initiated_by: string
   status: string
   reason: string
-  /** 转单申请凭证图片公开 file_id（0031）；null = 无凭证。 */
-  proof_file_id: number | null
   created_at: string
   decided_at: string | null
 }
@@ -1217,8 +1215,6 @@ export interface TransferRequest {
   to_courier_id: number
   status: string
   reason: string
-  /** 转单申请凭证图片公开 file_id（0031）；null = 无凭证。 */
-  proof_file_id: number | null
 }
 
 export interface DeliveryFeeItem {
@@ -1350,11 +1346,10 @@ export function createTransfer(
   toCourierId: number,
   reason: string,
   idempotencyKey: string,
-  proofFileId: number | null = null,
 ): Promise<TransferRequest> {
   return post<TransferRequest>(
     `/delivery-tasks/${encodeURIComponent(taskNo)}/transfer-requests`,
-    { to_courier_id: toCourierId, reason, force: false, proof_file_id: proofFileId },
+    { to_courier_id: toCourierId, reason, force: false },
     { idempotencyKey },
   )
 }

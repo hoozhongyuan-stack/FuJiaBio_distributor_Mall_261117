@@ -97,7 +97,6 @@ async fn second_pending_insert_is_mapped_to_none() {
             to_courier,
             "courier",
             "并发 A",
-            None,
             Utc::now(),
         )
         .await
@@ -120,7 +119,6 @@ async fn second_pending_insert_is_mapped_to_none() {
                 to_courier,
                 "courier",
                 "并发 B",
-                None,
                 Utc::now(),
             )
             .await

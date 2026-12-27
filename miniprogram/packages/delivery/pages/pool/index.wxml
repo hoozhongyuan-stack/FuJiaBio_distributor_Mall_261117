@@ -11,7 +11,11 @@
   <!-- 常驻工具栏：计数行 + 仓库筛选 + 关键词搜索 + 排序（与 tasks 常驻搜索框一致；骨架/内容/空态同高零位移） -->
   <view class="pool-toolbar">
     <view class="row pool-head">
-      <view class="pool-count">待抢任务 · <text class="num">{{total}}</text></view>
+      <view class="pool-count">
+        <text wx:if="{{!loaded}}">待抢任务 · —</text>
+        <text wx:elif="{{isFiltered}}">筛选结果 · <text class="num">{{items.length}}</text></text>
+        <text wx:else>待抢任务（全大厅） · <text class="num">{{total}}</text></text>
+      </view>
       <picker
         class="warehouse-picker"
         mode="selector"

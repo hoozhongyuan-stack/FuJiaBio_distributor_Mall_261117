@@ -1,3 +1,8 @@
+/* 终态底栏隐藏时同步去掉 180rpx 底部预留（动态 class，不留大块空白） */
+.page--no-bar {
+  padding-bottom: var(--layout-page-gutter);
+}
+
 .status {
   font-size: var(--font-section-title-size);
   line-height: var(--font-section-title-line-height);
@@ -173,15 +178,6 @@
 
 .withdraw-transfer--disabled {
   opacity: 0.5;
-}
-
-/* 0031：转单申请凭证图片回显 */
-.transfer-proof-image {
-  width: 160rpx;
-  height: 160rpx;
-  margin-top: var(--space-2);
-  border-radius: var(--radius-tag);
-  background: var(--color-bg-inset);
 }
 
 .bar-actions {

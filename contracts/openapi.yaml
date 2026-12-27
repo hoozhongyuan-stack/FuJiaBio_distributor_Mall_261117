@@ -2168,9 +2168,6 @@ paths:
       responses:
         '200':
           description: 已确认出纸（订单推进到待出库）
-          headers:
-            Retry-After:
-              schema: { type: integer, format: int32, example: 60 }
           content:
             application/json:
               schema:
@@ -2211,9 +2208,6 @@ paths:
       responses:
         '200':
           description: 已登记失败（订单不推进）
-          headers:
-            Retry-After:
-              schema: { type: integer, format: int32, example: 30 }
           content:
             application/json:
               schema:
@@ -2496,10 +2490,6 @@ paths:
                   type: boolean
                   default: false
                   description: true=后台强制转单（需 pcSession 与权限）
-                proof_file_id:
-                  type: [integer, 'null']
-                  format: int64
-                  description: 申请凭证图片公开 file_id（0031）；缺省/`null` = 无凭证
       responses:
         '201':
           description: 已创建申请（force=true 时直接生效）
@@ -2545,9 +2535,6 @@ paths:
       responses:
         '200':
           description: 责任已转移；原责任人立即失去操作权限
-          headers:
-            Retry-After:
-              schema: { type: integer, format: int32, example: 10 }
           content:
             application/json:
               schema:
@@ -2590,9 +2577,6 @@ paths:
       responses:
         '200':
           description: 仍归原责任人
-          headers:
-            Retry-After:
-              schema: { type: integer, format: int32, example: 20 }
           content:
             application/json:
               schema:
@@ -14255,10 +14239,6 @@ components:
         to_courier_id: { type: integer, format: int64 }
         status: { type: string, enum: [pending, accepted, rejected, withdrawn, expired] }
         reason: { type: string }
-        proof_file_id:
-          type: [integer, 'null']
-          format: int64
-          description: 申请凭证图片公开 file_id（0031）；`null` = 无凭证，详情页经 `GET /files/<id>` 回显
 
     DeliveryTaskDetail:
       type: object

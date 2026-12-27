@@ -68,10 +68,16 @@ interface TransferData {
   decisionKey: string
   decisionKeyRequestId: number
   errorMessage: string
-  /** 0031：是否允许转单（can_transfer 门控）；false 时不展示申请表单入口，改为明确原因。 */
+  /** 是否允许转单（can_transfer 门控）；false 时不展示申请表单入口，改为明确原因。 */
   canTransfer: boolean
-  /** 0031：不可转单原因（canTransfer=false 时展示）。 */
+  /** 不可转单原因（canTransfer=false 时展示）。 */
   transferBlockedReason: string
+  /** 门控阻塞类型：'pending'=已有待确认申请 / 'collected'=已代收金额 / 'stale'=历史遗留 / ''=可转单 */
+  blockType: string
+  /** 提交成功后的中性结果态（不复用阻断警告）。 */
+  submitSuccess: boolean
+  /** 403/404 无权限态（E3）。 */
+  noPermission: boolean
 }
 
 Page({
@@ -97,6 +103,9 @@ Page({
     errorMessage: '',
     canTransfer: true,
     transferBlockedReason: '',
+    blockType: '',
+    submitSuccess: false,
+    noPermission: false,
   } as TransferData,
 
   onLoad(query: Record<string, string | undefined>) {
@@ -129,19 +138,39 @@ Page({
           name: item.name,
         }))
         const first = candidates[0]
-        // 0031：按任务 can_transfer 门控：不可转单时不展示申请表单，改为明确原因。
+        // 门控：按 allowed_actions 含 transfer + 已有 pending + 代收金额 > 0 + 重派遗留 stale pending
         const actions = detail.allowed_actions === undefined ? [] : detail.allowed_actions
-        const hasPendingTransfer = detail.transfers.some(
-          (item) => item.status === 'pending' && item.from_courier_id === (detail.courier_id ?? 0),
+        const myCourierId = detail.courier_id ?? 0
+        const myPending = detail.transfers.filter(
+          (item) => item.status === 'pending' && item.from_courier_id === myCourierId,
         )
-        const canTransfer = actions.indexOf('transfer') >= 0 && !hasPendingTransfer
-        const transferBlockedReason = canTransfer
-          ? ''
-          : hasPendingTransfer
-            ? '你已有一条待确认的转单申请，请先撤回或等待对方处理后再发起新申请'
-            : `当前任务状态「${deliveryTaskStatusText(detail.status)}」不允许转单（可执行：${
-                actions.length > 0 ? actions.map(deliveryTaskActionText).join('、') : '无'
-              }）`
+        const hasPendingTransfer = myPending.length > 0
+        const hasCollected = (detail.collected_cent ?? 0) > 0
+        // stale pending：状态非 pending_assign/pending_grab 但仍有 pending 申请（重派遗留）
+        const isStalePending =
+          myPending.length > 0 &&
+          !(detail.status === 'pending_assign' || detail.status === 'pending_grab')
+        const transferAllowed = actions.indexOf('transfer') >= 0
+        const canTransfer = transferAllowed && !hasPendingTransfer && !hasCollected
+        let blockType = ''
+        let transferBlockedReason = ''
+        if (!canTransfer) {
+          if (hasCollected) {
+            blockType = 'collected'
+            transferBlockedReason = '此单已代收货款（¥' + fenToYuan(detail.collected_cent ?? 0) + '），请先完成签收或退款后再转单'
+          } else if (isStalePending) {
+            blockType = 'stale'
+            transferBlockedReason = '此单已有历史待确认转单申请且任务状态已变更，请先撤回旧申请'
+          } else if (hasPendingTransfer) {
+            blockType = 'pending'
+            transferBlockedReason = '你已有一条待确认的转单申请，请先撤回或等待对方处理后再发起新申请'
+          } else {
+            blockType = 'state'
+            transferBlockedReason = `当前任务状态「${deliveryTaskStatusText(detail.status)}」不允许转单（可执行：${
+              actions.length > 0 ? actions.map(deliveryTaskActionText).join('、') : '无'
+            }）`
+          }
+        }
         this.setData({
           loading: false,
           detailLoaded: true,
@@ -150,9 +179,22 @@ Page({
           candidateLabel: first === undefined ? '' : first.name,
           canTransfer,
           transferBlockedReason,
+          blockType,
+          noPermission: false,
         })
       } catch (error) {
         if (isSessionTerminated(error)) return
+        // E3：403/404 无权限态
+        if (isApiError(error) && (error.status === 403 || error.status === 404)) {
+          this.setData({
+            loading: false,
+            detailLoaded: false,
+            noPermission: true,
+            errorKind: 'noPermission',
+            loadError: '',
+          })
+          return
+        }
         const view = describeError(error)
         this.setData({
           loading: false,
@@ -261,11 +303,10 @@ Page({
       return
     }
     const key = this.data.transferKey !== '' ? this.data.transferKey : newIdempotencyKey('transfer')
-    this.setData({ submitting: true, transferKey: key, errorMessage: '', requestId: '' })
+    this.setData({ submitting: true, transferKey: key, errorMessage: '', requestId: '', submitSuccess: false })
     try {
       await createTransfer(this.data.taskNo, candidate.courier_id, reason, key)
-      this.setData({ submitting: false, transferKey: '', reason: '' })
-      wx.showToast({ title: '转单申请已提交', icon: 'success' })
+      this.setData({ submitting: false, transferKey: '', reason: '', submitSuccess: true })
       await this.load()
     } catch (error) {
       if (isApiError(error) && error.status === 409) {
@@ -283,6 +324,11 @@ Page({
         return
       }
       if (isSessionTerminated(error)) return
+      // E3：提交时 403/404 无权限态
+      if (isApiError(error) && (error.status === 403 || error.status === 404)) {
+        this.setData({ submitting: false, transferKey: '', noPermission: true, errorKind: 'noPermission' })
+        return
+      }
       if (isApiError(error) && error.status === 422) {
         this.setData({ submitting: false, transferKey: '' })
       } else {
@@ -290,11 +336,12 @@ Page({
       }
       const view = describeError(error)
       this.setData({ errorMessage: view.message, requestId: view.request_id })
-      if (isApiError(error) && error.status === 403) {
-        this.setData({ transferKey: '' })
-        void this.load(true)
-      }
     }
+  },
+
+  /** 「去撤回」出口：跳回任务详情页（任务详情页有撤回转单入口）。 */
+  goWithdraw() {
+    wx.navigateBack({ delta: 1 })
   },
 
   onAccept(event: DatasetEvent<{ requestId: number }>) {

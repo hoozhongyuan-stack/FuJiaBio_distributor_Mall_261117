@@ -317,7 +317,6 @@ jobs:
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0028_manual_stock_in_assert.sql
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0029_export_job_types_assert.sql
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0030_visit_photo_unique_assert.sql
-          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0031_transfer_proof_file_assert.sql
 
       # 恢复演练脚本守卫（非破坏性）：shell 语法检查 + 0021 演练脚本在未确认/非演练库上必须拒绝（不触碰数据）。
       - name: 恢复演练脚本守卫校验（非破坏性）
@@ -1328,26 +1327,6 @@ jobs:
           psql "$UPGRADE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0030_upgrade_assert.sql
           psql "$UPGRADE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0029_future_upgrade_assert.sql
 
-          # 4x) 0030 → 0031（转单申请凭证图片）：
-          #     0031 是纯加列迁移（存量行 proof_file_id 全 NULL），升级演练只验证「升级成功 + 断言」。
-          #     重复检测 DO 块在 ADD COLUMN 之后，存量全 NULL 不会触发；唯一索引冲突由
-          #     m3_14 端到端用例 `courier_transfer_proof_file_roundtrip` 在真库验证。
-          psql "$UPGRADE_URL" -v ON_ERROR_STOP=1 <<'SQL'
-          CREATE TABLE _0031_upgrade_snapshot AS
-          SELECT 'transfer_requests' AS name, count(*)::text || ':' || COALESCE(md5(string_agg(to_jsonb(t)::text, '|' ORDER BY t.id)), '') AS value
-            FROM transfer_requests t;
-          SQL
-          mkdir -p /tmp/migrations-0031-real
-          cp migrations/000[1-9]_*.sql migrations/001[0-9]_*.sql migrations/002[0-9]_*.sql migrations/0030_*.sql migrations/0031_*.sql /tmp/migrations-0031-real/
-          out0031=$(MIGRATIONS_DIR=/tmp/migrations-0031-real DATABASE_URL="$UPGRADE_URL" ./target/debug/b2b-migrate)
-          echo "$out0031"
-          echo "$out0031" | grep -q '执行 \[31\]'
-          versions0031=$(psql "$UPGRADE_URL" -tAc \
-            "SELECT string_agg(version::text, ',' ORDER BY version) FROM schema_migrations")
-          echo "schema_migrations = $versions0031"
-          [ "$versions0031" = '1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31' ] || { echo "::error::版本表应为 1..31，实际 $versions0031"; exit 1; }
-          psql "$UPGRADE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0031_upgrade_assert.sql
-          psql "$UPGRADE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0031_transfer_proof_file_assert.sql
           # 5) 二次执行仍然全部跳过
           again=$(MIGRATIONS_DIR=/tmp/migrations-0030-real DATABASE_URL="$UPGRADE_URL" ./target/debug/b2b-migrate)
           echo "$again"

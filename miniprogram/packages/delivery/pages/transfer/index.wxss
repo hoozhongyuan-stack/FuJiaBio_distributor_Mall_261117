@@ -39,8 +39,15 @@
   word-break: break-all;
 }
 
-/* 0031：can_transfer 门控——不可转单原因 */
+/* can_transfer 门控——不可转单原因 */
 .transfer-blocked-reason {
-  color: var(--color-text-warning, inherit);
+  color: var(--color-text-warning);
   line-height: 1.6;
+}
+
+/* 提交成功中性结果态 */
+.submit-success-box {
+  padding: var(--space-3);
+  border-radius: var(--radius-card);
+  background: var(--color-bg-inset);
 }

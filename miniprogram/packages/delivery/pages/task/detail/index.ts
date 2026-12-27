@@ -38,10 +38,6 @@ interface TransferView {
   time_text: string
   /** 仅本人发起且仍 pending 的申请才有「撤回转单」入口（后端同端点 reject）。 */
   can_withdraw: boolean
-  /** 凭证图片公开 file_id（0031）；0 = 无凭证。 */
-  proof_file_id: number
-  /** 凭证图片回显路径（resolvePublicFileImage 异步填充，空串=加载中/无）。 */
-  proof_image_path: string
 }
 
 interface SignView {
@@ -244,9 +240,6 @@ function toView(task: CourierTaskDetail): DetailView {
       // 后端同一 `POST /transfer-requests/{id}/reject` 端点按操作者落终态：
       // 申请人撤回 → withdrawn，接收方拒绝 → rejected；只有 pending 且由本人发起才给入口。
       can_withdraw: item.status === 'pending' && item.from_courier_id === (task.courier_id ?? 0),
-      // 0031：转单申请凭证图片；null/undefined → 0（WXML 按 proof_file_id>0 判断显隐）。
-      proof_file_id: item.proof_file_id === null || item.proof_file_id === undefined ? 0 : item.proof_file_id,
-      proof_image_path: '',
     })),
     sign,
     can_start: actions.indexOf('start') >= 0,
@@ -373,7 +366,6 @@ Page({
         })
       }
       this.loadItemImages(view)
-      void this.loadTransferProofImages(view)
     } catch (error) {
       if (isSessionTerminated(error)) return
       if (showSkeleton && gate.isTimedOut()) return
@@ -430,34 +422,8 @@ Page({
     this.setData({ detail: { ...current, items } })
   },
 
-  /** 0031：回显转单申请凭证图片（沿用公开 file id 与 /api/v1/files/<id>）。 */
-  async loadTransferProofImages(view: DetailView) {
-    if (view.transfers.every((item) => item.proof_file_id === 0)) return
-    const detail = this.data.detail
-    if (detail === null || detail.task_no !== view.task_no) return
-    const transfers = await Promise.all(
-      view.transfers.map(async (item) => ({
-        ...item,
-        proof_image_path:
-          item.proof_file_id === 0
-            ? ''
-            : await resolvePublicFileImage(String(item.proof_file_id), downloadPublicImage, true),
-      })),
-    )
-    const current = this.data.detail
-    if (current === null || current.task_no !== view.task_no) return
-    this.setData({ detail: { ...current, transfers } })
-  },
-
   goFees() {
     wx.navigateTo({ url: '/packages/delivery/pages/fees/index' })
-  },
-
-  /** 0031：预览转单申请凭证图片。 */
-  onPreviewTransferProof(event: DatasetEvent<{ src: string }>) {
-    const src = event.currentTarget.dataset.src
-    if (src === '') return
-    wx.previewImage({ current: src, urls: [src] })
   },
 
   copyRequestId() {

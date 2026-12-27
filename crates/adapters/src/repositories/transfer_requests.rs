@@ -109,7 +109,6 @@ impl TransferRequestRepository for PgTransferRequests {
         to_courier_id: i64,
         initiated_by: &'a str,
         reason: &'a str,
-        proof_file_id: Option<i64>,
         now: DateTime<Utc>,
     ) -> BoxFuture<'a, Result<Option<TransferRequestRecord>, AppError>> {
         Box::pin(async move {
@@ -117,9 +116,8 @@ impl TransferRequestRepository for PgTransferRequests {
             let inserted: Result<Option<i64>, sqlx::Error> = sqlx::query_scalar(
                 r#"
                 INSERT INTO transfer_requests
-                  (task_id, from_courier_id, to_courier_id, initiated_by, status, reason,
-                   proof_file_id, created_at)
-                SELECT $1, $2, $3, $4, 'pending', $5, $7, $6
+                  (task_id, from_courier_id, to_courier_id, initiated_by, status, reason, created_at)
+                SELECT $1, $2, $3, $4, 'pending', $5, $6
                  WHERE NOT EXISTS (
                    SELECT 1 FROM transfer_requests
                     WHERE task_id = $1 AND status = 'pending')
@@ -132,7 +130,6 @@ impl TransferRequestRepository for PgTransferRequests {
             .bind(initiated_by)
             .bind(reason)
             .bind(now)
-            .bind(proof_file_id)
             .fetch_optional(&mut **tx)
             .await;
 
@@ -148,11 +145,6 @@ impl TransferRequestRepository for PgTransferRequests {
                 Ok(None) => Ok(None),
                 // `ux_transfer_pending` 兜底：并发插入同任务第二条 pending 视为「已有待确认」。
                 Err(err) if is_pending_conflict(&err) => Ok(None),
-                // 0031：`ux_transfer_request_proof_file` 兜底：同一凭证被多条转单申请复用 → 409。
-                Err(err) if is_proof_conflict(&err) => Err(AppError::StateConflict {
-                    current_status: "proof_file_in_use".to_string(),
-                    allowed_actions: vec!["upload_new_proof".to_string()],
-                }),
                 Err(err) => Err(map_sqlx_error(err)),
             }
         })
@@ -273,7 +265,7 @@ impl TransferRequestRepository for PgTransferRequests {
 /// 申请投影（含任务号；不含客户/金额字段）。
 const TRANSFER_SELECT: &str = r#"
 SELECT r.id, r.task_id, t.task_no, r.from_courier_id, r.to_courier_id, r.initiated_by,
-       r.status, r.reason, r.proof_file_id, r.created_at, r.decided_at
+       r.status, r.reason, r.created_at, r.decided_at
   FROM transfer_requests r
   JOIN delivery_tasks t ON t.id = r.task_id
 "#;
@@ -287,17 +279,6 @@ fn is_pending_conflict(err: &sqlx::Error) -> bool {
     )
 }
 
-/// 0031：同一凭证被多条转单申请复用时触发 `ux_transfer_request_proof_file` 唯一冲突。
-/// 该冲突不属于「同任务已有 pending」，而是显式的「凭证已被占用」——用例层需翻译为 409 而非 500。
-fn is_proof_conflict(err: &sqlx::Error) -> bool {
-    matches!(
-        err,
-        sqlx::Error::Database(db)
-            if db.code().as_deref() == Some("23505")
-                && db.constraint() == Some("ux_transfer_request_proof_file")
-    )
-}
-
 fn transfer_record(row: &sqlx::postgres::PgRow) -> Result<TransferRequestRecord, AppError> {
     Ok(TransferRequestRecord {
         request_id: row.try_get("id").map_err(map_sqlx_error)?,
@@ -308,7 +289,6 @@ fn transfer_record(row: &sqlx::postgres::PgRow) -> Result<TransferRequestRecord,
         initiated_by: row.try_get("initiated_by").map_err(map_sqlx_error)?,
         status: row.try_get("status").map_err(map_sqlx_error)?,
         reason: row.try_get("reason").map_err(map_sqlx_error)?,
-        proof_file_id: row.try_get("proof_file_id").map_err(map_sqlx_error)?,
         created_at: row.try_get("created_at").map_err(map_sqlx_error)?,
         decided_at: row.try_get("decided_at").map_err(map_sqlx_error)?,
     })

@@ -2013,7 +2013,6 @@ impl TransferRequestRepository for StubRepositories {
         _to_courier_id: i64,
         _initiated_by: &'a str,
         _reason: &'a str,
-        _proof_file_id: Option<i64>,
         _now: chrono::DateTime<chrono::Utc>,
     ) -> BoxFuture<'a, Result<Option<TransferRequestRecord>, AppError>> {
         Box::pin(async { Err(AppError::NotImplemented("transfer::create_pending")) })

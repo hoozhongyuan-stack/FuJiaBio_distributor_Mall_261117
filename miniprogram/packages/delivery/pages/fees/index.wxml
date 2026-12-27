@@ -112,15 +112,15 @@
       <view class="btn btn-plain btn-small btn-disabled" bindtap="onSettle">结算入口（即将开放）</view>
     </view>
 
-    <!-- 0031：配送员收入试算器（口径沿用现有 fee 字段，不新增计费规则） -->
+    <!-- 配送员收入试算器（口径沿用现有 fee 字段，不新增计费规则） -->
     <view class="card" wx:if="{{loaded}}">
       <view class="card-title">收入试算器</view>
       <view class="muted fee-line">{{calculatorHint}}</view>
       <view class="row-line">
-        <view class="muted">预计单量（单）</view>
+        <view class="muted">预计单量（单，≤200）</view>
         <input
           class="calculator-input num"
-          type="digit"
+          type="number"
           placeholder="如 30"
           value="{{calculatorOrders}}"
           bindinput="onCalculatorOrdersInput"
@@ -136,11 +136,11 @@
           bindinput="onCalculatorFeeInput"
         />
       </view>
-      <view class="btn btn-primary btn-small" bindtap="onCalculatorTap">试算预计收入</view>
       <view class="row calculator-result" wx:if="{{calculatorResult !== ''}}">
         <view class="muted">预计收入</view>
         <view class="price num">{{calculatorResult}}</view>
       </view>
+      <view class="muted calculator-note">仅试算，不影响结算</view>
     </view>
 
     <view class="tabs tabs--pill fee-tabs" wx:if="{{items.length > 0 || pendingItems.length > 0}}">

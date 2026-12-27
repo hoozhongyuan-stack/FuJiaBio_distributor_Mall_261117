@@ -775,12 +775,6 @@ async fn courier_detail_transfer_and_incoming() {
     assert_eq!(transfers[0]["request_id"], request_id);
     assert_eq!(transfers[0]["status"], "pending");
     assert_eq!(transfers[0]["reason"], "临时有事");
-    // 0031：转单申请凭证图片字段——缺省/无凭证时 proof_file_id 必须显式为 null（契约 TransferRequest）。
-    assert_eq!(
-        transfers[0].get("proof_file_id"),
-        Some(&serde_json::Value::Null),
-        "未上传凭证时 transfers[].proof_file_id 必须为 null"
-    );
 
     let (status, incoming) = get(
         &fx.router,
@@ -3948,93 +3942,4 @@ async fn courier_abnormal_only_filter_and_terminal_cleanup() {
     );
     assert_eq!(total_of(&mine_after_return), 0);
     assert_total_matches_items(&mine_after_return, "退仓后配送员 abnormal_only");
-}
-
-/// 0031：转单申请凭证图片（proof_file_id）端到端——上传凭证后申请、详情回显、重复绑定唯一。
-#[tokio::test]
-#[ignore]
-async fn courier_transfer_proof_file_roundtrip() {
-    let tag = format!("14p{}", run_suffix());
-    let fx = fixture(&tag).await;
-    let order = fx.seed_order("p", "pending_delivery", "cod", 0).await;
-    let (task_no, _) = fx
-        .seed_task(
-            order.order_id,
-            "p",
-            "pending_delivery",
-            fx.courier1.courier_id,
-            None,
-            0,
-        )
-        .await;
-    let detail_uri = format!("/api/v1/delivery-tasks/{task_no}");
-
-    // 种一条公开文件（模拟已上传的转单凭证图片）。
-    let storage_key = format!("transfer-proof-{tag}.jpg");
-    let proof_file_id: i64 = sqlx::query_scalar(
-        "INSERT INTO files (storage_key, visibility, owner_type, mime, size_bytes, sha256)
-         VALUES ($1, 'public', 'transfer_proof', 'image/jpeg', 1024, '0031proof')
-         RETURNING id",
-    )
-    .bind(&storage_key)
-    .fetch_one(&fx.pool)
-    .await
-    .expect("种公开凭证文件");
-
-    // 配送员申请转单并携带 proof_file_id。
-    let (status, created) = post_with_key(
-        &fx.router,
-        &format!("/api/v1/delivery-tasks/{task_no}/transfer-requests"),
-        &fx.courier1.token,
-        &format!("tr-{tag}"),
-        json!({
-            "to_courier_id": fx.courier2.courier_id,
-            "reason": "临时有事",
-            "proof_file_id": proof_file_id,
-        }),
-    )
-    .await;
-    assert_eq!(status, StatusCode::CREATED, "带凭证转单申请失败：{created}");
-    assert_eq!(
-        created["proof_file_id"], proof_file_id,
-        "创建响应需回显 proof_file_id"
-    );
-    let request_id = created["request_id"].as_i64().expect("request_id");
-
-    // 任务详情「交接历史」回显凭证 file_id。
-    let (status, body) = get(&fx.router, &detail_uri, &fx.courier1.token).await;
-    assert_eq!(status, StatusCode::OK);
-    let transfers = body["transfers"].as_array().expect("transfers");
-    assert_eq!(transfers.len(), 1);
-    assert_eq!(transfers[0]["request_id"], request_id);
-    assert_eq!(
-        transfers[0]["proof_file_id"], proof_file_id,
-        "交接历史需回显凭证 file_id"
-    );
-
-    // 同凭证不得被第二条转单申请复用（部分唯一索引 ux_transfer_request_proof_file）。
-    let order2 = fx.seed_order("p2", "pending_delivery", "cod", 0).await;
-    let (task_no2, _) = fx
-        .seed_task(
-            order2.order_id,
-            "p2",
-            "pending_delivery",
-            fx.courier1.courier_id,
-            None,
-            0,
-        )
-        .await;
-    let (status, dup) = post_with_key(
-        &fx.router,
-        &format!("/api/v1/delivery-tasks/{task_no2}/transfer-requests"),
-        &fx.courier1.token,
-        &format!("tr2-{tag}"),
-        json!({
-            "to_courier_id": fx.courier2.courier_id,
-            "reason": "重复凭证",
-            "proof_file_id": proof_file_id,
-        }),
-    )
-    .await;
-    assert_eq!(status, StatusCode::CONFLICT, "重复凭证绑定应 409：{dup}");
 }

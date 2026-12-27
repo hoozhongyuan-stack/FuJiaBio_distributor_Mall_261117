@@ -22,7 +22,7 @@
 //   10) 标准解析器文档模型收口（8）：B-1 非字符串键（200 前后顺序/200.0/0xC8）4 + B-2 %YAML/%TAG/合并键 4；
 //   11) 继承 miniBearer 与 responses/200/content 强制（35）：7 个继承端点 text/plain、charset、内联手机号/成本 21 +
 //      responses null/[]、缺 200、缺 content 4 + P-DEL-1 agreements headers example/type 2 +
-//      P-DEL-2 print-jobs confirm/fail、transfer accept/reject 的 headers/content 缺失 8。
+//      P-DEL-2 print-jobs confirm/fail、transfer accept/reject 缺 content 4 + PoolTaskDetail items image_key 真字段变异 4。
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
@@ -251,28 +251,6 @@ function replace200HeaderSchema(raw, path, headerName, newSchemaLine) {
       body.slice(0, idx + marker.length) +
       block.slice(0, headerIdx + headerLine.length) +
       rest.replace(schemaLine, newSchemaLine) +
-      suffix
-    )
-  })
-}
-
-// P-DEL-2：改坏 200 headers 里某个标准头（替换头名为自定义收件信息头，触发白名单违规）。
-function break200Header(raw, path, headerName) {
-  return mutatePath(raw, path, (body) => {
-    const marker = "        '200':\n"
-    const idx = body.indexOf(marker)
-    assert.notEqual(idx, -1, `${path} 缺少 200 响应`)
-    const after = body.slice(idx + marker.length)
-    const nextMatch = after.match(/\n {8}'[0-9]{3}':/)
-    const next = nextMatch ? nextMatch.index : -1
-    const block = next < 0 ? after : after.slice(0, next)
-    const suffix = next < 0 ? '' : after.slice(next)
-    const headerLine = `            ${headerName}:\n`
-    const headerIdx = block.indexOf(headerLine)
-    assert.notEqual(headerIdx, -1, `${path} 200 缺少 ${headerName} 头`)
-    return (
-      body.slice(0, idx + marker.length) +
-      block.replace(headerLine, '            X-Receiver-Phone:\n') +
       suffix
     )
   })
@@ -1209,26 +1187,64 @@ test('负向 11/11：继承 miniBearer 收口与 responses/200/content 强制（
     'schema.example 必须是标量且与 type 匹配',
   ])
 
-  // P-DEL-2：print-jobs confirm/fail、transfer accept/reject 的 200 headers/content 缺失变异
+  // P-DEL-2：print-jobs confirm/fail、transfer accept/reject 的 200 缺 content 变异
+  // （假 Retry-After 头已摘除，不再凑 header 样本；TransferRequest 是本轮回退的真字段，
+  //  用它做 4 个字段级变异，替代原 4 个假头变异）。
   for (const path of [
     '/print-jobs/{job_id}/confirm',
     '/print-jobs/{job_id}/fail',
     '/transfer-requests/{request_id}/accept',
     '/transfer-requests/{request_id}/reject',
   ]) {
-    const headerRemoved = break200Header(baseline, path, 'Retry-After')
-    expectFailure(headerRemoved, `${path} 200 headers 改自定义收件信息头`, [
-      path,
-      '200 headers 仅允许标准标量头',
-      'X-Receiver-Phone',
-    ])
-
     const contentRemoved = remove200Content(baseline, path)
     expectFailure(contentRemoved, `${path} 200 缺 content`, [
       path,
       "200 content 必须是普通对象且精确等于 ['application/json']",
     ])
   }
+
+  // 真字段变异（替代原 4 个假 Retry-After 头变异）：
+  //   PoolTaskDetail.items[].image_key 是闭集受审节点，用它做 4 个真实字段变异——
+  //   空对象、缺 type、type 含 object、type 改 integer。
+  const poolImageEmpty = mutateSchema(baseline, 'PoolTaskDetail', (body) => {
+    const target = "              image_key: { type: [string, 'null'] }\n"
+    assertMutationIncludes(body, target, 'Pool items image_key')
+    return body.replace(target, '              image_key: {}\n')
+  })
+  expectFailure(poolImageEmpty, 'PoolTaskDetail.items[].image_key 标量为空对象 {}', [
+    'PoolTaskDetail.properties.items.items.properties.image_key',
+    '空 schema',
+  ])
+
+  const poolImageMissingType = mutateSchema(baseline, 'PoolTaskDetail', (body) => {
+    const target = "              image_key: { type: [string, 'null'] }\n"
+    assertMutationIncludes(body, target, 'Pool items image_key')
+    return body.replace(target, '              image_key: { description: 缺失类型 }\n')
+  })
+  expectFailure(poolImageMissingType, 'PoolTaskDetail.items[].image_key 标量缺 type', [
+    'PoolTaskDetail.properties.items.items.properties.image_key',
+    '显式声明 type',
+  ])
+
+  const poolImageTypeObject = mutateSchema(baseline, 'PoolTaskDetail', (body) => {
+    const target = "              image_key: { type: [string, 'null'] }\n"
+    assertMutationIncludes(body, target, 'Pool items image_key')
+    return body.replace(target, "              image_key: { type: [string, 'object'] }\n")
+  })
+  expectFailure(poolImageTypeObject, 'PoolTaskDetail.items[].image_key type 含 object', [
+    'PoolTaskDetail.properties.items.items.properties.image_key',
+    'type 含 object',
+  ])
+
+  const poolImageTypeChanged = mutateSchema(baseline, 'PoolTaskDetail', (body) => {
+    const target = "              image_key: { type: [string, 'null'] }\n"
+    assertMutationIncludes(body, target, 'Pool items image_key')
+    return body.replace(target, "              image_key: { type: [integer, 'null'] }\n")
+  })
+  expectFailure(poolImageTypeChanged, 'PoolTaskDetail.items[].image_key type 改为 integer', [
+    'PoolTaskDetail.items[].image_key',
+    '类型必须为',
+  ])
 
   // 计数护栏放在 test() 主体内，避免 Node 22 下 after 钩子失败不改变退出码。
   assert.equal(mutationTotal, 147, '负向回归必须精确展开 147 个变异')
