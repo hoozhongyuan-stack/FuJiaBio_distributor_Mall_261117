@@ -354,17 +354,17 @@ impl DeliveryTransferWorkflow {
                 .lock_transfer(&mut *tx, request.transfer_request_id)
                 .await?
                 .ok_or(AppError::NotFound)?;
-            if request_row.status != "pending" {
-                return Err(state_conflict(&task));
-            }
-
             let to_status = if courier.courier_id == request_row.to_courier_id {
                 "rejected"
             } else if courier.courier_id == request_row.from_courier_id {
                 "withdrawn"
             } else {
+                // 先鉴权再判状态：非接收方/申请人一律 403，不泄露转单或任务状态。
                 return Err(AppError::Forbidden);
             };
+            if request_row.status != "pending" {
+                return Err(state_conflict(&task));
+            }
             if !self
                 .delivery
                 .mark_transfer_decided(&mut *tx, request_row.request_id, "pending", to_status, now)
