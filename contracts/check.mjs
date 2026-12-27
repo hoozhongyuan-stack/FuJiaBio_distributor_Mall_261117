@@ -2380,6 +2380,13 @@ for (const path of M5_05_PATHS) {
         collectPropertyNames(value, out, seen)
       }
     }
+    // patternProperties 若被允许也必须递归收集，避免通过正则键漏检隐藏字段/成本字段。
+    if (node.patternProperties && typeof node.patternProperties === 'object') {
+      for (const [pattern, value] of Object.entries(node.patternProperties)) {
+        out.add(pattern)
+        collectPropertyNames(value, out, seen)
+      }
+    }
     for (const key of ['items', 'additionalProperties']) {
       if (node[key] && typeof node[key] === 'object') collectPropertyNames(node[key], out, seen)
     }
@@ -2453,6 +2460,12 @@ for (const path of M5_05_PATHS) {
         )
       }
     }
+    if (Object.prototype.hasOwnProperty.call(node, 'patternProperties')) {
+      check(
+        false,
+        `MP-B3 ${path} 禁止 patternProperties（根级/任意嵌套均不得出现，防绕过 additionalProperties:false 夹带字段）`,
+      )
+    }
     if (typeof node.$ref === 'string') {
       const match = node.$ref.match(/^#\/components\/schemas\/([A-Za-z0-9_]+)$/)
       if (!match) {
@@ -2479,6 +2492,103 @@ for (const path of M5_05_PATHS) {
       }
     }
   }
+  // 受审闭集节点关键字白名单（防 patternProperties / 任意扩展关键字绕过 additionalProperties:false）：
+  // - 闭集根对象仅允许 type/additionalProperties/description/required/properties；
+  // - 嵌套闭集对象额外允许 nullable（如 CourierTaskDetail.sign）；
+  // - 标量属性仅允许 type/format/enum/description；
+  // - 数组属性仅允许 type/description/items；嵌套对象必须 additionalProperties:false 并递归收口；
+  // - 根级与任意嵌套显式禁止 patternProperties / oneOf / anyOf / allOf。
+  const CLOSED_ROOT_KEYS = new Set([
+    'type',
+    'additionalProperties',
+    'description',
+    'required',
+    'properties',
+  ])
+  const CLOSED_NESTED_KEYS = new Set([...CLOSED_ROOT_KEYS, 'nullable'])
+  const SCALAR_PROPERTY_KEYS = new Set(['type', 'format', 'enum', 'description'])
+  const ARRAY_PROPERTY_KEYS = new Set(['type', 'description', 'items'])
+  const checkForbiddenSchemaKeywords = (node, path) => {
+    if (Object.prototype.hasOwnProperty.call(node, 'patternProperties')) {
+      check(
+        false,
+        `MP-B3 ${path} 禁止 patternProperties（根级/任意嵌套均不得出现，防绕过 additionalProperties:false 夹带字段）`,
+      )
+    }
+    for (const key of ['oneOf', 'anyOf', 'allOf']) {
+      if (Object.prototype.hasOwnProperty.call(node, key)) {
+        check(false, `MP-B3 ${path} 禁止组合关键字 ${key}（防绕过闭集/脱敏/成本守卫）`)
+      }
+    }
+  }
+  const assertClosedKeywordWhitelist = (node, path, seen = new Set(), isRoot = false) => {
+    if (!node || typeof node !== 'object' || seen.has(node)) return
+    seen.add(node)
+    if (Array.isArray(node)) {
+      node.forEach((item, index) =>
+        assertClosedKeywordWhitelist(item, `${path}[${index}]`, seen, false),
+      )
+      return
+    }
+    checkForbiddenSchemaKeywords(node, path)
+    if (node.additionalProperties === false) {
+      const allowed = isRoot ? CLOSED_ROOT_KEYS : CLOSED_NESTED_KEYS
+      for (const key of Object.keys(node)) {
+        check(
+          allowed.has(key),
+          `MP-B3 ${path} 闭集对象关键字白名单仅允许 ${[...allowed].join('/')}，发现多余关键字 ${key}`,
+        )
+      }
+      for (const [field, prop] of Object.entries(node.properties ?? {})) {
+        assertPropertyKeywordWhitelist(prop, `${path}.properties.${field}`, seen)
+      }
+      return
+    }
+    assertPropertyKeywordWhitelist(node, path, seen)
+  }
+  const assertPropertyKeywordWhitelist = (node, path, seen = new Set()) => {
+    if (!node || typeof node !== 'object' || seen.has(node)) return
+    seen.add(node)
+    if (Array.isArray(node)) {
+      node.forEach((item, index) =>
+        assertPropertyKeywordWhitelist(item, `${path}[${index}]`, seen),
+      )
+      return
+    }
+    checkForbiddenSchemaKeywords(node, path)
+    if (node.additionalProperties === false) {
+      assertClosedKeywordWhitelist(node, path, seen, false)
+      return
+    }
+    if (Object.prototype.hasOwnProperty.call(node, 'items')) {
+      for (const key of Object.keys(node)) {
+        check(
+          ARRAY_PROPERTY_KEYS.has(key),
+          `MP-B3 ${path} 数组属性仅允许 type/description/items，发现多余关键字 ${key}`,
+        )
+      }
+      assertPropertyKeywordWhitelist(node.items, `${path}.items`, seen)
+      return
+    }
+    if (
+      ['properties', 'required', 'additionalProperties', 'nullable'].some((key) =>
+        Object.prototype.hasOwnProperty.call(node, key),
+      )
+    ) {
+      check(
+        false,
+        `MP-B3 ${path} 嵌套对象必须声明 additionalProperties: false 并纳入闭集关键字白名单`,
+      )
+      return
+    }
+    for (const key of Object.keys(node)) {
+      check(
+        SCALAR_PROPERTY_KEYS.has(key),
+        `MP-B3 ${path} 标量属性仅允许 type/format/enum/description，发现多余关键字 ${key}`,
+      )
+    }
+  }
+
   // 路径级 200 schema 精确绑定：只允许精确 `{ $ref: <expectedRef> }`，禁止同级描述
   // 以外的任何键（oneOf/anyOf/allOf、其它 $ref、properties 夹带等）绕过。
   const assertExactRefSchema = (schema, expectedRef, label) => {
@@ -2639,6 +2749,12 @@ for (const path of M5_05_PATHS) {
       `MP-B3 PublicShopInfo 不得暴露敏感字段或变体 ${secret}`,
     )
   }
+  assertClosedKeywordWhitelist(
+    doc?.components?.schemas?.PublicShopInfo,
+    'PublicShopInfo',
+    new Set(),
+    true,
+  )
   const shopProps = doc?.components?.schemas?.PublicShopInfo?.properties ?? {}
   expectTypes(shopProps.shop_name, 'string', 'PublicShopInfo.shop_name')
   expectTypes(shopProps.min_order_cent, 'integer', 'PublicShopInfo.min_order_cent')
@@ -2698,6 +2814,7 @@ for (const path of M5_05_PATHS) {
     )
   }
   assertNoCostFields(poolSchema, 'PoolTaskDetail')
+  assertClosedKeywordWhitelist(poolSchema, 'PoolTaskDetail', new Set(), true)
 
   const poolItems = poolSchema?.properties?.items?.items
   check(
@@ -2866,6 +2983,7 @@ for (const path of M5_05_PATHS) {
     'MP-B3 GET /couriers/me/delivery-fees 根响应字段必须精确为 8 个字段',
   )
   assertNoCostFields(feesSchema, 'GET /couriers/me/delivery-fees response')
+  assertClosedKeywordWhitelist(feesSchema, 'delivery-fees', new Set(), true)
   const feesProps = feesSchema?.properties ?? {}
   expectTypes(feesProps.pending_sign_count, 'integer', 'delivery-fees.pending_sign_count')
   expectTypes(feesProps.pending_sign_cent, 'integer', 'delivery-fees.pending_sign_cent')
@@ -3180,6 +3298,8 @@ for (const path of M5_05_PATHS) {
   )
   assertNoCostFields(courierDetail, 'CourierTaskDetail')
   assertNoCostFields(poolSchema?.properties?.items, 'PoolTaskDetail.items[]')
+  assertClosedKeywordWhitelist(courierDetail, 'CourierTaskDetail', new Set(), true)
+  assertClosedKeywordWhitelist(poolItems, 'PoolTaskDetail.items[]', new Set(), false)
 
   // 转单接收方盲接：精确闭集 + 字段类型 + 禁止手机号/收货人姓名。
   const incomingFields = [
@@ -3205,6 +3325,7 @@ for (const path of M5_05_PATHS) {
   expectExactRequired(incomingSchema, incomingFields, 'IncomingTransferRequest')
   assertRefsStrictAndClosed(incomingSchema, 'IncomingTransferRequest')
   assertNoCostFields(incomingSchema, 'IncomingTransferRequest')
+  assertClosedKeywordWhitelist(incomingSchema, 'IncomingTransferRequest', new Set(), true)
   for (const key of ['oneOf', 'anyOf', 'allOf']) {
     check(
       !Object.prototype.hasOwnProperty.call(incomingSchema ?? {}, key),

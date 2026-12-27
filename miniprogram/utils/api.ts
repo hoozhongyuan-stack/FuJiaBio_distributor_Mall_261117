@@ -1023,7 +1023,8 @@ export interface DeliveryTask {
   /** 门店简称（未维护为空串，展示可回退公司名）。 */
   store_short_name?: string
   receiver: string
-  receiver_phone: string
+  /** 客户手机号；`scope=pool` 大厅列表领取前为 null，抢单后本人任务/详情可见。 */
+  receiver_phone: string | null
   receiver_address: string
   delivery_area: string | null
   expected_slot: ExpectedSlot | null

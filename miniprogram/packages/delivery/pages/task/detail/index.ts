@@ -195,7 +195,7 @@ function toView(task: CourierTaskDetail): DetailView {
     customer_company: task.customer_company,
     store_short_name: task.store_short_name === undefined ? '' : task.store_short_name,
     receiver: task.receiver,
-    receiver_phone: task.receiver_phone,
+    receiver_phone: task.receiver_phone === null ? '' : task.receiver_phone,
     receiver_address: task.receiver_address,
     delivery_area: task.delivery_area === null ? '—' : task.delivery_area,
     route_meta: routeParts.join(' · '),
