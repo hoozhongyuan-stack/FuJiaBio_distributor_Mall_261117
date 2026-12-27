@@ -119,6 +119,7 @@ pub async fn resolve_invite(
         .map_err(ApiError)?;
     Ok(Json(json!({
         "salesperson_id": resolution.salesperson_id.get(),
+        "salesperson_name": resolution.salesperson_name,
         "ownership_changed": resolution.ownership_changed,
         "current_owner_id": resolution.current_owner_id.map(|id| id.get()),
     })))

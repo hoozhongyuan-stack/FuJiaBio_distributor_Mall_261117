@@ -14,6 +14,8 @@ import {
   CustomerProfile,
   fetchAgreement,
   fetchCustomerProfile,
+  miniLogin,
+  resolveInvite,
   submitCustomerApplication,
 } from '../../utils/api'
 import {
@@ -21,13 +23,98 @@ import {
   FieldIssue,
   validateApplicationForm,
 } from '../../utils/customer'
+import { isDevMockSession } from '../../utils/devMock'
 import { customerProfileStatusText } from '../../utils/format'
 import { InputEvent } from '../../utils/events'
 import { getReduceMotion } from '../../utils/reduceMotion'
 import { describeError, isApiError } from '../../utils/request'
-import { hasToken } from '../../utils/session'
+import {
+  clearActingScope,
+  clearDevMockToken,
+  getDevMockToken,
+  getIdentityKind,
+  getToken,
+  hasToken,
+  setToken,
+} from '../../utils/session'
 
 type RegisterState = 'checking' | 'form' | 'pending' | 'disabled' | 'approved' | 'login' | 'forbidden' | 'error'
+
+/**
+ * 待提交邀请：与入口会话上下文绑定（guest 或当前登录账号指纹）。
+ * 退出登录/切换账号/非客户 403/不可重提状态/取消邀请时清除。
+ */
+const PENDING_INVITE_STORAGE_KEY = 'b2b_pending_invite'
+
+interface PendingInviteRecord {
+  token: string
+  context: string
+}
+
+function normalizeInviteToken(value: unknown): string {
+  if (typeof value !== 'string') return ''
+  let text = value.trim()
+  if (text === '') return ''
+  try {
+    text = decodeURIComponent(text).trim()
+  } catch {
+    // 非法转义时按原文使用
+  }
+  return text
+}
+
+/** 会话上下文指纹：不落明文登录令牌，仅用于判断是否同一入口会话/账号。 */
+function sessionInviteContext(): string {
+  if (!hasToken()) return 'guest'
+  const raw = getToken() || getDevMockToken()
+  let hash = 2166136261
+  for (let index = 0; index < raw.length; index += 1) {
+    hash ^= raw.charCodeAt(index)
+    hash = Math.imul(hash, 16777619) >>> 0
+  }
+  return `${getIdentityKind() || 'unknown'}:${hash.toString(16)}`
+}
+
+function clearPendingInvite(): void {
+  try {
+    wx.removeStorageSync(PENDING_INVITE_STORAGE_KEY)
+  } catch {
+    // 本地缓存不可用时忽略
+  }
+}
+
+function readPendingInvite(): string {
+  try {
+    const stored = wx.getStorageSync(PENDING_INVITE_STORAGE_KEY)
+    if (stored === null || typeof stored !== 'object') return ''
+    const record = stored as Partial<PendingInviteRecord>
+    const token = normalizeInviteToken(record.token)
+    if (token === '' || record.context !== sessionInviteContext()) {
+      clearPendingInvite()
+      return ''
+    }
+    return token
+  } catch {
+    clearPendingInvite()
+    return ''
+  }
+}
+
+function writePendingInvite(token: string): void {
+  const normalized = normalizeInviteToken(token)
+  if (normalized === '') {
+    clearPendingInvite()
+    return
+  }
+  try {
+    wx.setStorageSync(PENDING_INVITE_STORAGE_KEY, {
+      token: normalized,
+      context: sessionInviteContext(),
+    })
+  } catch {
+    // 本地缓存不可用时仅内存态生效，不阻断注册
+  }
+}
 
 type RegisterData = {
   state: RegisterState
@@ -38,6 +125,13 @@ type RegisterData = {
   storeShortName: string
   contactName: string
   phone: string
+  inviteToken: string
+  inviteSource: string
+  inviteSourceLoading: boolean
+  inviteConfirmed: boolean
+  loginPhone: string
+  loggingIn: boolean
+  loginError: string
   agreed: boolean
   fieldErrors: Record<string, string>
   errorMessage: string
@@ -61,6 +155,13 @@ const initialData: RegisterData = {
   storeShortName: '',
   contactName: '',
   phone: '',
+  inviteToken: '',
+  inviteSource: '',
+  inviteSourceLoading: false,
+  inviteConfirmed: false,
+  loginPhone: '',
+  loggingIn: false,
+  loginError: '',
   agreed: false,
   fieldErrors: {},
   errorMessage: '',
@@ -84,7 +185,29 @@ function issuesToMap(issues: FieldIssue[]): Record<string, string> {
 Page({
   data: initialData as RegisterData,
 
-  onLoad() {
+  onLoad(query?: Record<string, string | undefined>) {
+    const fromQuery = normalizeInviteToken(query === undefined ? undefined : query.invite_token)
+    if (fromQuery !== '') {
+      this.setData({
+        inviteToken: fromQuery,
+        inviteSource: '',
+        inviteSourceLoading: false,
+        inviteConfirmed: false,
+      })
+      writePendingInvite(fromQuery)
+      void this.resolveInviteSource(fromQuery)
+    } else {
+      const stored = readPendingInvite()
+      if (stored !== '') {
+        this.setData({
+          inviteToken: stored,
+          inviteSource: '',
+          inviteSourceLoading: false,
+          inviteConfirmed: false,
+        })
+        void this.resolveInviteSource(stored)
+      }
+    }
     void this.loadStatus()
   },
 
@@ -113,6 +236,7 @@ Page({
         return
       }
       if (isApiError(error) && error.status === 403) {
+        this.clearInviteToken()
         this.setData({ state: 'forbidden' })
         return
       }
@@ -123,6 +247,10 @@ Page({
 
   applyProfile(profile: CustomerProfile) {
     const rejectReason = profile.reject_reason === null ? '' : profile.reject_reason
+    // 已有申请/已通过/已停用不再需要待提交邀请；仅驳回可重提时保留。
+    if (profile.status !== 'rejected') {
+      this.clearInviteToken()
+    }
     if (profile.status === 'pending') {
       this.setData({
         state: 'pending',
@@ -168,6 +296,93 @@ Page({
 
   retry() {
     void this.loadStatus()
+  },
+
+  clearInviteToken() {
+    clearPendingInvite()
+    if (
+      this.data.inviteToken !== '' ||
+      this.data.inviteSource !== '' ||
+      this.data.inviteConfirmed ||
+      this.data.inviteSourceLoading
+    ) {
+      this.setData({
+        inviteToken: '',
+        inviteSource: '',
+        inviteSourceLoading: false,
+        inviteConfirmed: false,
+      })
+    }
+  },
+
+  async resolveInviteSource(token: string) {
+    this.setData({ inviteSource: '正在确认邀请来源…', inviteSourceLoading: true })
+    try {
+      const resolution = await resolveInvite(token)
+      if (this.data.inviteToken !== token) return
+      const name =
+        typeof resolution.salesperson_name === 'string' ? resolution.salesperson_name.trim() : ''
+      this.setData({
+        inviteSource: name === '' ? '来自业务员的邀请' : `来自业务员「${name}」的邀请`,
+        inviteSourceLoading: false,
+      })
+    } catch (error) {
+      if (this.data.inviteToken !== token) return
+      if (isApiError(error) && error.status === 404) {
+        // 邀请不存在/已停用/已过期：清理暂存，按普通申请继续。
+        this.clearInviteToken()
+        return
+      }
+      // 网络/其他失败：保留 token 并用中性文案，用户可确认或取消。
+      this.setData({ inviteSource: '来自业务员的邀请', inviteSourceLoading: false })
+    }
+  },
+
+  onToggleInviteConfirm() {
+    if (this.data.inviteToken === '') return
+    this.setData({ inviteConfirmed: !this.data.inviteConfirmed })
+  },
+
+  onCancelInvite() {
+    if (this.data.inviteToken === '') return
+    this.clearInviteToken()
+    wx.showToast({ title: '已取消邀请归因', icon: 'none' })
+  },
+
+  onLoginPhoneInput(event: InputEvent) {
+    this.setData({ loginPhone: event.detail.value, loginError: '' })
+  },
+
+  /** 页内登录：登录后留在注册页并继续查询档案/提交申请，不再用 switchTab 销毁本页。 */
+  async onLoginSubmit() {
+    if (this.data.loggingIn) return
+    const phone = this.data.loginPhone.trim()
+    if (!/^\d{6,20}$/.test(phone)) {
+      wx.showToast({ title: '请输入正确的手机号', icon: 'none' })
+      return
+    }
+    this.setData({ loggingIn: true, loginError: '', requestId: '' })
+    try {
+      const result = await miniLogin(phone)
+      if (!isDevMockSession()) {
+        clearDevMockToken()
+        setToken(result.token)
+      }
+      clearActingScope()
+      // 入口上下文从 guest 绑定到新登录账号，邀请 token 继续保留给本人注册。
+      if (this.data.inviteToken !== '') {
+        writePendingInvite(this.data.inviteToken)
+      }
+      this.setData({ loggingIn: false, loginPhone: '' })
+      await this.loadStatus()
+    } catch (error) {
+      const view = describeError(error)
+      this.setData({
+        loggingIn: false,
+        loginError: view.message,
+        requestId: view.request_id,
+      })
+    }
   },
 
   onFieldInput(event: InputEvent & { currentTarget: { dataset: { field?: string } } }) {
@@ -234,12 +449,16 @@ Page({
     }
     this.setData({ submitting: true, fieldErrors: {}, errorMessage: '', requestId: '' })
     try {
+      const inviteToken = this.data.inviteToken.trim()
+      const useInvite = inviteToken !== '' && this.data.inviteConfirmed
       const result = await submitCustomerApplication({
         company_name: form.company_name.trim(),
         store_short_name: form.store_short_name.trim(),
         contact_name: form.contact_name.trim(),
         phone: form.phone.trim(),
+        ...(useInvite ? { invite_token: inviteToken } : {}),
       })
+      this.clearInviteToken()
       const previous = this.data.profile
       const profile: CustomerProfile =
         previous === null
@@ -273,10 +492,6 @@ Page({
       next.requestId = view.request_id
       this.setData(next)
     }
-  },
-
-  goLogin() {
-    wx.switchTab({ url: '/pages/index/index' })
   },
 
   goProfile() {

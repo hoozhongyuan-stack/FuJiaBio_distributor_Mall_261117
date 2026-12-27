@@ -1,4 +1,17 @@
 <view class="page-plain {{reduceMotion ? 'reduce-motion' : ''}}">
+  <!-- 邀请来源与显式确认（仅登录/可申请态展示） -->
+  <view class="card invite-source-card" wx:if="{{inviteToken && (state === 'login' || state === 'form')}}">
+    <view class="card-title">邀请来源</view>
+    <view class="invite-source-text">{{inviteSource || '正在确认邀请来源…'}}</view>
+    <view class="check-row" bindtap="onToggleInviteConfirm">
+      <view class="check-box {{inviteConfirmed ? 'check-box--active' : ''}}">
+        <text wx:if="{{inviteConfirmed}}">✓</text>
+      </view>
+      <view class="agree-text">我确认通过该邀请注册，提交后由邀请业务员跟进</view>
+    </view>
+    <view class="invite-cancel" bindtap="onCancelInvite">不通过邀请注册</view>
+  </view>
+
   <!-- 查询审核状态中：表单页不用骨架，只给轻量加载态 -->
   <view class="card state-loading" wx:if="{{state === 'checking'}}">正在查询审核状态…</view>
 
@@ -11,12 +24,28 @@
     <view class="empty__link" wx:if="{{requestId}}" bindtap="copyRequestId">复制 request_id：{{requestId}}</view>
   </view>
 
-  <!-- 未登录：去登录 -->
-  <view class="empty" wx:elif="{{state === 'login'}}">
-    <image class="empty__icon" src="/assets/empty/empty-login@3x.png" mode="aspectFit" />
-    <view class="empty__title">登录后申请采购资格</view>
-    <view class="empty__desc">采购价与库存仅对已审核客户开放，浏览商品不受影响</view>
-    <view class="empty__action" bindtap="goLogin">去登录</view>
+  <!-- 未登录：页内登录并继续申请（不销毁注册页） -->
+  <view class="card" wx:elif="{{state === 'login'}}">
+    <view class="state-title">登录后申请采购资格</view>
+    <view class="muted state-desc">采购价与库存仅对已审核客户开放，登录后留在本页继续申请</view>
+    <view class="field">
+      <view class="field-label">手机号码</view>
+      <input
+        class="input field-control"
+        type="number"
+        maxlength="20"
+        placeholder="请输入手机号"
+        value="{{loginPhone}}"
+        bindinput="onLoginPhoneInput"
+      />
+    </view>
+    <view class="error-box" wx:if="{{loginError}}">
+      <view>{{loginError}}</view>
+      <view class="error-actions" wx:if="{{requestId}}" bindtap="copyRequestId">复制 request_id：{{requestId}}</view>
+    </view>
+    <view class="btn btn-primary state-btn {{loggingIn ? 'btn-disabled' : ''}}" bindtap="onLoginSubmit">
+      {{loggingIn ? '登录中…' : '登录并继续申请'}}
+    </view>
   </view>
 
   <!-- 非客户身份 403 -->

@@ -47,6 +47,11 @@
   margin-top: 20rpx;
 }
 
+.invite-share-hint {
+  margin-top: 16rpx;
+  line-height: var(--font-body-line-height);
+}
+
 .regenerate-btn {
   width: 100%;
   margin-top: 16rpx;

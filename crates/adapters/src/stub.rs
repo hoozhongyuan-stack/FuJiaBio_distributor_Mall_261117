@@ -13,17 +13,18 @@ use serde_json::Value;
 use b2b_modules::{
     AcceptedReturnItem, AddressInput, AdminOrderFilter, AfterSaleAdminFilter,
     AfterSaleCustomerFilter, AfterSaleReceiveUpdate, AfterSaleRecord, AfterSaleRepository,
-    AfterSaleRestockLine, AuditEntry, AuditRepository, CancellationRecord, CancellationRepository,
-    CartRepository, CartSnapshot, CashCollectionFilter, CashCollectionList, CashCollectionRecord,
-    CashCollectionRepository, CatalogRepository, CategoryNode, ConsumedOutboundLine,
-    CourierAdminView, CourierFeeRecord, CourierIdentityBinding, CourierRecord, CourierRepository,
-    CreatedSaleOutbound, CustomerAddress, CustomerApplicationInput, CustomerFilter, CustomerLevel,
-    CustomerLevelInput, CustomerProfile, CustomerProfileUpdate, CustomerRepository, CustomerStatus,
-    DeliveryNoteRecord, DeliveryNoteRepository, DeliveryNoteSnapshot, DeliveryTaskFilter,
-    DeliveryTaskHeader, DeliveryTaskRecord, DeliveryTaskRepository, DocumentSequenceRepository,
-    FinanceFile, FinanceTaskScope, FollowUpInput, FollowUpRecord, IdempotencyOutcome,
-    IdempotencyRepository, IdentityProfile, IdentityStatus, ImportBatchView, ImportKind,
-    ImportRepository, ImportRowView, IncomingTransferRecord, InviteResolution, NewAfterSale,
+    AfterSaleRestockLine, ApplicationSubmitOutcome, AuditEntry, AuditRepository,
+    CancellationRecord, CancellationRepository, CartRepository, CartSnapshot, CashCollectionFilter,
+    CashCollectionList, CashCollectionRecord, CashCollectionRepository, CatalogRepository,
+    CategoryNode, ConsumedOutboundLine, CourierAdminView, CourierFeeRecord, CourierIdentityBinding,
+    CourierRecord, CourierRepository, CreatedSaleOutbound, CustomerAddress,
+    CustomerApplicationInput, CustomerFilter, CustomerLevel, CustomerLevelInput, CustomerProfile,
+    CustomerProfileUpdate, CustomerRepository, CustomerStatus, DeliveryNoteRecord,
+    DeliveryNoteRepository, DeliveryNoteSnapshot, DeliveryTaskFilter, DeliveryTaskHeader,
+    DeliveryTaskRecord, DeliveryTaskRepository, DocumentSequenceRepository, FinanceFile,
+    FinanceTaskScope, FollowUpInput, FollowUpRecord, IdempotencyOutcome, IdempotencyRepository,
+    IdentityProfile, IdentityStatus, ImportBatchView, ImportKind, ImportRepository, ImportRowView,
+    IncomingTransferRecord, InviteAttributionCandidate, InviteResolution, NewAfterSale,
     NewCancellation, NewCancellationInbound, NewDeliveryNote, NewNotification, NewOutboxEvent,
     NewPayment, NewPendingRefund, NewRefundNotification, NewRefundRecord, NewRejectedInbound,
     NewSaleOutbound, NewSession, NewShortageInbound, NewSignRecord, NotificationDraft,
@@ -2453,8 +2454,46 @@ impl CustomerRepository for StubRepositories {
         _tx: &'a mut dyn TransactionHandle,
         _identity_id: IdentityId,
         _input: &'a CustomerApplicationInput,
-    ) -> BoxFuture<'a, Result<(CustomerId, CustomerStatus), AppError>> {
+    ) -> BoxFuture<'a, Result<ApplicationSubmitOutcome, AppError>> {
         Box::pin(async { Err(AppError::NotImplemented("customer::submit_application")) })
+    }
+
+    fn assign_owner_for_application<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _customer_id: CustomerId,
+        _expected_owner: Option<IdentityId>,
+        _salesperson_id: IdentityId,
+        _reason: &'a str,
+        _actor_user_id: Option<UserId>,
+    ) -> BoxFuture<'a, Result<bool, AppError>> {
+        Box::pin(async {
+            Err(AppError::NotImplemented(
+                "customer::assign_owner_for_application",
+            ))
+        })
+    }
+
+    fn find_active_invite_by_token<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _token: &'a str,
+    ) -> BoxFuture<'a, Result<Option<InviteAttributionCandidate>, AppError>> {
+        Box::pin(async {
+            Err(AppError::NotImplemented(
+                "customer::find_active_invite_by_token",
+            ))
+        })
+    }
+
+    fn record_invite_hit<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _invite_id: i64,
+        _user_id: Option<UserId>,
+        _customer_id: CustomerId,
+    ) -> BoxFuture<'a, Result<(), AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("customer::record_invite_hit")) })
     }
 
     fn review<'a>(

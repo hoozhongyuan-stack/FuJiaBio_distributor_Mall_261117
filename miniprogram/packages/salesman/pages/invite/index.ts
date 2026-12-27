@@ -110,6 +110,39 @@ Page({
 
   onShow() {
     this.setData({ reduceMotion: getReduceMotion() })
+    this.syncShareMenu()
+  },
+
+  /** 仅 token 就绪（加载成功且无错误/403/超时）时开放转发菜单，否则隐藏。 */
+  syncShareMenu() {
+    const ready =
+      this.data.loaded &&
+      !this.data.loading &&
+      !this.data.forbidden &&
+      !this.data.timedOut &&
+      this.data.errorMessage === '' &&
+      this.data.tokenText !== ''
+    if (ready) {
+      if (typeof wx.showShareMenu === 'function') {
+        wx.showShareMenu({ withShareTicket: false, menus: ['shareAppMessage'] })
+      }
+      return
+    }
+    if (typeof wx.hideShareMenu === 'function') {
+      wx.hideShareMenu()
+    }
+  },
+
+  /** 分享给客户：仅 token 就绪时携带 invite token 落到注册页。 */
+  onShareAppMessage() {
+    const token = this.data.tokenText
+    return {
+      title: '邀请您申请采购资格',
+      path:
+        token === ''
+          ? '/pages/index/index'
+          : `/pages/register/index?invite_token=${encodeURIComponent(token)}`,
+    }
   },
 
   onPullDownRefresh() {
@@ -122,6 +155,7 @@ Page({
       this as unknown as SkeletonHostPage,
       () => {
         this.setData({ loading: false, timedOut: true })
+        this.syncShareMenu()
       },
       () => {
         if (this.data.errorMessage === '' && !this.data.timedOut && !this.data.forbidden) {
@@ -129,6 +163,7 @@ Page({
         } else {
           this.setData({ loading: false })
         }
+        this.syncShareMenu()
       },
     )
     if (showSkeleton) {
@@ -147,6 +182,7 @@ Page({
       errorKind: '',
       cacheHit: null,
     })
+    this.syncShareMenu()
 
     // 下拉刷新优先复用未过期的有效 token：命中则不发创建请求，避免重复落库。
     // 冷启动（showSkeleton）命中缓存时必须 gate.cancel()，否则骨架 8s 定时器悬挂、
@@ -161,6 +197,7 @@ Page({
           loaded: true,
           cacheHit: true,
         })
+        this.syncShareMenu()
         return
       }
     }
@@ -178,6 +215,7 @@ Page({
       } else {
         this.setData({ ...patch, loading: false, loaded: true })
       }
+      this.syncShareMenu()
     } catch (error) {
       if (showSkeleton && gate.isTimedOut()) return
       if (isApiError(error) && error.status === 403) {
@@ -188,6 +226,7 @@ Page({
           loaded: false,
           skeletonState: showSkeleton ? 'done' : this.data.skeletonState,
         })
+        this.syncShareMenu()
         return
       }
       const view = describeError(error)
@@ -211,6 +250,7 @@ Page({
           requestId: view.request_id,
         })
       }
+      this.syncShareMenu()
     }
   },
 

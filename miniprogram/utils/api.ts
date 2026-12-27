@@ -642,11 +642,25 @@ export interface CustomerApplicationInput {
   group_name?: string
   contact_name: string
   phone: string
+  /** 业务员邀请 token（分享路径带入）；有效时后端落邀请归因。 */
+  invite_token?: string
 }
 
 /** 我的客户档案（未提交申请时后端返回 404）。 */
 export function fetchCustomerProfile(): Promise<CustomerProfile> {
   return get<CustomerProfile>('/customers/me')
+}
+
+export interface InviteResolution {
+  salesperson_id: number
+  salesperson_name: string | null
+  ownership_changed: boolean
+  current_owner_id: number | null
+}
+
+/** 匿名解析邀请来源（只记录来源命中，不改归属）；邀请无效/过期/停用返回 404。 */
+export function resolveInvite(token: string): Promise<InviteResolution> {
+  return post<InviteResolution>(`/invites/${encodeURIComponent(token)}/resolve`)
 }
 
 /** 提交/重新提交注册资料（驳回后重提回到 pending，不新建档案）。 */
@@ -663,6 +677,10 @@ export function submitCustomerApplication(
   }
   if (input.group_name !== undefined && input.group_name !== '') {
     payload.group_name = input.group_name
+  }
+  const inviteToken = input.invite_token === undefined ? '' : input.invite_token.trim()
+  if (inviteToken !== '') {
+    payload.invite_token = inviteToken
   }
   return post<{ customer_id: number; status: string }>('/customers/applications', payload)
 }

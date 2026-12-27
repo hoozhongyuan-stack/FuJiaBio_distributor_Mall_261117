@@ -56,10 +56,13 @@ impl CustomerAdminWorkflow {
     ) -> Result<ApplicationOutcome, AppError> {
         let mut tx = self.uow.begin().await?;
         let result = async {
-            let (customer_id, status) = self
+            let submitted = self
                 .customer
                 .submit_application(&mut *tx, identity_id, input)
                 .await?;
+            let customer_id = submitted.customer_id;
+            let status = submitted.status;
+            let attribution = submitted.invite_attribution;
 
             let mut entry = AuditEntry::ok(
                 "customer.application.submit",
@@ -72,6 +75,12 @@ impl CustomerAdminWorkflow {
                 "company_name": input.company_name,
                 "group_name": input.group_name,
                 "status": status.as_str(),
+                "invite_attribution": {
+                    "invite_id": attribution.invite_id,
+                    "from_salesperson_id": attribution.from_salesperson_id.map(IdentityId::get),
+                    "to_salesperson_id": attribution.to_salesperson_id.map(IdentityId::get),
+                    "result": attribution.result,
+                },
             }));
             entry.request_id = request_id.map(str::to_owned);
             self.platform.append_audit(&mut *tx, &entry).await?;
@@ -108,29 +117,22 @@ impl CustomerAdminWorkflow {
             entry.actor_user_id = actor.user_id;
             entry.actor_identity = actor.identity.clone();
             entry.before_data = Some(profile_snapshot(&outcome.before));
-            entry.after_data = Some(json!({
-                "status": outcome.status.as_str(),
-                "payment_methods": match decision {
-                    ReviewDecision::Approve { payment, .. } => payment.methods(),
-                    ReviewDecision::Reject { .. } => Vec::<&'static str>::new(),
-                },
-                "level_id": match decision {
-                    ReviewDecision::Approve { level_id, .. } => Some(level_id.get()),
-                    ReviewDecision::Reject { .. } => None,
-                },
-                "salesperson_id": match decision {
-                    ReviewDecision::Approve { salesperson_id, .. } => {
-                        salesperson_id.map(IdentityId::get)
-                    }
-                    ReviewDecision::Reject { .. } => None,
-                },
-                "reject_reason": match decision {
-                    ReviewDecision::Reject { reason } => Some(reason.trim()),
-                    ReviewDecision::Approve { .. } => None,
-                },
-                "reviewed_by": outcome.reviewed_by.map(|id| id.get()),
-                "reviewed_at": outcome.reviewed_at.map(|at| at.to_rfc3339()),
-            }));
+            let mut after_data = profile_snapshot(&outcome.after);
+            if let Some(object) = after_data.as_object_mut() {
+                object.insert(
+                    "reject_reason".to_owned(),
+                    json!(outcome.after.reject_reason),
+                );
+                object.insert(
+                    "reviewed_by".to_owned(),
+                    json!(outcome.reviewed_by.map(|id| id.get())),
+                );
+                object.insert(
+                    "reviewed_at".to_owned(),
+                    json!(outcome.reviewed_at.map(|at| at.to_rfc3339())),
+                );
+            }
+            entry.after_data = Some(after_data);
             entry.result = AuditResult::Ok;
             entry.request_id = request_id.map(str::to_owned);
             self.platform.append_audit(&mut *tx, &entry).await?;

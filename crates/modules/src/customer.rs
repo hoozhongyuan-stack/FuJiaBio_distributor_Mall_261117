@@ -202,13 +202,29 @@ pub struct CustomerProfileUpdate {
 }
 
 /// 客户注册/重新申请入参。
-#[derive(Debug, Clone)]
+///
+/// L9：`invite_token` 是邀请凭据，不得经 `Debug` 外泄，因此不 derive `Debug`。
+#[derive(Clone)]
 pub struct CustomerApplicationInput {
     pub company_name: String,
     pub store_short_name: String,
     pub group_name: String,
     pub contact_name: String,
     pub phone: String,
+    pub invite_token: Option<String>,
+}
+
+impl std::fmt::Debug for CustomerApplicationInput {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CustomerApplicationInput")
+            .field("company_name", &self.company_name)
+            .field("store_short_name", &self.store_short_name)
+            .field("group_name", &self.group_name)
+            .field("contact_name", &self.contact_name)
+            .field("phone", &self.phone)
+            .field("invite_token", &"<redacted>")
+            .finish()
+    }
 }
 
 /// 审核结论。
@@ -231,9 +247,47 @@ pub struct ReviewOutcome {
     pub status: CustomerStatus,
     pub ownership_changed: bool,
     pub before: CustomerProfile,
+    /// 审核更新后的实际档案快照（审计 `after_data` 必须取它，避免与库不一致）。
+    pub after: CustomerProfile,
     pub reviewed_by: Option<UserId>,
     pub reviewed_by_name: Option<String>,
     pub reviewed_at: Option<DateTime<Utc>>,
+}
+
+/// 注册申请提交结果（含提交前状态与业务员归属，供归因门禁判断）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ApplicationSubmitOutcome {
+    pub customer_id: CustomerId,
+    pub status: CustomerStatus,
+    pub previous_status: Option<CustomerStatus>,
+    pub previous_salesperson_id: Option<IdentityId>,
+}
+
+/// 注册申请邀请归因结果（供审计；不包含明文 token）。
+///
+/// `result` 取值：`no_token` / `state_not_eligible` / `invalid_token` /
+/// `inactive_salesperson` / `attributed` / `reassigned` / `kept_existing`。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InviteAttributionOutcome {
+    pub invite_id: Option<i64>,
+    pub from_salesperson_id: Option<IdentityId>,
+    pub to_salesperson_id: Option<IdentityId>,
+    pub result: &'static str,
+}
+
+/// 注册申请结果（申请档案 + 邀请归因审计信息）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CustomerApplicationResult {
+    pub customer_id: CustomerId,
+    pub status: CustomerStatus,
+    pub invite_attribution: InviteAttributionOutcome,
+}
+
+/// 归因用的有效邀请候选（不含 token）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InviteAttributionCandidate {
+    pub invite_id: i64,
+    pub salesperson_id: IdentityId,
 }
 
 /// 归属变更记录（只追加）。
@@ -311,6 +365,8 @@ impl SalespersonInvite {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InviteResolution {
     pub salesperson_id: IdentityId,
+    /// 业务员档案姓名；未建档或姓名为空时为 `None`（前端用中性文案）。
+    pub salesperson_name: Option<String>,
     pub ownership_changed: bool,
     pub current_owner_id: Option<IdentityId>,
 }
@@ -463,12 +519,44 @@ pub trait CustomerRepository: Send + Sync + std::fmt::Debug {
     ) -> BoxFuture<'a, Result<Option<IdentityProfile>, AppError>>;
 
     /// 首次申请建立档案；驳回后重新申请把状态改回 `pending`（同一账号只有一份有效申请）。
+    ///
+    /// 返回提交后档案与提交前状态/归属，供门面判断是否允许写入邀请归因。
     fn submit_application<'a>(
         &'a self,
         tx: &'a mut dyn TransactionHandle,
         identity_id: IdentityId,
         input: &'a CustomerApplicationInput,
-    ) -> BoxFuture<'a, Result<(CustomerId, CustomerStatus), AppError>>;
+    ) -> BoxFuture<'a, Result<ApplicationSubmitOutcome, AppError>>;
+
+    /// 注册归因：按期望原归属条件更新业务员归属，并追加归属变更记录。
+    ///
+    /// 仅用于新建申请或驳回重提（覆盖旧归属）；返回 `true` 表示实际写入变更。
+    #[allow(clippy::too_many_arguments)]
+    fn assign_owner_for_application<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        customer_id: CustomerId,
+        expected_owner: Option<IdentityId>,
+        salesperson_id: IdentityId,
+        reason: &'a str,
+        actor_user_id: Option<UserId>,
+    ) -> BoxFuture<'a, Result<bool, AppError>>;
+
+    /// 按 token 查找有效邀请（active 且未过期），不写命中、不改归属。
+    fn find_active_invite_by_token<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        token: &'a str,
+    ) -> BoxFuture<'a, Result<Option<InviteAttributionCandidate>, AppError>>;
+
+    /// 记录注册申请邀请命中（不写归属）。
+    fn record_invite_hit<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        invite_id: i64,
+        user_id: Option<UserId>,
+        customer_id: CustomerId,
+    ) -> BoxFuture<'a, Result<(), AppError>>;
 
     /// 审核：条件更新（只允许从 `pending` 迁移），受影响行数为 0 时返回当前状态。
     fn review<'a>(
@@ -773,14 +861,106 @@ impl CustomerFacade {
     }
 
     /// 注册/重新申请：公司名、联系人、手机号必填，分组名可空。
+    ///
+    /// 邀请归因门禁：
+    /// - 仅新建申请（无既有档案）与 `rejected` 驳回重提允许写归属；`pending`/`approved`/`disabled` 忽略 token；
+    /// - 邀请必须 active 且未过期，归属业务员身份必须 `kind=salesperson` 且 `status=active`，否则忽略 token；
+    /// - 有效归因先记录命中，再按期望原归属写入（驳回重提可覆盖旧业务员并留归属变更记录）。
+    ///
+    /// token 无效/过期/停用/业务员停用均不阻断注册。
     pub async fn submit_application(
         &self,
         tx: &mut dyn TransactionHandle,
         identity_id: IdentityId,
         input: &CustomerApplicationInput,
-    ) -> Result<(CustomerId, CustomerStatus), AppError> {
+    ) -> Result<CustomerApplicationResult, AppError> {
         validate_application(input)?;
-        self.repo.submit_application(tx, identity_id, input).await
+        let invite_token = input
+            .invite_token
+            .as_deref()
+            .map(str::trim)
+            .filter(|token| !token.is_empty());
+        let submitted = self.repo.submit_application(tx, identity_id, input).await?;
+        let previous_owner = submitted.previous_salesperson_id;
+        let mut attribution = InviteAttributionOutcome {
+            invite_id: None,
+            from_salesperson_id: previous_owner,
+            to_salesperson_id: previous_owner,
+            result: "no_token",
+        };
+        if let Some(token) = invite_token {
+            let eligible = matches!(
+                submitted.previous_status,
+                None | Some(CustomerStatus::Rejected)
+            );
+            if !eligible {
+                attribution.result = "state_not_eligible";
+            } else {
+                match self.repo.find_active_invite_by_token(tx, token).await? {
+                    None => {
+                        attribution.result = "invalid_token";
+                    }
+                    Some(candidate) => {
+                        attribution.invite_id = Some(candidate.invite_id);
+                        let owner = self
+                            .repo
+                            .identity_profile(tx, candidate.salesperson_id)
+                            .await?;
+                        let active = owner.as_ref().is_some_and(|profile| {
+                            profile.kind == "salesperson" && profile.status == "active"
+                        });
+                        if !active {
+                            attribution.result = "inactive_salesperson";
+                        } else {
+                            let user_id = self
+                                .repo
+                                .identity_profile(tx, identity_id)
+                                .await?
+                                .map(|profile| profile.user_id);
+                            self.repo
+                                .record_invite_hit(
+                                    tx,
+                                    candidate.invite_id,
+                                    user_id,
+                                    submitted.customer_id,
+                                )
+                                .await?;
+                            if previous_owner == Some(candidate.salesperson_id) {
+                                attribution.result = "kept_existing";
+                            } else {
+                                let changed = self
+                                    .repo
+                                    .assign_owner_for_application(
+                                        tx,
+                                        submitted.customer_id,
+                                        previous_owner,
+                                        candidate.salesperson_id,
+                                        "注册申请邀请归因",
+                                        user_id,
+                                    )
+                                    .await?;
+                                if !changed {
+                                    return Err(AppError::Internal(
+                                        "邀请归因写入失败：客户归属已变化".to_owned(),
+                                    ));
+                                }
+                                attribution.to_salesperson_id = Some(candidate.salesperson_id);
+                                attribution.result = if previous_owner.is_none() {
+                                    "attributed"
+                                } else {
+                                    "reassigned"
+                                };
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Ok(CustomerApplicationResult {
+            customer_id: submitted.customer_id,
+            status: submitted.status,
+            invite_attribution: attribution,
+        })
     }
 
     pub async fn review(
@@ -870,14 +1050,18 @@ impl CustomerFacade {
                     }
                     ReviewDecision::Reject { .. } => false,
                 };
+                let reviewed_by = profile.reviewed_by;
+                let reviewed_by_name = profile.reviewed_by_name.clone();
+                let reviewed_at = profile.reviewed_at;
                 Ok(ReviewOutcome {
                     customer_id,
                     status: profile.status,
                     ownership_changed,
                     before,
-                    reviewed_by: profile.reviewed_by,
-                    reviewed_by_name: profile.reviewed_by_name,
-                    reviewed_at: profile.reviewed_at,
+                    after: profile,
+                    reviewed_by,
+                    reviewed_by_name,
+                    reviewed_at,
                 })
             }
             Err(current) => Err(AppError::StateConflict {
@@ -1396,6 +1580,15 @@ fn validate_application(input: &CustomerApplicationInput) -> Result<(), AppError
             "phone",
             format!("手机号必须是 6 到 {MAX_PHONE_CHARS} 位数字"),
         ));
+    }
+    if let Some(token) = input.invite_token.as_deref() {
+        let token = token.trim();
+        if token.chars().count() > 128 {
+            errors.push(b2b_core::FieldError::new(
+                "invite_token",
+                "邀请 token 不能超过 128 字符",
+            ));
+        }
     }
     if errors.is_empty() {
         Ok(())
