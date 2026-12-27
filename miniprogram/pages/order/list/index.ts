@@ -19,7 +19,7 @@ import {
 } from '../../../utils/format'
 import { fenTextOrDash } from '../../../utils/money'
 import { getReduceMotion } from '../../../utils/reduceMotion'
-import { describeError } from '../../../utils/request'
+import { describeError, isApiError } from '../../../utils/request'
 import { skeletonGateFor, SkeletonHostPage } from '../../../utils/skeleton'
 
 const PAGE_SIZE = 10
@@ -53,6 +53,7 @@ type ListData = {
   items: OrderRowView[]
   loading: boolean
   errorMessage: string
+  errorKind: string
   requestId: string
   emptyText: string
   filteredEmpty: boolean
@@ -118,6 +119,7 @@ Page({
     items: [],
     loading: false,
     errorMessage: '',
+    errorKind: '',
     requestId: '',
     emptyText: '还没有订单',
     filteredEmpty: false,
@@ -173,6 +175,7 @@ Page({
       emptyText: emptyTextFor(tab.key, tab.label),
       filteredEmpty: false,
       errorMessage: '',
+      errorKind: '',
       requestId: '',
     })
     if (state === undefined || !state.loaded) {
@@ -213,6 +216,7 @@ Page({
       hasActiveFilters,
       filteredEmpty: false,
       errorMessage: '',
+      errorKind: '',
       requestId: '',
       loading: false,
       emptyText: emptyTextFor(tab.key, tab.label),
@@ -255,6 +259,7 @@ Page({
       timedOut: false,
       skeletonSlow: false,
       errorMessage: '',
+      errorKind: '',
       requestId: '',
       hasActiveFilters,
     })
@@ -297,11 +302,29 @@ Page({
     } catch (error) {
       if (gate.isTimedOut()) return
       const view = describeError(error)
+      const errorKind =
+        isApiError(error) && error.status === 403
+          ? 'forbidden'
+          : isApiError(error) && error.status === 404
+            ? 'notFound'
+            : 'failed'
+      const message = errorKind === 'failed' ? view.message : ''
       if (showSkeleton) {
-        this.setData({ errorMessage: view.message, requestId: view.request_id })
+        this.setData({
+          errorMessage: message,
+          errorKind,
+          requestId: view.request_id,
+          items: [],
+          finished: false,
+        })
         gate.finish()
       } else {
-        this.setData({ loading: false, errorMessage: view.message, requestId: view.request_id })
+        this.setData({
+          loading: false,
+          errorMessage: message,
+          errorKind,
+          requestId: view.request_id,
+        })
       }
     }
   },
@@ -323,5 +346,15 @@ Page({
 
   goIndex() {
     wx.switchTab({ url: '/pages/index/index' })
+  },
+
+  /** 403/404 专用态返回：优先回上一页，无页面栈时兜底回首页。 */
+  goBack() {
+    wx.navigateBack({
+      delta: 1,
+      fail: () => {
+        wx.reLaunch({ url: '/pages/index/index' })
+      },
+    })
   },
 })

@@ -52,11 +52,50 @@ const FIELD_LABELS: Record<string, string> = {
   status: '状态',
   customer_id: '客户',
   salesperson_id: '业务员',
+  invite_token: '邀请信息',
 }
 
 export function fieldLabel(field: string): string {
   const label = FIELD_LABELS[field]
   return label === undefined ? field : label
+}
+
+/** 客户选择页回传结果（拜访/跟进等业务员表单共用）。 */
+export interface CustomerPickerSelection {
+  customer_id: number
+  company_name: string
+  contact_name: string
+  phone: string
+}
+
+const CUSTOMER_PICKER_SELECTION_KEY = 'b2b_customer_picker_selection'
+
+export function writeCustomerPickerSelection(selection: CustomerPickerSelection): void {
+  try {
+    wx.setStorageSync(CUSTOMER_PICKER_SELECTION_KEY, selection)
+  } catch {
+    // 本地缓存不可用时忽略
+  }
+}
+
+/** 读取并消费最近一次客户选择结果（读后即清，避免下一次进入误用旧选择）。 */
+export function takeCustomerPickerSelection(): CustomerPickerSelection | null {
+  try {
+    const stored = wx.getStorageSync(CUSTOMER_PICKER_SELECTION_KEY)
+    wx.removeStorageSync(CUSTOMER_PICKER_SELECTION_KEY)
+    if (stored === null || typeof stored !== 'object') return null
+    const record = stored as Record<string, unknown>
+    const customerId = record.customer_id
+    if (typeof customerId !== 'number' || customerId <= 0) return null
+    return {
+      customer_id: customerId,
+      company_name: typeof record.company_name === 'string' ? record.company_name : '',
+      contact_name: typeof record.contact_name === 'string' ? record.contact_name : '',
+      phone: typeof record.phone === 'string' ? record.phone : '',
+    }
+  } catch {
+    return null
+  }
 }
 
 export interface ApplicationFormInput {

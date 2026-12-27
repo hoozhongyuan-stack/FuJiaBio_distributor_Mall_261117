@@ -33,21 +33,24 @@
   <block wx:else>
     <view class="card">
       <view class="card-title">跟进客户</view>
-      <block wx:if="{{customers.length > 0}}">
-        <picker
-          mode="selector"
-          range="{{customers}}"
-          range-key="label"
-          value="{{customerIndex}}"
-          bindchange="onCustomerChange"
-        >
-          <view class="picker-row">
-            <view class="picker-value">{{selectedLabel}} ›</view>
-          </view>
-        </picker>
+      <block wx:if="{{selectedCustomerId > 0}}">
+        <view class="picker-row" bindtap="goCustomerPicker">
+          <view class="picker-value">{{selectedLabel}} ›</view>
+        </view>
         <view class="muted customer-meta">{{selectedContact}}</view>
       </block>
-      <view class="muted customer-meta" wx:else>名下还没有客户，联系管理员分配后可记录跟进</view>
+      <block wx:elif="{{customerError}}">
+        <view class="error-box">
+          <view>{{customerError}}</view>
+        </view>
+        <view class="btn btn-plain btn-small customer-error-action" bindtap="goCustomerPicker">重新选择客户</view>
+      </block>
+      <block wx:else>
+        <view class="picker-row" bindtap="goCustomerPicker">
+          <view class="picker-value">请选择客户 ›</view>
+        </view>
+        <view class="muted customer-meta">从名下客户中选择跟进对象</view>
+      </block>
     </view>
 
     <view class="card">

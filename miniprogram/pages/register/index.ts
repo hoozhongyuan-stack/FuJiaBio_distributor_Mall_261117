@@ -21,6 +21,7 @@ import {
 import {
   ApplicationFormInput,
   FieldIssue,
+  fieldLabel,
   validateApplicationForm,
 } from '../../utils/customer'
 import { isDevMockSession } from '../../utils/devMock'
@@ -45,6 +46,16 @@ type RegisterState = 'checking' | 'form' | 'pending' | 'disabled' | 'approved' |
  * 退出登录/切换账号/非客户 403/不可重提状态/取消邀请时清除。
  */
 const PENDING_INVITE_STORAGE_KEY = 'b2b_pending_invite'
+const MAX_INVITE_TOKEN_LENGTH = 128
+const INVITE_TOKEN_TOO_LONG = '邀请信息超过 128 个字符，无法使用，请清除后继续'
+
+function inviteTokenLength(token: string): number {
+  return Array.from(token).length
+}
+
+function isInviteTokenTooLong(token: string): boolean {
+  return inviteTokenLength(token) > MAX_INVITE_TOKEN_LENGTH
+}
 
 interface PendingInviteRecord {
   token: string
@@ -89,7 +100,7 @@ function readPendingInvite(): string {
     if (stored === null || typeof stored !== 'object') return ''
     const record = stored as Partial<PendingInviteRecord>
     const token = normalizeInviteToken(record.token)
-    if (token === '' || record.context !== sessionInviteContext()) {
+    if (token === '' || record.context !== sessionInviteContext() || isInviteTokenTooLong(token)) {
       clearPendingInvite()
       return ''
     }
@@ -102,7 +113,7 @@ function readPendingInvite(): string {
 
 function writePendingInvite(token: string): void {
   const normalized = normalizeInviteToken(token)
-  if (normalized === '') {
+  if (normalized === '' || isInviteTokenTooLong(normalized)) {
     clearPendingInvite()
     return
   }
@@ -129,6 +140,7 @@ type RegisterData = {
   inviteSource: string
   inviteSourceLoading: boolean
   inviteConfirmed: boolean
+  inviteError: string
   loginPhone: string
   loggingIn: boolean
   loginError: string
@@ -159,6 +171,7 @@ const initialData: RegisterData = {
   inviteSource: '',
   inviteSourceLoading: false,
   inviteConfirmed: false,
+  inviteError: '',
   loginPhone: '',
   loggingIn: false,
   loginError: '',
@@ -188,14 +201,26 @@ Page({
   onLoad(query?: Record<string, string | undefined>) {
     const fromQuery = normalizeInviteToken(query === undefined ? undefined : query.invite_token)
     if (fromQuery !== '') {
-      this.setData({
-        inviteToken: fromQuery,
-        inviteSource: '',
-        inviteSourceLoading: false,
-        inviteConfirmed: false,
-      })
-      writePendingInvite(fromQuery)
-      void this.resolveInviteSource(fromQuery)
+      if (isInviteTokenTooLong(fromQuery)) {
+        this.setData({
+          inviteToken: fromQuery,
+          inviteSource: '',
+          inviteSourceLoading: false,
+          inviteConfirmed: false,
+          inviteError: INVITE_TOKEN_TOO_LONG,
+        })
+        clearPendingInvite()
+      } else {
+        this.setData({
+          inviteToken: fromQuery,
+          inviteSource: '',
+          inviteSourceLoading: false,
+          inviteConfirmed: false,
+          inviteError: '',
+        })
+        writePendingInvite(fromQuery)
+        void this.resolveInviteSource(fromQuery)
+      }
     } else {
       const stored = readPendingInvite()
       if (stored !== '') {
@@ -204,6 +229,7 @@ Page({
           inviteSource: '',
           inviteSourceLoading: false,
           inviteConfirmed: false,
+          inviteError: '',
         })
         void this.resolveInviteSource(stored)
       }
@@ -304,19 +330,38 @@ Page({
       this.data.inviteToken !== '' ||
       this.data.inviteSource !== '' ||
       this.data.inviteConfirmed ||
-      this.data.inviteSourceLoading
+      this.data.inviteSourceLoading ||
+      this.data.inviteError !== ''
     ) {
       this.setData({
         inviteToken: '',
         inviteSource: '',
         inviteSourceLoading: false,
         inviteConfirmed: false,
+        inviteError: '',
       })
     }
   },
 
+  /** 清除无效邀请信息后继续普通申请。 */
+  onClearInviteAndContinue() {
+    this.clearInviteToken()
+    const fieldErrors = { ...this.data.fieldErrors }
+    delete fieldErrors.invite_token
+    this.setData({ fieldErrors, errorMessage: '', requestId: '' })
+    wx.showToast({ title: '已清除邀请信息', icon: 'none' })
+  },
+
   async resolveInviteSource(token: string) {
-    this.setData({ inviteSource: '正在确认邀请来源…', inviteSourceLoading: true })
+    if (isInviteTokenTooLong(token)) {
+      this.setData({
+        inviteSource: '',
+        inviteSourceLoading: false,
+        inviteError: INVITE_TOKEN_TOO_LONG,
+      })
+      return
+    }
+    this.setData({ inviteSource: '正在确认邀请来源…', inviteSourceLoading: true, inviteError: '' })
     try {
       const resolution = await resolveInvite(token)
       if (this.data.inviteToken !== token) return
@@ -447,10 +492,20 @@ Page({
       wx.showToast({ title: issues[0].message, icon: 'none' })
       return
     }
-    this.setData({ submitting: true, fieldErrors: {}, errorMessage: '', requestId: '' })
+    const inviteToken = this.data.inviteToken.trim()
+    const useInvite = inviteToken !== '' && this.data.inviteConfirmed
+    if (inviteToken !== '' && isInviteTokenTooLong(inviteToken)) {
+      this.setData({
+        inviteError: INVITE_TOKEN_TOO_LONG,
+        fieldErrors: { ...this.data.fieldErrors, invite_token: INVITE_TOKEN_TOO_LONG },
+        errorMessage: '',
+        requestId: '',
+      })
+      wx.showToast({ title: INVITE_TOKEN_TOO_LONG, icon: 'none' })
+      return
+    }
+    this.setData({ submitting: true, fieldErrors: {}, errorMessage: '', requestId: '', inviteError: '' })
     try {
-      const inviteToken = this.data.inviteToken.trim()
-      const useInvite = inviteToken !== '' && this.data.inviteConfirmed
       const result = await submitCustomerApplication({
         company_name: form.company_name.trim(),
         store_short_name: form.store_short_name.trim(),
@@ -482,13 +537,23 @@ Page({
       this.applyProfile(profile)
     } catch (error) {
       const next: Record<string, unknown> = { submitting: false }
+      let inviteError = ''
+      let onlyInviteError = false
       if (isApiError(error) && error.details !== undefined) {
         const map: Record<string, string> = {}
-        for (const detail of error.details) map[detail.field] = detail.reason
+        for (const detail of error.details) {
+          map[detail.field] = detail.reason
+          if (detail.field === 'invite_token') {
+            inviteError = `${fieldLabel('invite_token')}：${detail.reason}`
+          }
+        }
         next.fieldErrors = map
+        onlyInviteError =
+          inviteError !== '' && Object.keys(map).every((field) => field === 'invite_token')
       }
+      if (inviteError !== '') next.inviteError = inviteError
       const view = describeError(error)
-      next.errorMessage = view.message
+      next.errorMessage = onlyInviteError ? '' : view.message
       next.requestId = view.request_id
       this.setData(next)
     }
@@ -496,6 +561,10 @@ Page({
 
   goProfile() {
     wx.switchTab({ url: '/pages/profile/index' })
+  },
+
+  goIndex() {
+    wx.switchTab({ url: '/pages/index/index' })
   },
 
   goCategory() {

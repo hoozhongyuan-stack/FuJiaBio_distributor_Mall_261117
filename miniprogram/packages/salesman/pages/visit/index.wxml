@@ -33,22 +33,25 @@
   <block wx:else>
     <view class="card">
       <view class="card-title">拜访客户</view>
-      <block wx:if="{{customers.length > 0}}">
-        <picker
-          mode="selector"
-          range="{{customers}}"
-          range-key="label"
-          value="{{customerIndex}}"
-          bindchange="onCustomerChange"
-        >
-          <view class="picker-row">
-            <view class="picker-value">{{selectedLabel}} ›</view>
-          </view>
-        </picker>
+      <block wx:if="{{selectedCustomerId > 0}}">
+        <view class="picker-row" bindtap="goCustomerPicker">
+          <view class="picker-value">{{selectedLabel}} ›</view>
+        </view>
         <view class="muted customer-line">{{selectedContact}}</view>
         <view class="muted customer-line">客户地址　{{selectedAddress || '未维护客户地址'}}</view>
       </block>
-      <view class="muted customer-line" wx:else>名下还没有客户，联系管理员分配后可拜访打卡</view>
+      <block wx:elif="{{customerError}}">
+        <view class="error-box">
+          <view>{{customerError}}</view>
+        </view>
+        <view class="btn btn-plain btn-small customer-error-action" bindtap="goCustomerPicker">重新选择客户</view>
+      </block>
+      <block wx:else>
+        <view class="picker-row" bindtap="goCustomerPicker">
+          <view class="picker-value">请选择客户 ›</view>
+        </view>
+        <view class="muted customer-line">从名下客户中选择拜访对象</view>
+      </block>
     </view>
 
     <view class="card">

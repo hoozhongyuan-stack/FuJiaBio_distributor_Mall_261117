@@ -86,7 +86,10 @@
   </view>
 
   <block wx:else>
-    <view class="acting" wx:if="{{actingCompany}}">代客下单：{{actingCompany}}</view>
+    <view class="acting" wx:if="{{actingCompany}}">
+      <view class="acting-text">代客下单：{{actingCompany}}</view>
+      <view class="acting-end" bindtap="onEndActing">结束代客</view>
+    </view>
 
     <view class="card">
       <picker mode="selector" range="{{warehouseNames}}" value="{{warehouseIndex}}" bindchange="onWarehouseChange">

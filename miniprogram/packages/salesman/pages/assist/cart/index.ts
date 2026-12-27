@@ -264,4 +264,10 @@ Page({
       },
     })
   },
+
+  /** 结束代客：清理代客范围与客户作用域缓存，回业务员工作台。 */
+  onEndActing() {
+    clearActingScope()
+    wx.reLaunch({ url: '/packages/salesman/pages/home/index' })
+  },
 })

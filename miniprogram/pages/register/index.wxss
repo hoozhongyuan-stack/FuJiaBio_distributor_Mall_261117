@@ -58,6 +58,23 @@
   color: var(--color-text-primary);
 }
 
+.invite-error {
+  margin: 12rpx 0 16rpx;
+  font-size: var(--font-body-size);
+  line-height: var(--font-body-line-height);
+  color: var(--color-text-danger);
+}
+
+.invite-clear {
+  margin-top: 16rpx;
+  min-height: var(--layout-tap-target-min);
+  display: flex;
+  align-items: center;
+  color: var(--color-text-link);
+  font-size: var(--font-secondary-size);
+  line-height: var(--font-secondary-line-height);
+}
+
 .invite-cancel {
   margin-top: 16rpx;
   min-height: var(--layout-tap-target-min);
@@ -66,4 +83,15 @@
   color: var(--color-text-link);
   font-size: var(--font-secondary-size);
   line-height: var(--font-secondary-line-height);
+}
+
+.login-secondary {
+  display: flex;
+  align-items: center;
+  gap: 16rpx;
+  margin-top: 16rpx;
+}
+
+.login-secondary-btn {
+  flex: 1;
 }

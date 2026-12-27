@@ -1188,13 +1188,13 @@ test('跟进记录：客户切换/历史、空内容与超长校验、保存成�
   const created = []
   const historyQueries = []
   const { page } = loadPage('packages/salesman/pages/follow-up/index.ts', {
-    fetchCustomers: async () => ({
-      items: [
-        makeCustomerSummary({ customer_id: 5, company_name: '甲便利店' }),
-        makeCustomerSummary({ customer_id: 6, company_name: '乙超市', contact_name: '李四', phone: '13900139000' }),
-      ],
-      page: { page: 1, page_size: 100, total: 2 },
-    }),
+    fetchCustomerDetail: async (customerId) =>
+      makeCustomerDetail({
+        customer_id: customerId,
+        company_name: customerId === 6 ? '乙超市' : '甲便利店',
+        contact_name: customerId === 6 ? '李四' : '张三',
+        phone: customerId === 6 ? '13900139000' : '13800138000',
+      }),
     fetchSalesFollowUps: async (query) => {
       historyQueries.push(query.customer_id)
       if (query.customer_id === 6) {
@@ -1212,7 +1212,13 @@ test('跟进记录：客户切换/历史、空内容与超长校验、保存成�
   assert.equal(page.data.selectedCustomerId, 5)
   assert.equal(page.data.history[0].content, '客户确认下周补货 20 箱')
 
-  page.onCustomerChange({ detail: { value: '1' } })
+  wxState.storage.set('b2b_customer_picker_selection', {
+    customer_id: 6,
+    company_name: '乙超市',
+    contact_name: '李四',
+    phone: '13900139000',
+  })
+  page.onShow()
   await flush()
   assert.equal(page.data.selectedCustomerId, 6)
   assert.equal(page.data.history[0].content, '乙超市历史跟进')
@@ -1238,10 +1244,7 @@ test('跟进记录：客户切换/历史、空内容与超长校验、保存成�
 
   // 422 字段映射为中文标签
   const failing = loadPage('packages/salesman/pages/follow-up/index.ts', {
-    fetchCustomers: async () => ({
-      items: [makeCustomerSummary({ customer_id: 5 })],
-      page: { page: 1, page_size: 100, total: 1 },
-    }),
+    fetchCustomerDetail: async () => makeCustomerDetail(),
     fetchSalesFollowUps: async () => ({ items: [] }),
     createSalesFollowUp: async () => {
       throw apiError(422, '参数校验失败', {
@@ -1249,7 +1252,7 @@ test('跟进记录：客户切换/历史、空内容与超长校验、保存成�
       })
     },
   })
-  failing.page.onLoad({})
+  failing.page.onLoad({ customer_id: '5' })
   await flush()
   failing.page.onContentInput({ detail: { value: '跟进' } })
   await failing.page.onSubmit()
@@ -1260,21 +1263,21 @@ test('跟进记录：客户切换/历史、空内容与超长校验、保存成�
 test('跟进记录：403 走 E3；首次加载失败 E6', async () => {
   resetWx()
   const { page } = loadPage('packages/salesman/pages/follow-up/index.ts', {
-    fetchCustomers: async () => {
+    fetchCustomerDetail: async () => {
       throw apiError(403, '仅业务员')
     },
   })
-  page.onLoad({})
+  page.onLoad({ customer_id: '5' })
   await flush()
   assert.equal(page.data.forbidden, true)
 
   resetWx()
   const failed = loadPage('packages/salesman/pages/follow-up/index.ts', {
-    fetchCustomers: async () => {
+    fetchCustomerDetail: async () => {
       throw new Error('网络异常')
     },
   })
-  failed.page.onLoad({})
+  failed.page.onLoad({ customer_id: '5' })
   await flush()
   assert.equal(failed.page.data.loadError, '网络异常')
   assert.equal(failed.page.data.forbidden, false)
@@ -1287,10 +1290,6 @@ test('拜访打卡：定位成功/失败、仅相机上传照片、确认打卡�
   const visits = []
   const uploads = []
   const { page } = loadPage('packages/salesman/pages/visit/index.ts', {
-    fetchCustomers: async () => ({
-      items: [makeCustomerSummary({ customer_id: 5 })],
-      page: { page: 1, page_size: 100, total: 1 },
-    }),
     fetchCustomerDetail: async () => makeCustomerDetail(),
     fetchSalesFollowUps: async () => ({ items: [] }),
     fetchSalesVisits: async () => ({ items: [makeVisitRecord()] }),
@@ -1359,10 +1358,6 @@ test('拜访打卡：定位成功/失败、仅相机上传照片、确认打卡�
 test('拜访打卡：422 字段标签中文、拍照失败提示与 403 E3', async () => {
   resetWx()
   const { page } = loadPage('packages/salesman/pages/visit/index.ts', {
-    fetchCustomers: async () => ({
-      items: [makeCustomerSummary({ customer_id: 5 })],
-      page: { page: 1, page_size: 100, total: 1 },
-    }),
     fetchCustomerDetail: async () => makeCustomerDetail(),
     fetchSalesVisits: async () => ({ items: [] }),
     uploadProofFile: async () => {
@@ -1382,10 +1377,6 @@ test('拜访打卡：422 字段标签中文、拍照失败提示与 403 E3', asy
   resetWx()
   wxState.chooseImage.ok = false
   const photoFail = loadPage('packages/salesman/pages/visit/index.ts', {
-    fetchCustomers: async () => ({
-      items: [makeCustomerSummary({ customer_id: 5 })],
-      page: { page: 1, page_size: 100, total: 1 },
-    }),
     fetchCustomerDetail: async () => makeCustomerDetail(),
     fetchSalesVisits: async () => ({ items: [] }),
   })
@@ -1396,11 +1387,11 @@ test('拜访打卡：422 字段标签中文、拍照失败提示与 403 E3', asy
 
   resetWx()
   const forbidden = loadPage('packages/salesman/pages/visit/index.ts', {
-    fetchCustomers: async () => {
+    fetchCustomerDetail: async () => {
       throw apiError(403, '仅业务员')
     },
   })
-  forbidden.page.onLoad({})
+  forbidden.page.onLoad({ customer_id: '5' })
   await flush()
   assert.equal(forbidden.page.data.forbidden, true)
 })

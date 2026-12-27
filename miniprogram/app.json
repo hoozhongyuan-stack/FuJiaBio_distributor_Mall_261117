@@ -59,6 +59,7 @@
         "pages/assist/cart/index",
         "pages/commission/index",
         "pages/customer/detail/index",
+        "pages/customer-picker/index",
         "pages/performance/index",
         "pages/follow-up/index",
         "pages/visit/index",

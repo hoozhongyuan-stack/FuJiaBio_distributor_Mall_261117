@@ -1,4 +1,8 @@
 .acting {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16rpx;
   background: var(--color-bg-warning-soft);
   color: var(--color-text-warning);
   border-radius: var(--radius-input);
@@ -6,6 +10,20 @@
   font-size: var(--font-secondary-size);
   line-height: var(--font-secondary-line-height);
   margin-bottom: var(--layout-section-gap);
+}
+
+.acting-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.acting-end {
+  flex: none;
+  min-height: var(--layout-tap-target-min);
+  display: flex;
+  align-items: center;
+  color: var(--color-text-link);
+  font-weight: var(--font-weight-medium);
 }
 
 /* 骨架与真实首屏同构：地址卡 / 商品明细卡 / 优惠券卡的行高与内边距一致 */
