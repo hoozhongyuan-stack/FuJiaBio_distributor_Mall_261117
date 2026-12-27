@@ -301,6 +301,17 @@ async fn p2_r2_upload_rate_limit_returns_429() {
     let Some(fx) = fixture(&tag).await else {
         return;
     };
+    // 固定窗口按自然分钟对齐（rate_limit_counters.window_start = floor(epoch/60)*60）：
+    // 若 10 次上传恰好跨过分钟边界，第 11 次会落入新窗口返回 201（CI 偶发）。
+    // 靠近边界时先等到下一分钟，保证整个断言落在同一窗口内。
+    let epoch_secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_secs())
+        .unwrap_or(0);
+    let second_in_minute = epoch_secs % 60;
+    if second_in_minute > 45 {
+        tokio::time::sleep(Duration::from_secs(60 - second_in_minute + 1)).await;
+    }
     for index in 0..10 {
         let (status, body) = upload(
             &fx.router,

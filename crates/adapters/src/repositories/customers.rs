@@ -18,6 +18,7 @@ use b2b_modules::{
     TransferGuard, VisitInput, VisitRecord,
 };
 
+use super::invoices::FILE_REFERENCES_SQL;
 use crate::pg::{downcast_tx, map_sqlx_error};
 
 /// 客户仓库（PostgreSQL）。
@@ -1158,13 +1159,41 @@ impl CustomerRepository for PgCustomers {
             let tx = downcast_tx(tx)?;
             ensure_owned_customer(tx, input.customer_id, input.salesperson_id).await?;
 
-            let row = sqlx::query(
+            // 安全评审 B1：照片必须存在、私有、本人上传、未绑定任何单据/主体
+            // （含 customer_visit_checkins 自身，防旧照片重挂绕过 months_limit）。
+            // 锁文件行串行化并发绑定；唯一索引 ux_visit_checkins_photo_file 兜底。
+            let file_row = sqlx::query(&format!(
+                "SELECT visibility, created_by, owner_type, owner_id,
+                        EXISTS({FILE_REFERENCES_SQL}) AS referenced
+                   FROM files
+                  WHERE id = $1
+                  FOR UPDATE"
+            ))
+            .bind(input.photo_file_id.get())
+            .fetch_optional(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            let Some(file_row) = file_row else {
+                return Err(visit_photo_invalid());
+            };
+            let visibility: String = file_row.try_get("visibility").map_err(map_sqlx_error)?;
+            let created_by: Option<i64> = file_row.try_get("created_by").map_err(map_sqlx_error)?;
+            let owner_type: Option<String> =
+                file_row.try_get("owner_type").map_err(map_sqlx_error)?;
+            let owner_id: Option<i64> = file_row.try_get("owner_id").map_err(map_sqlx_error)?;
+            let referenced: bool = file_row.try_get("referenced").map_err(map_sqlx_error)?;
+            if visibility != "private" || owner_type.is_some() || owner_id.is_some() || referenced {
+                return Err(visit_photo_invalid());
+            }
+            if created_by != Some(input.user_id.get()) {
+                return Err(AppError::Forbidden);
+            }
+
+            let inserted = sqlx::query(
                 r#"
                 INSERT INTO customer_visit_checkins
                   (customer_id, salesperson_id, latitude, longitude, address_text, photo_file_id, source)
-                SELECT $1, $2, $3, $4, $5, f.id, 'camera'
-                  FROM files f
-                 WHERE f.id = $6 AND f.visibility = 'private'
+                VALUES ($1, $2, $3, $4, $5, $6, 'camera')
                 RETURNING id, checked_in_at
                 "#,
             )
@@ -1175,15 +1204,18 @@ impl CustomerRepository for PgCustomers {
             .bind(input.address_text.trim())
             .bind(input.photo_file_id.get())
             .fetch_optional(&mut **tx)
-            .await
-            .map_err(map_sqlx_error)?;
-
-            let row = row.ok_or_else(|| {
-                AppError::Validation(vec![b2b_core::FieldError::new(
-                    "photo_file_id",
-                    "现场照片不存在或不是私密文件，不能打卡",
-                )])
-            })?;
+            .await;
+            let row = match inserted {
+                Ok(Some(row)) => row,
+                Ok(None) => return Err(visit_photo_invalid()),
+                Err(err) if is_unique_violation(&err) => {
+                    return Err(AppError::Validation(vec![b2b_core::FieldError::new(
+                        "photo_file_id",
+                        "现场照片已被其他拜访绑定，不能重复使用",
+                    )]));
+                }
+                Err(err) => return Err(map_sqlx_error(err)),
+            };
 
             Ok(VisitRecord {
                 visit_id: row.try_get("id").map_err(map_sqlx_error)?,
@@ -1568,12 +1600,21 @@ async fn load_level(
 
 /// 等级名称唯一冲突转 422，而不是把数据库细节回给前端。
 fn map_level_conflict(err: sqlx::Error) -> AppError {
-    if err
-        .as_database_error()
-        .and_then(|db| db.code())
-        .is_some_and(|code| code == "23505")
-    {
+    if is_unique_violation(&err) {
         return AppError::Validation(vec![b2b_core::FieldError::new("name", "等级名称不可重复")]);
     }
     map_sqlx_error(err)
+}
+
+fn is_unique_violation(err: &sqlx::Error) -> bool {
+    err.as_database_error()
+        .and_then(|db| db.code())
+        .is_some_and(|code| code == "23505")
+}
+
+fn visit_photo_invalid() -> AppError {
+    AppError::Validation(vec![b2b_core::FieldError::new(
+        "photo_file_id",
+        "现场照片不存在、不是私密文件或已被其他单据占用，不能打卡",
+    )])
 }

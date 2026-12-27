@@ -1360,21 +1360,23 @@ async fn sales_record_scope_handover_months_limit_and_write_owner_recheck() {
     )
     .await;
 
-    let file_id: i64 = sqlx::query_scalar(
-        "INSERT INTO files (storage_key, visibility, owner_type, mime, size_bytes, sha256)
-         VALUES ($1, 'private', 'visit_proof', 'image/jpeg', 1024, 'csec-sha256')
-         RETURNING id",
-    )
-    .bind(format!("csec-visit-{short}"))
-    .fetch_one(&pool)
-    .await
-    .expect("种现场照片文件");
-
-    for (customer_id, salesperson_id, months_ago) in [
+    let visit_seed = [
         (customer_a, sales_a_seed.identity_id, 2_i32),
         (customer_a, sales_a_seed.identity_id, 0_i32),
         (customer_b, sales_b_seed.identity_id, 0_i32),
-    ] {
+    ];
+    for (index, (customer_id, salesperson_id, months_ago)) in visit_seed.into_iter().enumerate() {
+        // 0030：photo_file_id 唯一绑定，每条拜访使用独立文件。
+        let file_id: i64 = sqlx::query_scalar(
+            "INSERT INTO files (storage_key, visibility, owner_type, mime, size_bytes, sha256)
+             VALUES ($1, 'private', 'visit_proof', 'image/jpeg', 1024, $2)
+             RETURNING id",
+        )
+        .bind(format!("csec-visit-{short}-{index}"))
+        .bind(format!("csec-sha256-{short}-{index}"))
+        .fetch_one(&pool)
+        .await
+        .expect("种现场照片文件");
         sqlx::query(
             "INSERT INTO customer_visit_checkins
                (customer_id, salesperson_id, latitude, longitude, address_text,

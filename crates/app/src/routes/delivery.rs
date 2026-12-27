@@ -49,6 +49,8 @@ pub struct TransferCreateBody {
 pub struct TaskListQuery {
     pub scope: String,
     pub status: Option<String>,
+    #[serde(default)]
+    pub abnormal_only: bool,
     pub page: Option<i64>,
     pub page_size: Option<i64>,
 }
@@ -509,6 +511,7 @@ pub async fn list(
     let request = TaskListRequest {
         scope: query.scope,
         status: query.status,
+        abnormal_only: query.abnormal_only,
         page: query.page.unwrap_or(1),
         page_size: query.page_size.unwrap_or(20),
     };

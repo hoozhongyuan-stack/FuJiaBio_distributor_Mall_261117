@@ -205,6 +205,9 @@ pub struct DeliveryTaskFilter {
     pub delivery_area_id: Option<i64>,
     pub cod_only: bool,
     pub abnormal_only: bool,
+    /// 与 `abnormal_only` 联用：是否排除终态 `completed`/`cancelled`。
+    /// 仅小程序配送员端点开启；后台保持既有「`abnormal_reason` 非空」口径。
+    pub abnormal_exclude_terminal: bool,
     /// `None` = 全部仓库；`Some([])` = 受限但为空，调用方必须 fail-closed。
     pub scope_warehouse_ids: Option<Vec<i64>>,
     /// 客户归属为本人时只返回该业务员名下客户的任务。
