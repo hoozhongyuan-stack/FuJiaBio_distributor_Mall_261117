@@ -1486,6 +1486,88 @@ test('邀请客户：无 token 时（缓存空）首次加载走创建；补防�
   assert.equal(page.data.tokenText, 'inv-token-x')
 })
 
+test('邀请客户：冷启动命中有效缓存，骨架定时器 cancel 不悬挂、无 timedOut 污染', async (t) => {
+  setupTimers(t)
+  resetWx()
+  let createCalls = 0
+  const { page, sessionStub } = loadPage('packages/salesman/pages/invite/index.ts', {
+    createSalesInvite: async () => {
+      createCalls += 1
+      return {
+        invite_id: 11,
+        token: 'inv-token-fresh',
+        sun_code_payload: 'invite:inv-token-fresh',
+        share_target: 'home',
+        share_ref: null,
+        expires_at: '2027-01-25T00:00:00Z',
+      }
+    },
+  })
+  // 冷启动即预置未过期缓存：onLoad 应命中缓存，不发请求
+  sessionStub.writeScopedCache('sales_invite', {
+    invite_id: 1,
+    token: 'inv-token-cached',
+    sun_code_payload: 'invite:inv-token-cached',
+    share_target: 'home',
+    share_ref: null,
+    expires_at: '2027-01-25T00:00:00Z', // setupTimers 固定 now=2026-12-26，未过期
+  })
+  page.onLoad()
+  await settle(t)
+  assert.equal(createCalls, 0, '冷启动命中缓存不应发创建请求')
+  assert.equal(page.data.cacheHit, true)
+  assert.equal(page.data.tokenText, 'inv-token-cached')
+  // 骨架定时器必须已 cancel：快进 8s 不应触发 timedOut 污染
+  t.mock.timers.tick(8000)
+  await settle(t)
+  assert.equal(page.data.timedOut, false, '冷启动命中缓存后骨架定时器已 cancel，不得触发 timedOut')
+  assert.equal(page.data.loading, false)
+})
+
+test('邀请客户：慢网 8s 超时早退仍写缓存，重试不重复落库', async (t) => {
+  setupTimers(t)
+  resetWx()
+  let createCalls = 0
+  let resolveDeferred
+  const deferred = new Promise((res) => {
+    resolveDeferred = res
+  })
+  const { page, sessionStub } = loadPage('packages/salesman/pages/invite/index.ts', {
+    createSalesInvite: async () => {
+      createCalls += 1
+      return deferred
+    },
+  })
+  page.onLoad()
+  await settle(t)
+  assert.equal(createCalls, 1)
+
+  // 快进 8s 触发骨架超时（timedOut=true），但请求还没 resolve
+  t.mock.timers.tick(8000)
+  await settle(t)
+  assert.equal(page.data.timedOut, true)
+
+  // 服务端此时才 resolve：必须把 invite 写缓存，即使页面已 timedOut 早退
+  resolveDeferred({
+    invite_id: 12,
+    token: 'inv-token-late',
+    sun_code_payload: 'invite:inv-token-late',
+    share_target: 'home',
+    share_ref: null,
+    expires_at: '2027-01-25T00:00:00Z',
+  })
+  await settle(t)
+  // 验证缓存已写入（非空对象）
+  const cached = sessionStub.readScopedCache('sales_invite')
+  assert.ok(cached !== null, '慢网 resolve 后缓存必须已写入')
+  assert.equal(cached.token, 'inv-token-late', '缓存内容应为迟到的 invite')
+
+  // 用户点 retry：因缓存未过期，应复用，不再发创建请求（不重复落库）
+  page.retry()
+  await settle(t)
+  assert.equal(createCalls, 1, 'retry 命中未过期缓存，不得再创建（避免重复落库）')
+})
+
 // ---------- MP-P16 / MP-P19 业务员工作台 / 销售业绩 ----------
 
 test('业务员工作台：业绩汇总 + 入口补齐；业绩失败降级占位不阻断入口', async (t) => {
@@ -2430,6 +2512,8 @@ test('MP-B2 静态：路由/定位权限、骨架/空态/错误/无权限锚点�
   assert.ok(inviteTs.includes('if (!forceCreate)'), '下拉刷新/重试不得强制新建')
   assert.ok(inviteTs.includes('this.load(true)'), '重新生成是唯一绕过缓存的入口')
   assert.ok(inviteTs.includes('expires - Date.now() < INVITE_EXPIRE_SKEW_MS'), '需按 expires_at 判断有效性')
+  assert.ok(inviteTs.includes('gate.cancel()'), '缓存命中分支必须 cancel 骨架定时器（防 timedOut 污染）')
+  assert.match(inviteTs, /writeScopedCache\(INVITE_CACHE_KEY, invite\)\s*\n\s*if \(showSkeleton && gate\.isTimedOut\(\)\)/, '写缓存必须在超时早退之前（防重试重复落库）')
   const deliveryHomeWxss = read('packages/delivery/pages/home/index.wxss')
   assert.ok(deliveryHomeWxss.includes('.hero-link') && deliveryHomeWxss.includes('min-height: var(--layout-tap-target-min)'))
   assert.ok(!deliveryHomeWxss.includes('min-height: 44rpx'))

@@ -236,7 +236,13 @@ function toView(task: CourierTaskDetail): DetailView {
     })),
     sign,
     can_start: actions.indexOf('start') >= 0,
-    can_transfer: actions.indexOf('transfer') >= 0,
+    // pending 转出期间（本人已有 pending 申请）隐藏底部「转单」入口：再建一条必吃 409，
+    // 用户应通过行内「撤回转单」处理旧申请。撤回入口在 transfers[] 行内，不受此限制。
+    can_transfer:
+      actions.indexOf('transfer') >= 0 &&
+      !task.transfers.some(
+        (item) => item.status === 'pending' && item.from_courier_id === (task.courier_id ?? 0),
+      ),
     can_reject: actions.indexOf('reject') >= 0,
     can_sign: actions.indexOf('sign') >= 0,
   }

@@ -149,9 +149,12 @@ Page({
     })
 
     // 下拉刷新优先复用未过期的有效 token：命中则不发创建请求，避免重复落库。
+    // 冷启动（showSkeleton）命中缓存时必须 gate.cancel()，否则骨架 8s 定时器悬挂、
+    // 到点触发 timedOut 回调污染已渲染的有效数据。
     if (!forceCreate) {
       const cached = validCachedInvite()
       if (cached !== null) {
+        gate.cancel()
         this.setData({
           ...patchFromInvite(cached),
           loading: false,
@@ -164,8 +167,10 @@ Page({
 
     try {
       const invite = await createSalesInvite({ share_target: 'home' })
-      if (showSkeleton && gate.isTimedOut()) return
+      // 先写缓存再判超时：服务端已成功建 token，即使骨架 8s 超时早退，
+      // 也必须把 invite 落缓存，否则用户重试会再建一条（重复落库）。
       writeScopedCache(INVITE_CACHE_KEY, invite)
+      if (showSkeleton && gate.isTimedOut()) return
       const patch = { ...patchFromInvite(invite), cacheHit: false }
       if (showSkeleton) {
         this.setData(patch)
