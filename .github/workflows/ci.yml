@@ -1335,7 +1335,7 @@ jobs:
           INSERT INTO files (storage_key, visibility, mime, size_bytes, sha256)
           VALUES ('0031-upg-proof', 'public', 'image/jpeg', 1024, '0031upgsha');
           INSERT INTO delivery_tasks (task_no, order_id, warehouse_id, status, courier_id)
-          SELECT 'PS20260031U001', o.id, o.warehouse_id, 'pending_delivery', NULL
+          SELECT 'PS20260031U001', o.id, o.warehouse_id, 'pending_grab', NULL
             FROM orders o ORDER BY o.id LIMIT 1;
           SQL
           # 种重复 proof（同一 file 绑两条 transfer_requests）→ 0031 必须失败
