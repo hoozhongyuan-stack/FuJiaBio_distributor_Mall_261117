@@ -1041,6 +1041,58 @@ test('tasks：关键词搜索前端过滤；切 Tab 序号守卫防止旧响应�
   assert.equal(page.data.items[0].task_no, 'SH-P')
 })
 
+test('tasks：异常 Tab 仅在请求中带 abnormal_only=true，不再前端二次过滤；已完成异常单不出现且 total 与列表一致', async (t) => {
+  setupTimers(t)
+  resetWxState()
+  const seenQueries = []
+  const { api } = makeApi({
+    fetchDeliveryTasks: async (query) => {
+      seenQueries.push(query)
+      // 后端按 abnormal_only 过滤：异常单仅含进行中的（不含已签收/退仓的历史异常单）
+      if (query.abnormal_only === true) {
+        return makePage(
+          [makeTask({ task_no: 'SH-ABN-1', status: 'delivering', abnormal_reason: '客户拒收' })],
+          { total: 1 },
+        )
+      }
+      // 其它 Tab：返回一条「已签收但带历史异常原因」的单（模拟已被后端排除的脏数据场景）
+      return makePage([makeTask({ task_no: 'SH-OK', status: 'pending_delivery' })])
+    },
+  })
+  const page = loadPage('packages/delivery/pages/tasks/index.ts', { api })
+
+  // 默认「待配送」：不得携带 abnormal_only
+  page.onShow()
+  await flush()
+  tickSkeletonExit(t)
+  assert.equal(page.data.loaded, true)
+  assert.equal(seenQueries.length, 1)
+  assert.equal(seenQueries[0].abnormal_only, undefined, '待配送 Tab 不得传 abnormal_only')
+  assert.equal(seenQueries[0].status, 'pending_delivery')
+
+  // 切到「异常」：请求必须带 abnormal_only=true，且后端过滤后的结果直接展示（不做二次 filter）
+  page.onTab({ currentTarget: { dataset: { tab: 'abnormal' } } })
+  await flush()
+  tickSkeletonExit(t)
+  assert.equal(page.data.activeTab, 'abnormal')
+  assert.equal(seenQueries[seenQueries.length - 1].abnormal_only, true, '异常 Tab 必须传 abnormal_only=true')
+  assert.equal(seenQueries[seenQueries.length - 1].status, undefined, '异常 Tab 不得再带 status')
+  // 已签收/退仓的历史异常单（SH-SIGNED-ABN）不应出现在异常 Tab
+  assert.equal(page.data.items.length, 1)
+  assert.equal(page.data.items[0].task_no, 'SH-ABN-1')
+  assert.equal(page.data.items.some((i) => i.task_no === 'SH-SIGNED-ABN'), false)
+  // total 与列表一致（按后端返回）
+  assert.equal(page.data.total, 1)
+  assert.equal(page.data.items.length, page.data.total)
+
+  // 切到「已签收」：不带 abnormal_only，由后端按 status=completed 过滤
+  page.onTab({ currentTarget: { dataset: { tab: 'completed' } } })
+  await flush()
+  tickSkeletonExit(t)
+  assert.equal(seenQueries[seenQueries.length - 1].abnormal_only, undefined, '已签收 Tab 不得传 abnormal_only')
+  assert.equal(seenQueries[seenQueries.length - 1].status, 'completed')
+})
+
 test('task/detail：每次 load 重置 forbidden；交接历史骨架条数随真实条数；预估配送费映射', async (t) => {
   setupTimers(t)
   resetWxState()
