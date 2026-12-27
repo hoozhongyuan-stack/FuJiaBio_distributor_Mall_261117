@@ -1862,6 +1862,8 @@ paths:
         当前配送员作为接收方（`to_courier_id`）的 `pending` 转单申请，按创建时间升序；
         盲接展示字段集：任务号 / 客户简称（公司名 + 门店简称）/ 地址 / 件数 / 金额；
         **隐藏客户手机号**（不返回 `receiver_phone`，也不返回收货人姓名）。
+      security:
+        - miniBearer: []
       responses:
         '200':
           description: OK
@@ -1871,6 +1873,8 @@ paths:
                 type: array
                 items:
                   $ref: '#/components/schemas/IncomingTransferRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
 
@@ -2338,6 +2342,8 @@ paths:
         配送员字段（`courier_*`）/`abnormal_reason`。任务不存在 404；非 `pending_grab` 状态 409
         （顶层 `current_status` + `allowed_actions`）；未登录 401、非配送员/停用 403
         （`IDENTITY_DISABLED`）、任务号空白 422。
+      security:
+        - miniBearer: []
       parameters:
         - $ref: '#/components/parameters/TaskNo'
       responses:

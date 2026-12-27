@@ -10,16 +10,14 @@
 
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { dirname, join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { parseYaml } from './yaml-mini.mjs'
 
-const here = dirname(fileURLToPath(import.meta.url))
-const raw = readFileSync(join(here, 'openapi.yaml'), 'utf8')
-
-const failures = []
-const check = (condition, message) => {
-  if (!condition) failures.push(message)
-}
+export function validateContract(raw) {
+  const failures = []
+  const check = (condition, message) => {
+    if (!condition) failures.push(message)
+  }
 
 let doc = null
 try {
@@ -2447,6 +2445,14 @@ for (const path of M5_05_PATHS) {
       )
       return
     }
+    for (const key of ['oneOf', 'anyOf', 'allOf']) {
+      if (Object.prototype.hasOwnProperty.call(node, key)) {
+        check(
+          false,
+          `MP-B3 ${path} 禁止组合关键字 ${key}（防绕过闭集/脱敏/成本守卫）`,
+        )
+      }
+    }
     if (typeof node.$ref === 'string') {
       const match = node.$ref.match(/^#\/components\/schemas\/([A-Za-z0-9_]+)$/)
       if (!match) {
@@ -2472,6 +2478,54 @@ for (const path of M5_05_PATHS) {
         assertRefsStrictAndClosed(value, label, seen, `${path}.${key}`)
       }
     }
+  }
+  // 路径级 200 schema 精确绑定：只允许精确 `{ $ref: <expectedRef> }`，禁止同级描述
+  // 以外的任何键（oneOf/anyOf/allOf、其它 $ref、properties 夹带等）绕过。
+  const assertExactRefSchema = (schema, expectedRef, label) => {
+    check(
+      schema !== null && typeof schema === 'object' && !Array.isArray(schema),
+      `${label} 缺少 schema`,
+    )
+    if (schema === null || typeof schema !== 'object' || Array.isArray(schema)) return
+    const keys = Object.keys(schema)
+    const exact = keys.length === 1 && keys[0] === '$ref' && schema.$ref === expectedRef
+    check(
+      exact,
+      `${label} 必须精确等于 { $ref: '${expectedRef}' }（禁止 oneOf/anyOf/allOf 或其它 $ref 绕过），实际 ${JSON.stringify(schema)}`,
+    )
+  }
+  // 小程序配送操作显式声明 miniBearer 鉴权：必须非空、不含匿名项、不得回落到全局
+  // `[miniBearer, pcSession]` 或 `security: []`。
+  const assertExplicitMiniBearerSecurity = (operation, label) => {
+    const security = operation?.security
+    check(
+      Array.isArray(security) && security.length > 0,
+      `${label} 必须显式声明非空 security: [{ miniBearer: [] }]（禁止依赖全局或匿名）`,
+    )
+    if (!Array.isArray(security)) return
+    const anonymous = security.some(
+      (entry) =>
+        entry !== null &&
+        typeof entry === 'object' &&
+        !Array.isArray(entry) &&
+        Object.keys(entry).length === 0,
+    )
+    check(
+      !anonymous && security.length > 0,
+      `${label} security 不得包含匿名项（security: [] 或 [{}]）`,
+    )
+    const exact =
+      security.length === 1 &&
+      security[0] !== null &&
+      typeof security[0] === 'object' &&
+      !Array.isArray(security[0]) &&
+      Object.keys(security[0]).length === 1 &&
+      Array.isArray(security[0].miniBearer) &&
+      security[0].miniBearer.length === 0
+    check(
+      exact,
+      `${label} security 必须精确为 [{ miniBearer: [] }]（不得含 pcSession 或匿名项），实际 ${JSON.stringify(security)}`,
+    )
   }
 
   const b3SchemaFields = {
@@ -3129,6 +3183,22 @@ for (const path of M5_05_PATHS) {
   )
   expectExactProps('IncomingTransferRequest', incomingFields)
   expectExactRequired(incomingSchema, incomingFields, 'IncomingTransferRequest')
+  assertRefsStrictAndClosed(incomingSchema, 'IncomingTransferRequest')
+  assertNoCostFields(incomingSchema, 'IncomingTransferRequest')
+  for (const key of ['oneOf', 'anyOf', 'allOf']) {
+    check(
+      !Object.prototype.hasOwnProperty.call(incomingSchema ?? {}, key),
+      `MP-B3 IncomingTransferRequest 根不得声明组合关键字 ${key}`,
+    )
+    for (const [field, prop] of Object.entries(incomingSchema?.properties ?? {})) {
+      if (prop !== null && typeof prop === 'object') {
+        check(
+          !Object.prototype.hasOwnProperty.call(prop, key),
+          `MP-B3 IncomingTransferRequest.${field} 不得声明组合关键字 ${key}`,
+        )
+      }
+    }
+  }
   const incomingTypes = {
     request_id: 'integer',
     task_no: 'string',
@@ -3150,15 +3220,77 @@ for (const path of M5_05_PATHS) {
       `IncomingTransferRequest.${field}`,
     )
   }
+  const incomingNames = collectPropertyNames(incomingSchema)
   for (const hidden of ['receiver_phone', 'phone', 'receiver']) {
     check(
-      !schemaProperties('IncomingTransferRequest').has(hidden),
+      !schemaProperties('IncomingTransferRequest').has(hidden) && !incomingNames.has(hidden),
       `MP-B3 IncomingTransferRequest 不得输出盲接隐藏字段 ${hidden}`,
     )
   }
   check(
     String(doc?.paths?.['/couriers/me/transfer-requests']?.get?.description ?? '').includes('隐藏客户手机号'),
     'MP-B3 GET /couriers/me/transfer-requests 说明必须写明隐藏客户手机号',
+  )
+
+  // 路径级 200 绑定 + 显式 miniBearer 鉴权（防 200 改指其它 schema、组合关键字夹带、
+  // security: [] / 缺省回落全局匿名等 fail-open 绕过）。
+  const poolDetailOp = doc?.paths?.['/delivery-tasks/{task_no}/pool-detail']?.get
+  const incomingOp = doc?.paths?.['/couriers/me/transfer-requests']?.get
+  const poolDetailOk =
+    poolDetailOp?.responses?.['200']?.content?.['application/json']?.schema
+  const incomingOk = incomingOp?.responses?.['200']?.content?.['application/json']?.schema
+  assertExactRefSchema(
+    poolDetailOk,
+    '#/components/schemas/PoolTaskDetail',
+    'MP-B3 GET /delivery-tasks/{task_no}/pool-detail 200',
+  )
+  check(
+    incomingOk !== null &&
+      typeof incomingOk === 'object' &&
+      !Array.isArray(incomingOk) &&
+      incomingOk.type === 'array',
+    'MP-B3 GET /couriers/me/transfer-requests 200 schema 必须为 type=array',
+  )
+  if (incomingOk !== null && typeof incomingOk === 'object' && !Array.isArray(incomingOk)) {
+    for (const key of ['oneOf', 'anyOf', 'allOf']) {
+      check(
+        !Object.prototype.hasOwnProperty.call(incomingOk, key),
+        `MP-B3 GET /couriers/me/transfer-requests 200 schema 禁止同级 ${key}（防绕过路径级绑定）`,
+      )
+    }
+    const allowedWrapperKeys = new Set(['type', 'items', 'description'])
+    check(
+      Object.keys(incomingOk).every((key) => allowedWrapperKeys.has(key)),
+      `MP-B3 GET /couriers/me/transfer-requests 200 schema 只允许 type/items（description 可选），实际 ${JSON.stringify(Object.keys(incomingOk))}`,
+    )
+    assertExactRefSchema(
+      incomingOk.items,
+      '#/components/schemas/IncomingTransferRequest',
+      'MP-B3 GET /couriers/me/transfer-requests 200.items',
+    )
+  } else {
+    check(false, 'MP-B3 GET /couriers/me/transfer-requests 200.items 缺失')
+  }
+  assertExplicitMiniBearerSecurity(
+    poolDetailOp,
+    'MP-B3 GET /delivery-tasks/{task_no}/pool-detail',
+  )
+  assertExplicitMiniBearerSecurity(
+    incomingOp,
+    'MP-B3 GET /couriers/me/transfer-requests',
+  )
+  check(
+    poolDetailOp?.responses?.['401']?.$ref === '#/components/responses/Unauthorized',
+    'MP-B3 GET /delivery-tasks/{task_no}/pool-detail 必须声明 401 Unauthorized 响应',
+  )
+  check(
+    incomingOp?.responses?.['401']?.$ref === '#/components/responses/Unauthorized',
+    'MP-B3 GET /couriers/me/transfer-requests 必须声明 401 Unauthorized 响应',
+  )
+  check(
+    doc?.components?.securitySchemes?.miniBearer?.type === 'http' &&
+      doc?.components?.securitySchemes?.miniBearer?.scheme === 'bearer',
+    'MP-B3 components.securitySchemes 必须声明 miniBearer（http bearer）',
   )
 
   check(
@@ -3756,10 +3888,24 @@ for (const path of M5_05_PATHS) {
   )
 }
 
-if (failures.length > 0) {
-  console.error('契约校验失败：')
-  for (const failure of failures) console.error(`  - ${failure}`)
-  process.exit(1)
+  return failures
 }
 
-console.log('契约校验通过：servers=/api/v1，Error 含 request_id，409 平铺，details 为数组，错误码含 INTERNAL 且无 NOT_IMPLEMENTED；M2 九个错误码、多券字段与新增端点齐全；M3 五个新错误码、缺口端点与 M3-14 配送端端点、PrintView 四字段与回单聚合口径齐全；M4 22 个错误码、83 条路径与关键字段齐全，B3/S13 手工入库 3 条路径与 ManualStockIn 成本双条件/成本必填/幂等口径齐全，M5-00 定向发放批次 3 条路径与 CouponBatch 字段齐全、M5-00b 只读预览路径与 CouponBatchPreview 字段齐全，M5-01 装修 14 条路径与 Page/PageVersion/PageComponent/PageComponentInput/DecorationSlot 字段及版本单调/公开文件/草稿归档口径齐全，M5-02 素材 4 条路径与 Material/HomeLayout/PublishedPage/PublishedComponent/PageRollbackResult 字段及公开上传/sanitize 口径齐全，M5-03 通知 7 条路径与 NotificationItem/Preference/Template/Settings/ResendResult 字段及 9 节点/本地适配器/订阅未触达口径齐全，M5-04 报表/导出 7 条路径与 DailyOrderReportRow/DailyStockReportRow/ReportSnapshot/ExportJob 字段及成本双条件/已确认期间不可变/异步导出与私有文件口径齐全，M5-05 归档/工作台 6 条路径与 ArchiveBatch/ArchivedOrderRow/ArchivedStockRow/DashboardSummary 字段及 24/12 月保留期/冷表只追加/成本双条件 cost_total 可空/超时回收与手工取消/按 batch_id 校验/REPEATABLE READ/工作台按订单去重口径齐全，契约阻塞四项（公告槽位 notices/订单筛选/商品详情与加购/配送分页与收益口径单笔配送费）齐全，PC 后台客户模块（客户详情/编辑/启停/等级调整、审核人/审核时间、等级归属与等级价引用计数）契约齐全，$ref 无悬空')
+function main() {
+  const here = dirname(fileURLToPath(import.meta.url))
+  const raw = readFileSync(join(here, 'openapi.yaml'), 'utf8')
+  const failures = validateContract(raw)
+  if (failures.length > 0) {
+    console.error('契约校验失败：')
+    for (const failure of failures) console.error(`  - ${failure}`)
+    process.exit(1)
+  }
+  console.log('契约校验通过：servers=/api/v1，Error 含 request_id，409 平铺，details 为数组，错误码含 INTERNAL 且无 NOT_IMPLEMENTED；M2 九个错误码、多券字段与新增端点齐全；M3 五个新错误码、缺口端点与 M3-14 配送端端点、PrintView 四字段与回单聚合口径齐全；M4 22 个错误码、83 条路径与关键字段齐全，B3/S13 手工入库 3 条路径与 ManualStockIn 成本双条件/成本必填/幂等口径齐全，M5-00 定向发放批次 3 条路径与 CouponBatch 字段齐全、M5-00b 只读预览路径与 CouponBatchPreview 字段齐全，M5-01 装修 14 条路径与 Page/PageVersion/PageComponent/PageComponentInput/DecorationSlot 字段及版本单调/公开文件/草稿归档口径齐全，M5-02 素材 4 条路径与 Material/HomeLayout/PublishedPage/PublishedComponent/PageRollbackResult 字段及公开上传/sanitize 口径齐全，M5-03 通知 7 条路径与 NotificationItem/Preference/Template/Settings/ResendResult 字段及 9 节点/本地适配器/订阅未触达口径齐全，M5-04 报表/导出 7 条路径与 DailyOrderReportRow/DailyStockReportRow/ReportSnapshot/ExportJob 字段及成本双条件/已确认期间不可变/异步导出与私有文件口径齐全，M5-05 归档/工作台 6 条路径与 ArchiveBatch/ArchivedOrderRow/ArchivedStockRow/DashboardSummary 字段及 24/12 月保留期/冷表只追加/成本双条件 cost_total 可空/超时回收与手工取消/按 batch_id 校验/REPEATABLE READ/工作台按订单去重口径齐全，契约阻塞四项（公告槽位 notices/订单筛选/商品详情与加购/配送分页与收益口径单笔配送费）齐全，PC 后台客户模块（客户详情/编辑/启停/等级调整、审核人/审核时间、等级归属与等级价引用计数）契约齐全，$ref 无悬空')
+}
+
+if (
+  process.argv[1] !== undefined &&
+  resolve(process.argv[1]) === fileURLToPath(import.meta.url)
+) {
+  main()
+}

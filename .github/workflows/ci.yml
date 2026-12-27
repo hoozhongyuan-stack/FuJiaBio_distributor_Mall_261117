@@ -138,10 +138,12 @@ jobs:
       - name: cargo test（SQLX_OFFLINE=true）
         run: cargo test --workspace --all-targets
 
-      # 契约是两端类型的来源，结构被改坏必须在这里失败（基路径 / request_id / 409 平铺 / details 数组 / 错误码）。
+      # 契约是两端类型的来源，结构被改坏必须在这里失败（基路径 / request_id / 409 平铺 / details 数组 / 错误码）；
+      # 守卫自检含负向回归（oneOf 夹带手机号/成本、200 改指 DeliveryTask、security: [] 等绕过必须失败）。
       - name: 契约校验
         run: |
           node contracts/check.mjs
+          node contracts/check.test.mjs
           node contracts/yaml-mini.test.mjs
 
       # G5-5：告警规则引用指标必须存在，且 outbox 积压/导出失败/归档失败/403 峰值等场景能触发规则。

@@ -12,6 +12,7 @@
 //! - `GET /delivery-tasks/{task_no}`：责任人可见（订单行 / 交接历史 / 可转单对象 / 无预估配送费）、
 //!   非责任人 403 不泄露摘要、客户 403、不存在 404、停用身份 403 `IDENTITY_DISABLED`；
 //! - `GET /couriers/me/transfer-requests`：仅接收方看到待确认申请，接受后从列表消失；
+//!   reject 三终态 × 当事人鉴权顺序矩阵（N3，由 m3_05_delivery 迁入）；
 //! - `GET /couriers/me/delivery-fees`：按店铺时区自然月统计、`settled_cent=0`、月份非法 422；
 //! - 小程序登录：仅绑定 `courier` 身份的手机号激活 `courier` 身份，停用身份 403 `IDENTITY_DISABLED`；
 //! - 客户订单详情：`delivery` 段配送员姓名/电话、`items[].qty_received`、`after_sale_deadline_at`。
@@ -974,6 +975,118 @@ async fn incoming_transfer_blind_fields_and_reject_auth_order() {
         "当事人非 pending 应 409：{conflict}"
     );
     assert_eq!(conflict["code"], "STATE_CONFLICT");
+}
+
+/// N3：拒绝/撤回转单鉴权顺序三终态 × 当事人矩阵
+/// （非当事人 403 且不泄露状态；接收方/申请人在 accepted/rejected/withdrawn 均 409）。
+/// 由 `m3_05_delivery` 迁入本套件：本套件缺库即 panic 且 CI 真库必跑。
+#[tokio::test]
+#[ignore]
+async fn reject_checks_actor_before_transfer_state_three_terminal_states() {
+    let tag = format!("14r{}", run_suffix());
+    let fx = fixture(&tag).await;
+    let courier3 = add_courier(&fx.pool, &tag, 6, "active", "active").await;
+    let applicant = &fx.courier1;
+    let receiver = &fx.courier2;
+
+    for (state, suffix) in [("accepted", "a"), ("rejected", "b"), ("withdrawn", "c")] {
+        let order = fx.seed_order(suffix, "pending_delivery", "cod", 0).await;
+        let (task_no, _) = fx
+            .seed_task(
+                order.order_id,
+                suffix,
+                "pending_delivery",
+                applicant.courier_id,
+                None,
+                0,
+            )
+            .await;
+        let (status, created) = post_with_key(
+            &fx.router,
+            &format!("/api/v1/delivery-tasks/{task_no}/transfer-requests"),
+            &applicant.token,
+            &format!("m14-{tag}-apply-{state}"),
+            json!({"to_courier_id": receiver.courier_id, "reason": format!("三终态-{state}")}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "发起转单失败：{created}");
+        let request_id = created["request_id"].as_i64().expect("request_id");
+
+        match state {
+            "accepted" => {
+                let (status, body) = post_with_key(
+                    &fx.router,
+                    &format!("/api/v1/transfer-requests/{request_id}/accept"),
+                    &receiver.token,
+                    &format!("m14-{tag}-accept-{state}"),
+                    json!({}),
+                )
+                .await;
+                assert_eq!(status, StatusCode::OK, "接受失败：{body}");
+            }
+            "rejected" => {
+                let (status, body) = post_with_key(
+                    &fx.router,
+                    &format!("/api/v1/transfer-requests/{request_id}/reject"),
+                    &receiver.token,
+                    &format!("m14-{tag}-reject-{state}"),
+                    json!({}),
+                )
+                .await;
+                assert_eq!(status, StatusCode::OK, "接收方拒绝失败：{body}");
+            }
+            "withdrawn" => {
+                let (status, body) = post_with_key(
+                    &fx.router,
+                    &format!("/api/v1/transfer-requests/{request_id}/reject"),
+                    &applicant.token,
+                    &format!("m14-{tag}-withdraw-{state}"),
+                    json!({}),
+                )
+                .await;
+                assert_eq!(status, StatusCode::OK, "申请人撤回失败：{body}");
+            }
+            _ => unreachable!(),
+        }
+
+        // 非当事人（第三人）在三种终态下均 403，不泄露状态字段。
+        let (status, forbidden) = post_with_key(
+            &fx.router,
+            &format!("/api/v1/transfer-requests/{request_id}/reject"),
+            &courier3.token,
+            &format!("m14-{tag}-other-{state}"),
+            json!({}),
+        )
+        .await;
+        assert_eq!(
+            status,
+            StatusCode::FORBIDDEN,
+            "{state} 状态下非当事方应 403：{forbidden}"
+        );
+        assert_eq!(forbidden["code"], "FORBIDDEN");
+        assert!(forbidden.get("current_status").is_none(), "{forbidden}");
+        assert!(forbidden.get("allowed_actions").is_none(), "{forbidden}");
+        assert!(forbidden.get("status").is_none(), "{forbidden}");
+
+        // 接收方 / 申请人在终态仍按状态冲突返回 409，顶层带 current_status。
+        for (role, courier) in [("receiver", receiver), ("applicant", applicant)] {
+            let (status, conflict) = post_with_key(
+                &fx.router,
+                &format!("/api/v1/transfer-requests/{request_id}/reject"),
+                &courier.token,
+                &format!("m14-{tag}-{role}-{state}"),
+                json!({}),
+            )
+            .await;
+            assert_eq!(
+                status,
+                StatusCode::CONFLICT,
+                "{state} 状态下 {role} 应 409：{conflict}"
+            );
+            assert_eq!(conflict["code"], "STATE_CONFLICT");
+            assert_eq!(conflict["current_status"], "pending_delivery");
+        }
+    }
 }
 
 /// 我的配送费：店铺时区自然月、已结恒 0、非法月份 422、非配送员 403。
