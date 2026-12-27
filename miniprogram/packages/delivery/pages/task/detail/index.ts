@@ -10,9 +10,11 @@ import {
   CourierTaskDetail,
   downloadPublicImage,
   fetchCourierTask,
+  rejectTransfer,
   startTask,
 } from '../../../../../utils/api'
 import { resolvePublicFileImage } from '../../../../../utils/catalog'
+import { DatasetEvent } from '../../../../../utils/events'
 import {
   deliveryTaskStatusText,
   deliveryTaskStatusTone,
@@ -34,6 +36,8 @@ interface TransferView {
   request_id: number
   text: string
   time_text: string
+  /** 仅本人发起且仍 pending 的申请才有「撤回转单」入口（后端同端点 reject）。 */
+  can_withdraw: boolean
 }
 
 interface SignView {
@@ -132,6 +136,9 @@ interface DetailData {
   skeletonState: string
   skeletonSlow: boolean
   timedOut: boolean
+  /** 正在撤回的转单申请 id；0 表示空闲（与 detail 解耦，刷新不清空撤回中的键）。 */
+  withdrawingRequestId: number
+  withdrawKey: string
 }
 
 function isOfflineError(error: unknown): boolean {
@@ -223,6 +230,9 @@ function toView(task: CourierTaskDetail): DetailView {
       time_text: `创建 ${formatDateTime(item.created_at)}${
         item.decided_at === null ? '' : ` · 决定 ${formatDateTime(item.decided_at)}`
       }`,
+      // 后端同一 `POST /transfer-requests/{id}/reject` 端点按操作者落终态：
+      // 申请人撤回 → withdrawn，接收方拒绝 → rejected；只有 pending 且由本人发起才给入口。
+      can_withdraw: item.status === 'pending' && item.from_courier_id === (task.courier_id ?? 0),
     })),
     sign,
     can_start: actions.indexOf('start') >= 0,
@@ -251,6 +261,8 @@ Page({
     skeletonState: 'loading',
     skeletonSlow: false,
     timedOut: false,
+    withdrawingRequestId: 0,
+    withdrawKey: '',
   } as DetailData,
 
   onLoad(query: Record<string, string | undefined>) {
@@ -455,6 +467,48 @@ Page({
     wx.navigateTo({
       url: `/packages/delivery/pages/transfer/index?task_no=${encodeURIComponent(this.data.taskNo)}`,
     })
+  },
+
+  /**
+   * 撤回转单：申请人对本人发起的 pending 申请调用 `POST /transfer-requests/{id}/reject`，
+   * 后端按操作者落终态 `withdrawn`；成功后刷新任务详情（申请行随之变「已撤回」）。
+   * 409 读顶层 `current_status` / `allowed_actions` 后同样刷新（与开始配送同口径）。
+   */
+  async onWithdrawTransfer(event: DatasetEvent<{ requestId: number }>) {
+    if (this.data.withdrawingRequestId !== 0) return
+    const requestId = event.currentTarget.dataset.requestId
+    const key =
+      this.data.withdrawKey !== '' ? this.data.withdrawKey : newIdempotencyKey('transfer-reject')
+    this.setData({ withdrawingRequestId: requestId, withdrawKey: key, errorMessage: '', requestId: '' })
+    try {
+      await rejectTransfer(requestId, key)
+      this.setData({ withdrawingRequestId: 0, withdrawKey: '' })
+      wx.showToast({ title: '已撤回转单', icon: 'success' })
+      await this.load()
+    } catch (error) {
+      if (isApiError(error) && error.status === 409) {
+        const current = error.current_status === undefined ? '' : error.current_status
+        this.setData({ withdrawingRequestId: 0, withdrawKey: '' })
+        wx.showToast({
+          title: current === '' ? '转单状态已变更，请刷新' : `任务状态已变为「${deliveryTaskStatusText(current)}」`,
+          icon: 'none',
+        })
+        await this.load()
+        return
+      }
+      if (isSessionTerminated(error)) return
+      if (isApiError(error) && error.status === 422) {
+        this.setData({ withdrawingRequestId: 0, withdrawKey: '' })
+      } else {
+        this.setData({ withdrawingRequestId: 0 })
+      }
+      const view = describeError(error)
+      this.setData({ errorMessage: view.message, requestId: view.request_id })
+      if (isApiError(error) && error.status === 403) {
+        this.setData({ withdrawKey: '' })
+        void this.load(true)
+      }
+    }
   },
 
   goReject() {

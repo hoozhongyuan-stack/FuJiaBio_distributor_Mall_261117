@@ -152,6 +152,22 @@
   flex: 1;
 }
 
+.withdraw-transfer {
+  display: inline-block;
+  margin-top: var(--space-2);
+  padding: 6rpx 20rpx;
+  border: 1rpx solid var(--color-action-primary-bg);
+  border-radius: var(--radius-tag);
+  color: var(--color-action-primary-bg);
+  font-size: var(--font-caption-size);
+  line-height: 1.6;
+  align-self: flex-start;
+}
+
+.withdraw-transfer--disabled {
+  opacity: 0.5;
+}
+
 .bar-actions {
   width: 100%;
   justify-content: flex-end;
