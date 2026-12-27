@@ -7,6 +7,8 @@
 //   2. Error 必须带 request_id；409 字段平铺顶层；details 只放数组；
 //   3. 错误码枚举含 INTERNAL，且不得出现内部占位 NOT_IMPLEMENTED。
 // YAML 解析严格收口：禁止 anchor/tag/Alias（含别名映射键）与重复键，避免词法绕过伪造 200 $ref。
+// 边界：contracts/openapi.yaml 一律使用标准 yaml 库解析；yaml-mini.mjs 仅服务
+// scripts/monitoring/verify_alert_rules.mjs 的告警规则解析，不得作为契约解析入口。
 //
 // 用法：node contracts/check.mjs   （失败退出码 1）
 
@@ -3870,6 +3872,7 @@ for (const path of M5_05_PATHS) {
   // security: [] / 缺省回落全局匿名等 fail-open 绕过）。
   const poolDetailOp = doc?.paths?.['/delivery-tasks/{task_no}/pool-detail']?.get
   const incomingOp = doc?.paths?.['/couriers/me/transfer-requests']?.get
+  const taskDetailOp = doc?.paths?.['/delivery-tasks/{task_no}']?.get
   const poolDetailOk =
     poolDetailOp?.responses?.['200']?.content?.['application/json']?.schema
   const incomingOk = incomingOp?.responses?.['200']?.content?.['application/json']?.schema
@@ -3913,7 +3916,10 @@ for (const path of M5_05_PATHS) {
     incomingOp,
     'MP-B3 GET /couriers/me/transfer-requests',
   )
-  const taskDetailOp = doc?.paths?.['/delivery-tasks/{task_no}']?.get
+  assertExplicitMiniBearerSecurity(
+    taskDetailOp,
+    'MP-B3 GET /delivery-tasks/{task_no}',
+  )
   assertExactRefSchema(
     taskDetailOp?.responses?.['200']?.content?.['application/json']?.schema,
     '#/components/schemas/CourierTaskDetail',
@@ -3926,6 +3932,10 @@ for (const path of M5_05_PATHS) {
   check(
     incomingOp?.responses?.['401']?.$ref === '#/components/responses/Unauthorized',
     'MP-B3 GET /couriers/me/transfer-requests 必须声明 401 Unauthorized 响应',
+  )
+  check(
+    taskDetailOp?.responses?.['401']?.$ref === '#/components/responses/Unauthorized',
+    'MP-B3 GET /delivery-tasks/{task_no} 必须声明 401 Unauthorized 响应',
   )
   check(
     doc?.components?.securitySchemes?.miniBearer?.type === 'http' &&

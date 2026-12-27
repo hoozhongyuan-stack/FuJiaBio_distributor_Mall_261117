@@ -1,13 +1,13 @@
 // 契约守卫自身的负向回归（标准 YAML 解析器 yaml 见 contracts/package.json）：防 fail-open。
 //
-// 口径：1 正向 + 10 组负向（展开 105 个变异）。
+// 口径：1 正向 + 10 组负向（展开 110 个变异）。
 // 正向：当前 openapi.yaml 必须零失败；
 // 负向：逐组改坏契约文本，守卫必须失败且给出可定位信息：
-//   1) 路径级 200 绑定（16）：pool-detail 5、delivery-tasks items 1、delivery-tasks
-//      根包装 6、任务详情 200 精确 $ref 4（含 sibling properties/description、allOf/oneOf 包装）；
+//   1) 路径级 200 绑定（17）：pool-detail 5、delivery-tasks items 1、delivery-tasks
+//      根包装 6、任务详情 200 精确 $ref 4（含 sibling properties/description、allOf/oneOf 包装）+ 缺 401；
 //   2) 路径级 200 绑定 inbox（7）：items 改指 DeliveryTask / anyOf/allOf 替换 /
 //      items 同级 oneOf / wrapper 同级 anyOf/allOf / 缺 401；
-//   3) 鉴权（8）：两个 operation 的 security: [] / 多方案 / 混匿名 / 非空 scope；
+//   3) 鉴权（12）：三个 operation（task detail / pool-detail / inbox）的 security: [] / 多方案 / 混匿名 / 非空 scope；
 //   4) 闭集关键字白名单与 patternProperties（30）：原有 17 + 非对象属性
 //      null/true/[]/字符串（Pool/Courier 各 4）、标量 {}/缺 type/type 含 object、
 //      Pool 子树 phone_number 变体、非闭集根缺失 additionalProperties: false；
@@ -31,6 +31,7 @@ import { validateContract } from './check.mjs'
 const here = dirname(fileURLToPath(import.meta.url))
 const baseline = readFileSync(join(here, 'openapi.yaml'), 'utf8')
 
+const TASK_PATH = '/delivery-tasks/{task_no}'
 const POOL_PATH = '/delivery-tasks/{task_no}/pool-detail'
 const INBOX_PATH = '/couriers/me/transfer-requests'
 
@@ -382,6 +383,13 @@ test('负向 1/10：路径级 200 绑定 pool-detail / delivery-tasks / task det
       'CourierTaskDetail',
     ])
   }
+
+  const taskNo401 = mutatePath(baseline, TASK_PATH, (body) => {
+    const target = "        '401':\n          $ref: '#/components/responses/Unauthorized'\n"
+    assertMutationIncludes(body, target, 'task detail 401')
+    return body.replace(target, '')
+  })
+  expectFailure(taskNo401, '任务详情缺 401', ['GET /delivery-tasks/{task_no}', '401'])
 })
 
 test('负向 2/10：路径级 200 绑定 inbox（7 个变异）', () => {
@@ -445,9 +453,9 @@ test('负向 2/10：路径级 200 绑定 inbox（7 个变异）', () => {
   expectFailure(no401, 'inbox 缺 401', ['transfer-requests', '401'])
 })
 
-test('负向 3/10：鉴权 security（8 个变异：[] / 多方案 / 混匿名 / 非空 scope）', () => {
+test('负向 3/10：鉴权 security（12 个变异：[] / 多方案 / 混匿名 / 非空 scope）', () => {
   const secBlock = '      security:\n        - miniBearer: []\n'
-  for (const path of [POOL_PATH, INBOX_PATH]) {
+  for (const path of [POOL_PATH, INBOX_PATH, TASK_PATH]) {
     const empty = mutatePath(baseline, path, (body) => {
       assertMutationIncludes(body, secBlock, `${path} security`)
       return body.replace(secBlock, '      security: []\n')
@@ -986,5 +994,5 @@ test('负向 10/10：B-1 非字符串键与 B-2 指令/合并键文档模型收�
   expectFailure(unusedTag, '%TAG 未使用也必须拒绝', ['禁止 YAML 文档指令', '%TAG'])
 
   // 计数护栏放在 test() 主体内，避免 Node 22 下 after 钩子失败不改变退出码。
-  assert.equal(mutationTotal, 105, '负向回归必须精确展开 105 个变异')
+  assert.equal(mutationTotal, 110, '负向回归必须精确展开 110 个变异')
 })

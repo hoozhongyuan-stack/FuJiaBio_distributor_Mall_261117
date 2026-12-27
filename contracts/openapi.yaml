@@ -2316,6 +2316,8 @@ paths:
         当前责任人（`courier` 身份且档案启用）查看本人任务：任务概要、订单行（签收页录入）、
         交接历史（转单记录）、签收明细（已签收时）与可转单对象；不含成本与预估配送费。
         非责任人返回 403（U104），任务不存在返回 404。
+      security:
+        - miniBearer: []
       parameters:
         - $ref: '#/components/parameters/TaskNo'
       responses:
@@ -2325,6 +2327,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/CourierTaskDetail'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
         '404':
