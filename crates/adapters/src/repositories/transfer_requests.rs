@@ -148,6 +148,11 @@ impl TransferRequestRepository for PgTransferRequests {
                 Ok(None) => Ok(None),
                 // `ux_transfer_pending` 兜底：并发插入同任务第二条 pending 视为「已有待确认」。
                 Err(err) if is_pending_conflict(&err) => Ok(None),
+                // 0031：`ux_transfer_request_proof_file` 兜底：同一凭证被多条转单申请复用 → 409。
+                Err(err) if is_proof_conflict(&err) => Err(AppError::StateConflict {
+                    current_status: "proof_file_in_use".to_string(),
+                    allowed_actions: vec!["upload_new_proof".to_string()],
+                }),
                 Err(err) => Err(map_sqlx_error(err)),
             }
         })
@@ -279,6 +284,17 @@ fn is_pending_conflict(err: &sqlx::Error) -> bool {
         sqlx::Error::Database(db)
             if db.code().as_deref() == Some("23505")
                 && db.constraint() == Some("ux_transfer_pending")
+    )
+}
+
+/// 0031：同一凭证被多条转单申请复用时触发 `ux_transfer_request_proof_file` 唯一冲突。
+/// 该冲突不属于「同任务已有 pending」，而是显式的「凭证已被占用」——用例层需翻译为 409 而非 500。
+fn is_proof_conflict(err: &sqlx::Error) -> bool {
+    matches!(
+        err,
+        sqlx::Error::Database(db)
+            if db.code().as_deref() == Some("23505")
+                && db.constraint() == Some("ux_transfer_request_proof_file")
     )
 }
 
