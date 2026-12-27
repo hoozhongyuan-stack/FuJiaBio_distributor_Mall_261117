@@ -2537,8 +2537,14 @@ test('MP-B1 静态：路由与自定义 TabBar 配置齐全，新页面 token-on
   assert.ok(cartWxss.includes('padding-bottom: 16rpx'))
   assert.ok(cartWxss.includes('padding-bottom: calc(180rpx + var(--layout-tab-bar-height) + env(safe-area-inset-bottom))'))
   const categoryWxss = read('pages/category/index.wxss')
-  assert.match(categoryWxss, /\.category-page\s*\{[\s\S]*?padding-bottom:\s*calc\(220rpx \+ var\(--layout-tab-bar-height\) \+ env\(safe-area-inset-bottom\)\)/)
-  assert.match(categoryWxss, /\.cat-cart\s*\{[\s\S]*?bottom:\s*calc\(var\(--layout-tab-bar-height\) \+ env\(safe-area-inset-bottom\)\)/)
+  assert.match(
+    categoryWxss,
+    /\.category-page\s*\{[\s\S]*?padding-bottom:\s*calc\(\s*var\(--layout-tab-bar-height\) \+ env\(safe-area-inset-bottom\) \+ var\(--space-2\) \+ var\(--layout-sticky-bar-height\) \+\s*var\(--layout-page-gutter\)\s*\)/,
+  )
+  assert.match(
+    categoryWxss,
+    /\.cat-cart\s*\{[\s\S]*?bottom:\s*calc\(var\(--layout-tab-bar-height\) \+ env\(safe-area-inset-bottom\) \+ var\(--space-2\)\)/,
+  )
   assert.match(categoryWxss, /\.cat-cart\s*\{[\s\S]*?padding:\s*16rpx 24rpx;/)
   for (const rel of ['pages/checkout/index.wxss', 'pages/address/list/index.wxss', 'pages/order/detail/index.wxss']) {
     assert.ok(!read(rel).includes('layout-tab-bar-height'), `${rel} 为非 Tab 页，不应叠加 TabBar 高度`)

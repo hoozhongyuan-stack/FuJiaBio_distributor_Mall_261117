@@ -169,28 +169,43 @@
 
 .search-input {
   flex: 1;
+  /* 显式高度 + 纵向 padding 归零：避免原生 input 默认高度被 .input 的 20rpx 上下内边距压扁导致占位裁切 */
+  height: var(--layout-button-height-sm);
+  min-height: var(--layout-button-height-sm);
+  padding: 0 24rpx;
+  box-sizing: border-box;
 }
 
-.banner-swiper {
-  height: 320rpx;
+/* Banner：图片区固定比例并裁剪溢出，标题卡独立在轮播外，圆点只留在图片内 */
+.banner-card {
   margin-bottom: var(--layout-section-gap);
-  border-radius: var(--radius-card);
-  overflow: hidden;
-}
-
-.banner {
-  height: 100%;
   border-radius: var(--radius-card);
   overflow: hidden;
   background: var(--color-bg-card);
 }
 
-.banner-image {
+.banner-swiper {
   width: 100%;
   height: 240rpx;
+  display: block;
+}
+
+.banner-media {
+  position: relative;
+  width: 100%;
+  height: 240rpx;
+  overflow: hidden;
+  background: var(--color-bg-inset);
+}
+
+.banner-image {
+  display: block;
+  width: 100%;
+  height: 100%;
 }
 
 .banner-placeholder {
+  height: 240rpx;
   margin-bottom: var(--layout-section-gap);
   border-radius: var(--radius-card);
   overflow: hidden;
