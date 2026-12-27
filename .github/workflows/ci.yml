@@ -142,6 +142,7 @@ jobs:
       # 守卫自检含负向回归（oneOf 夹带手机号/成本、200 改指 DeliveryTask、security: [] 等绕过必须失败）。
       - name: 契约校验
         run: |
+          npm ci --prefix contracts --no-audit --no-fund
           node contracts/check.mjs
           node --test contracts/check.test.mjs
           node contracts/yaml-mini.test.mjs

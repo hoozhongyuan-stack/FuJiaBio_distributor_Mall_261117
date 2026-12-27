@@ -1,6 +1,6 @@
-// 契约守卫自身的负向回归（无第三方依赖）：防 fail-open。
+// 契约守卫自身的负向回归（标准 YAML 解析器 yaml 见 contracts/package.json）：防 fail-open。
 //
-// 口径：1 正向 + 7 组负向（展开 77 个变异）。
+// 口径：1 正向 + 9 组负向（展开 89 个变异）。
 // 正向：当前 openapi.yaml 必须零失败；
 // 负向：逐组改坏契约文本，守卫必须失败且给出可定位信息：
 //   1) 路径级 200 绑定（16）：pool-detail 5、delivery-tasks items 1、delivery-tasks
@@ -14,12 +14,16 @@
 //   5) IncomingTransferRequest 组合关键字（2）：根 oneOf、属性级 oneOf 夹带手机号/成本；
 //   6) N1 大厅列表隐藏手机号说明与类型（2）；
 //   7) YAML 标签/重复键伪造 200（12）：三处 200 的 schema/content/application/json
-//      标签重复键覆盖（9）+ 普通重复键（3）。
+//      标签重复键覆盖（9）+ 普通重复键（3）；
+//   8) 标准解析器绕过回归（9）：B1 "sche\u006da" 转义重复键、B2 &k.1 别名键、
+//      B3 &a!!str content 邻接，各注入三处 200；
+//   9) OpenAPI 200 结构键收口（3）：Response/Media Type/content 额外键藏身位。
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
+import { parseDocument } from 'yaml'
 import { validateContract } from './check.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -106,8 +110,74 @@ function duplicate200Key(raw, path, level, keyLabel) {
   })
 }
 
-test('正向：当前 openapi.yaml 通过（零失败）+ 纯 $ref 白名单口径', () => {
+// B1/B2/B3：标准解析器绕过注入（旧自研词法 fail-open，标准解析器+AST 审计必须拒绝）。
+function injectBypass200(raw, path, kind) {
+  return mutatePath(raw, path, (body) => {
+    const marker = "        '200':\n"
+    const start = body.indexOf(marker)
+    assert.notEqual(start, -1, `${path} 缺少 200 响应`)
+    const after = body.slice(start + marker.length)
+    const nextMatch = after.match(/\n {8}'[0-9]{3}':/)
+    const next = nextMatch ? nextMatch.index : -1
+    const block = next < 0 ? after : after.slice(0, next)
+    const suffix = next < 0 ? '' : after.slice(next)
+    let extra
+    if (kind === 'B1') {
+      const escapedSchemaKey = '"sche' + '\\u006da":'
+      extra = `\n              ${escapedSchemaKey}\n${EVIL_200_SCHEMA}`
+    } else if (kind === 'B2') {
+      extra = "\n              anchor_holder: &k.1 leak\n              *k.1 : 1"
+    } else if (kind === 'B3') {
+      extra = `\n          &a!!str content:\n            application/json:\n              schema:\n${EVIL_200_SCHEMA}`
+    } else {
+      throw new Error(`未知注入类型 ${kind}`)
+    }
+    return body.slice(0, start + marker.length) + block + extra + suffix
+  })
+}
+
+// 在指定 200 的响应/媒体层级追加 JSON 片段（每行按给定缩进），用于结构键收口负向。
+function appendTo200(raw, path, lines) {
+  return mutatePath(raw, path, (body) => {
+    const marker = "        '200':\n"
+    const start = body.indexOf(marker)
+    assert.notEqual(start, -1, `${path} 缺少 200 响应`)
+    const after = body.slice(start + marker.length)
+    const nextMatch = after.match(/\n {8}'[0-9]{3}':/)
+    const next = nextMatch ? nextMatch.index : -1
+    const block = next < 0 ? after : after.slice(0, next)
+    const suffix = next < 0 ? '' : after.slice(next)
+    const extra = '\n' + lines.join('\n')
+    return body.slice(0, start + marker.length) + block + extra + suffix
+  })
+}
+
+test('正向：当前 openapi.yaml 通过（零失败）+ 纯 $ref 白名单口径 + 标准解析器交叉断言', () => {
   assert.deepEqual(failuresOf(baseline), [])
+
+  // 标准解析器交叉断言：同一文件用 yaml 解析出的三处 200 绑定必须保持原样。
+  const standardDoc = parseDocument(baseline, { uniqueKeys: true })
+  assert.deepEqual(standardDoc.errors, [])
+  const standard = standardDoc.toJS()
+  assert.deepEqual(
+    standard.paths['/delivery-tasks/{task_no}'].get.responses['200'].content['application/json'].schema,
+    { $ref: '#/components/schemas/CourierTaskDetail' },
+  )
+  assert.deepEqual(
+    standard.paths['/delivery-tasks/{task_no}/pool-detail'].get.responses['200'].content[
+      'application/json'
+    ].schema,
+    { $ref: '#/components/schemas/PoolTaskDetail' },
+  )
+  assert.deepEqual(
+    standard.paths['/couriers/me/transfer-requests'].get.responses['200'].content[
+      'application/json'
+    ].schema,
+    {
+      type: 'array',
+      items: { $ref: '#/components/schemas/IncomingTransferRequest' },
+    },
+  )
 
   // 白名单 $ref 口径与 assertRefsStrictAndClosed 一致：纯 $ref 属性不得被判为标量多余关键字。
   const pureRef = mutateSchema(baseline, 'PoolTaskDetail', (body) => {
@@ -132,7 +202,7 @@ test('正向：当前 openapi.yaml 通过（零失败）+ 纯 $ref 白名单口�
   )
 })
 
-test('负向 1/7：路径级 200 绑定 pool-detail / delivery-tasks / task detail（16 个变异）', () => {
+test('负向 1/9：路径级 200 绑定 pool-detail / delivery-tasks / task detail（16 个变异）', () => {
   const refLine = "                $ref: '#/components/schemas/PoolTaskDetail'"
 
   const changedRef = mutatePath(baseline, POOL_PATH, (body) => {
@@ -288,7 +358,7 @@ test('负向 1/7：路径级 200 绑定 pool-detail / delivery-tasks / task deta
   }
 })
 
-test('负向 2/7：路径级 200 绑定 inbox（7 个变异）', () => {
+test('负向 2/9：路径级 200 绑定 inbox（7 个变异）', () => {
   const itemsRef = "                  $ref: '#/components/schemas/IncomingTransferRequest'"
 
   const changedRef = mutatePath(baseline, INBOX_PATH, (body) => {
@@ -349,7 +419,7 @@ test('负向 2/7：路径级 200 绑定 inbox（7 个变异）', () => {
   expectFailure(no401, 'inbox 缺 401', ['transfer-requests', '401'])
 })
 
-test('负向 3/7：鉴权 security（8 个变异：[] / 多方案 / 混匿名 / 非空 scope）', () => {
+test('负向 3/9：鉴权 security（8 个变异：[] / 多方案 / 混匿名 / 非空 scope）', () => {
   const secBlock = '      security:\n        - miniBearer: []\n'
   for (const path of [POOL_PATH, INBOX_PATH]) {
     const empty = mutatePath(baseline, path, (body) => {
@@ -386,7 +456,7 @@ const PATTERN_BLOCK =
 const NESTED_PATTERN_BLOCK =
   "          patternProperties:\n            x_:\n              type: object\n              properties:\n                receiver_phone: { type: string }\n                cost_price: { type: integer }\n"
 
-test('负向 4/7：闭集关键字白名单、属性对象与 patternProperties（30 个变异）', () => {
+test('负向 4/9：闭集关键字白名单、属性对象与 patternProperties（30 个变异）', () => {
   const incomingRoot = mutateSchema(baseline, 'IncomingTransferRequest', (body) => {
     const target = '      type: object\n      additionalProperties: false\n'
     assertMutationIncludes(body, target, 'Incoming root')
@@ -528,9 +598,12 @@ test('负向 4/7：闭集关键字白名单、属性对象与 patternProperties�
         )
       }
       if (target.startsWith('          items:')) {
+        const requiredAnchor =
+          '            required: [request_id, task_no, from_courier_id, to_courier_id, initiated_by, status,\n                       reason, created_at, decided_at]\n'
+        assertMutationIncludes(body, requiredAnchor, 'Courier transfers items required')
         return body.replace(
-          target,
-          `${target}            if:\n              type: string\n            then:\n              type: string\n`,
+          requiredAnchor,
+          `${requiredAnchor}            if:\n              type: string\n            then:\n              type: string\n`,
         )
       }
       return body.replace(
@@ -621,7 +694,7 @@ test('负向 4/7：闭集关键字白名单、属性对象与 patternProperties�
   ])
 })
 
-test('负向 5/7：IncomingTransferRequest 组合关键字（2 个变异：根/属性 oneOf 夹带）', () => {
+test('负向 5/9：IncomingTransferRequest 组合关键字（2 个变异：根/属性 oneOf 夹带）', () => {
   const rootOneOf = mutateSchema(baseline, 'IncomingTransferRequest', (body) => {
     const target = '      type: object\n      additionalProperties: false\n'
     assertMutationIncludes(body, target, 'Incoming root')
@@ -653,7 +726,7 @@ test('负向 5/7：IncomingTransferRequest 组合关键字（2 个变异：根/�
   ])
 })
 
-test('负向 6/7：N1 大厅列表隐藏手机号守卫（2 个变异）', () => {
+test('负向 6/9：N1 大厅列表隐藏手机号守卫（2 个变异）', () => {
   const descBroken = mutatePath(baseline, '/delivery-tasks', (body) => {
     const target = '**抢单前隐藏电话（N1）**：`scope=pool` 大厅列表的 `receiver_phone` 固定返回 `null`'
     assertMutationIncludes(body, target, 'N1 desc')
@@ -673,7 +746,7 @@ test('负向 6/7：N1 大厅列表隐藏手机号守卫（2 个变异）', () =>
   ])
 })
 
-test('负向 7/7：三处 200 的 schema/content/application/json 标签重复键与普通重复键（12 个变异）', () => {
+test('负向 7/9：三处 200 的 schema/content/application/json 标签重复键与普通重复键（12 个变异）', () => {
   const paths = [
     '/delivery-tasks/{task_no}',
     '/delivery-tasks/{task_no}/pool-detail',
@@ -691,7 +764,7 @@ test('负向 7/7：三处 200 的 schema/content/application/json 标签重复�
       const tag = tags[p][l]
       const mutated = duplicate200Key(baseline, paths[p], level, tag)
       expectFailure(mutated, `${paths[p]} 200 ${level} 标签重复键`, [
-        '不支持的 YAML 超子集语法（标签）',
+        '不支持的 YAML 扩展特性',
       ])
     }
     // 普通重复键：每个路径轮换覆盖一层（schema/content/application/json）
@@ -702,6 +775,51 @@ test('负向 7/7：三处 200 的 schema/content/application/json 标签重复�
     ])
   }
 
+})
+
+test('负向 8/9：B1 转义键 / B2 &k.1 别名键 / B3 &a!!str 邻接注入三处 200（9 个变异）', () => {
+  const paths = [
+    '/delivery-tasks/{task_no}',
+    '/delivery-tasks/{task_no}/pool-detail',
+    '/couriers/me/transfer-requests',
+  ]
+  const cases = [
+    ['B1', '"sche\\u006da" 转义重复键', ['映射存在重复键']],
+    ['B2', '&k.1 别名键', ['不支持的 YAML 扩展特性', 'Alias', 'anchor']],
+    ['B3', '&a!!str content 邻接', ['不支持的 YAML 扩展特性', 'anchor']],
+  ]
+  for (const path of paths) {
+    for (const [kind, label, includes] of cases) {
+      const mutated = injectBypass200(baseline, path, kind)
+      expectFailure(mutated, `${path} 200 ${label}`, includes)
+    }
+  }
+
+})
+
+test('负向 9/9：OpenAPI 200 Response / Media Type / content 结构键收口（3 个变异）', () => {
+  const extraResponseKey = appendTo200(baseline, '/delivery-tasks/{task_no}', [
+    '          schema: { type: object }',
+  ])
+  expectFailure(extraResponseKey, '200 Response 额外 schema 键', [
+    'OpenAPI 200 Response 仅允许 description/content/headers/links/x-*',
+  ])
+
+  const extraMediaType = appendTo200(baseline, '/delivery-tasks/{task_no}/pool-detail', [
+    '            text/plain:',
+    '              schema: { type: string }',
+  ])
+  expectFailure(extraMediaType, '受审 200 content 额外 text/plain 媒体类型', [
+    '配送员 200 content 仅允许 application/json',
+  ])
+
+  const extraMediaKey = appendTo200(baseline, '/couriers/me/transfer-requests', [
+    '              bogus: 1',
+  ])
+  expectFailure(extraMediaKey, '200 Media Type 额外 bogus 键', [
+    'OpenAPI 200 Media Type 仅允许 schema/example/examples/encoding/x-*',
+  ])
+
   // 计数护栏放在 test() 主体内，避免 Node 22 下 after 钩子失败不改变退出码。
-  assert.equal(mutationTotal, 77, '负向回归必须精确展开 77 个变异')
+  assert.equal(mutationTotal, 89, '负向回归必须精确展开 89 个变异')
 })

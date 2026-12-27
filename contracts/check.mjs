@@ -1,17 +1,57 @@
 #!/usr/bin/env node
-// 契约结构校验（B4）：不依赖第三方库，直接对 openapi.yaml 做定点断言。
+// 契约结构校验（B4）：使用标准 YAML 解析库 yaml（contracts/package.json devDependency）
+// 解析 openapi.yaml 后做定点断言。
 //
 // 校验的不是「YAML 语法对不对」，而是「前后端依赖的几条硬约定有没有被改坏」：
 //   1. 基路径统一 /api/v1（B5 与路由、Nginx、Vite 三处一致）；
 //   2. Error 必须带 request_id；409 字段平铺顶层；details 只放数组；
 //   3. 错误码枚举含 INTERNAL，且不得出现内部占位 NOT_IMPLEMENTED。
+// YAML 解析严格收口：禁止 anchor/tag/Alias（含别名映射键）与重复键，避免词法绕过伪造 200 $ref。
 //
 // 用法：node contracts/check.mjs   （失败退出码 1）
 
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, join, resolve } from 'node:path'
-import { parseYaml } from './yaml-mini.mjs'
+import { parseDocument, isAlias, isMap, isScalar, isSeq } from 'yaml'
+
+// 遍历标准 YAML 解析 AST：任何节点带 anchor/tag，或出现 Alias（含作为映射键）都拒绝。
+function assertNoYamlExtensions(document) {
+  const problems = []
+  const seen = new Set()
+  const walk = (node, path) => {
+    if (!node || typeof node !== 'object' || seen.has(node)) return
+    seen.add(node)
+    if (isAlias(node)) {
+      problems.push(`Alias（别名）${path} -> *${String(node.source ?? '')}`)
+      return
+    }
+    if (node.anchor !== undefined && node.anchor !== null && node.anchor !== '') {
+      problems.push(`anchor(&) ${path}: ${String(node.anchor)}`)
+    }
+    if (node.tag !== undefined && node.tag !== null && node.tag !== '') {
+      problems.push(`tag(!) ${path}: ${String(node.tag)}`)
+    }
+    if (isMap(node)) {
+      for (const pair of node.items) {
+        const keyNode = pair && pair.key
+        let keyLabel = '?'
+        if (keyNode && isScalar(keyNode)) keyLabel = String(keyNode.value)
+        else if (keyNode && isAlias(keyNode)) keyLabel = `*${String(keyNode.source ?? '')}`
+        walk(keyNode, `${path}.key(${keyLabel})`)
+        walk(pair && pair.value, `${path}[${JSON.stringify(keyLabel)}]`)
+      }
+      return
+    }
+    if (isSeq(node)) {
+      node.items.forEach((item, index) => walk(item, `${path}[${index}]`))
+    }
+  }
+  walk(document?.contents, '$')
+  if (problems.length > 0) {
+    throw new Error(`不支持的 YAML 扩展特性（anchor/tag/Alias）：${problems.join('; ')}`)
+  }
+}
 
 export function validateContract(raw) {
   const failures = []
@@ -21,9 +61,78 @@ export function validateContract(raw) {
 
 let doc = null
 try {
-  doc = parseYaml(raw)
+  const document = parseDocument(raw, { uniqueKeys: true })
+  const problems = []
+  try {
+    assertNoYamlExtensions(document)
+  } catch (err) {
+    problems.push(err.message)
+  }
+  if (document.errors.length > 0) {
+    const messages = document.errors.map((err) => String(err.message).split('\n')[0].trim())
+    const duplicate = messages.some((message) =>
+      /Map keys must be unique|Duplicated mapping key/i.test(message),
+    )
+    problems.push(
+      duplicate
+        ? `映射存在重复键（Map keys must be unique）：${messages.join('; ')}`
+        : messages.join('; '),
+    )
+  }
+  if (problems.length > 0) {
+    throw new Error(problems.join('；'))
+  }
+  doc = document.toJS()
 } catch (err) {
-  failures.push(`openapi.yaml 无法按最小 YAML 子集解析：${err.message}`)
+  failures.push(`openapi.yaml 无法按标准 YAML 解析：${err.message}`)
+}
+
+// ---------- 1.0 OpenAPI 200 响应结构键收口 ----------
+// 200 Response 只允许 description/content/headers/links + x-*；
+// 所有 200 Media Type 只允许 schema/example/examples/encoding + x-*；
+// 配送员受审 200 的 content 只允许 application/json。
+{
+  const isPlainObject = (value) =>
+    value !== null && typeof value === 'object' && !Array.isArray(value)
+  const allowedResponseKeys = new Set(['description', 'content', 'headers', 'links'])
+  const allowedMediaKeys = new Set(['schema', 'example', 'examples', 'encoding'])
+  const auditedJson200Paths = new Set([
+    '/delivery-tasks/{task_no}',
+    '/delivery-tasks/{task_no}/pool-detail',
+    '/couriers/me/transfer-requests',
+    '/delivery-tasks',
+  ])
+  for (const [path, pathItem] of Object.entries(doc?.paths ?? {})) {
+    if (!isPlainObject(pathItem)) continue
+    for (const [method, operation] of Object.entries(pathItem)) {
+      if (method === 'parameters' || !isPlainObject(operation)) continue
+      const response = operation.responses?.['200']
+      if (!isPlainObject(response)) continue
+      for (const key of Object.keys(response)) {
+        check(
+          allowedResponseKeys.has(key) || key.startsWith('x-'),
+          `OpenAPI 200 Response 仅允许 description/content/headers/links/x-*（${method.toUpperCase()} ${path}），发现 ${key}`,
+        )
+      }
+      if (isPlainObject(response.content)) {
+        for (const [mediaType, media] of Object.entries(response.content)) {
+          if (auditedJson200Paths.has(path)) {
+            check(
+              mediaType === 'application/json',
+              `配送员 200 content 仅允许 application/json（${method.toUpperCase()} ${path}），发现 ${mediaType}`,
+            )
+          }
+          if (!isPlainObject(media)) continue
+          for (const key of Object.keys(media)) {
+            check(
+              allowedMediaKeys.has(key) || key.startsWith('x-'),
+              `OpenAPI 200 Media Type 仅允许 schema/example/examples/encoding/x-*（${method.toUpperCase()} ${path} ${mediaType}），发现 ${key}`,
+            )
+          }
+        }
+      }
+    }
+  }
 }
 
 // ---------- 1. 基路径 ----------
