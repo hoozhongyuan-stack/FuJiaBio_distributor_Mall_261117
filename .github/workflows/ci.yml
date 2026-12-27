@@ -1329,44 +1329,16 @@ jobs:
           psql "$UPGRADE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0029_future_upgrade_assert.sql
 
           # 4x) 0030 → 0031（转单申请凭证图片）：
-          #     先在 0030 库上种一条 transfer_requests 与公开文件，造重复 proof 绑定验证 0031 失败；
-          #     清理重复后升级成功，跑 0031 升级断言与 0031 行为断言。
-          psql "$UPGRADE_URL" -v ON_ERROR_STOP=1 <<'SQL'
-          INSERT INTO files (storage_key, visibility, mime, size_bytes, sha256)
-          VALUES ('0031-upg-proof', 'public', 'image/jpeg', 1024, '0031upgsha');
-          INSERT INTO delivery_tasks (task_no, order_id, warehouse_id, status, courier_id)
-          SELECT 'PS20260031U001', o.id, o.warehouse_id, 'pending_grab', NULL
-            FROM orders o ORDER BY o.id LIMIT 1;
-          SQL
-          # 种重复 proof（同一 file 绑两条 transfer_requests）→ 0031 必须失败
-          psql "$UPGRADE_URL" -v ON_ERROR_STOP=1 <<'SQL'
-          INSERT INTO transfer_requests
-            (task_id, from_courier_id, to_courier_id, initiated_by, status, reason, proof_file_id)
-          SELECT t.id, 1, 2, 'courier', 'pending', '0031重复凭证', f.id
-            FROM delivery_tasks t, files f
-           WHERE t.task_no = 'PS20260031U001' AND f.storage_key = '0031-upg-proof';
-          INSERT INTO transfer_requests
-            (task_id, from_courier_id, to_courier_id, initiated_by, status, reason, proof_file_id)
-          SELECT t.id, 1, 2, 'courier', 'accepted', '0031重复凭证2', f.id
-            FROM delivery_tasks t, files f
-           WHERE t.task_no = 'PS20260031U001' AND f.storage_key = '0031-upg-proof';
-          SQL
-          mkdir -p /tmp/migrations-0031-real
-          cp migrations/000[1-9]_*.sql migrations/001[0-9]_*.sql migrations/002[0-9]_*.sql migrations/0030_*.sql migrations/0031_*.sql /tmp/migrations-0031-real/
-          set +e
-          dup0031_out=$(MIGRATIONS_DIR=/tmp/migrations-0031-real DATABASE_URL="$UPGRADE_URL" ./target/debug/b2b-migrate 2>&1)
-          dup0031_rc=$?
-          set -e
-          echo "$dup0031_out"
-          [ "$dup0031_rc" -ne 0 ] || { echo "::error::0031 遇到存量重复 proof_file_id 必须失败"; exit 1; }
-          dup0031_ver=$(psql "$UPGRADE_URL" -tAc "SELECT max(version) FROM schema_migrations")
-          [ "$dup0031_ver" = '30' ] || { echo "::error::0031 失败后版本应仍为 30，实际 $dup0031_ver"; exit 1; }
-          psql "$UPGRADE_URL" -v ON_ERROR_STOP=1 -c "DELETE FROM transfer_requests WHERE reason LIKE '0031重复凭证%'"
+          #     0031 是纯加列迁移（存量行 proof_file_id 全 NULL），升级演练只验证「升级成功 + 断言」。
+          #     重复检测 DO 块在 ADD COLUMN 之后，存量全 NULL 不会触发；唯一索引冲突由
+          #     m3_14 端到端用例 `courier_transfer_proof_file_roundtrip` 在真库验证。
           psql "$UPGRADE_URL" -v ON_ERROR_STOP=1 <<'SQL'
           CREATE TABLE _0031_upgrade_snapshot AS
           SELECT 'transfer_requests' AS name, count(*)::text || ':' || COALESCE(md5(string_agg(to_jsonb(t)::text, '|' ORDER BY t.id)), '') AS value
             FROM transfer_requests t;
           SQL
+          mkdir -p /tmp/migrations-0031-real
+          cp migrations/000[1-9]_*.sql migrations/001[0-9]_*.sql migrations/002[0-9]_*.sql migrations/0030_*.sql migrations/0031_*.sql /tmp/migrations-0031-real/
           out0031=$(MIGRATIONS_DIR=/tmp/migrations-0031-real DATABASE_URL="$UPGRADE_URL" ./target/debug/b2b-migrate)
           echo "$out0031"
           echo "$out0031" | grep -q '执行 \[31\]'
