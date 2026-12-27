@@ -74,6 +74,7 @@ interface PoolDetailData {
   unavailable: boolean
   unavailableMessage: string
   missingTaskNo: boolean
+  unloaded: boolean
   showFee: boolean
   reduceMotion: boolean
   skeletonState: string
@@ -151,6 +152,7 @@ Page({
     unavailable: false,
     unavailableMessage: '',
     missingTaskNo: false,
+    unloaded: false,
     showFee: false,
     reduceMotion: false,
     skeletonState: 'loading',
@@ -178,6 +180,10 @@ Page({
     if (this.data.taskNo !== '' && this.data.detail !== null) {
       void this.load()
     }
+  },
+
+  onUnload() {
+    this.setData({ unloaded: true })
   },
 
   onPullDownRefresh() {
@@ -358,6 +364,8 @@ Page({
     try {
       await grabTask(taskNo, key)
       this.setData({ grabbing: false, grabKey: '' })
+      // 抢单进行中用户经系统返回离开本页后，回调不得再把大厅替换成任务详情（栈错乱）。
+      if (this.data.unloaded) return
       wx.showToast({ title: '抢单成功', icon: 'success' })
       wx.redirectTo({
         url: `/packages/delivery/pages/task/detail/index?task_no=${encodeURIComponent(taskNo)}`,

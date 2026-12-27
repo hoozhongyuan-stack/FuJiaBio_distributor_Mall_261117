@@ -1,10 +1,10 @@
 // 契约守卫自身的负向回归（无第三方依赖）：防 fail-open。
 //
-// 口径：1 正向 + 6 组负向（展开 29 个变异）。
+// 口径：1 正向 + 6 组负向（展开 30 个变异）。
 // 正向：当前 openapi.yaml 必须零失败；
 // 负向：逐组改坏契约文本，守卫必须失败且给出可定位信息：
-//   1) 路径级 200 绑定 pool-detail（5）：改指 DeliveryTask / anyOf/allOf 替换 $ref /
-//      同级 oneOf 夹带 / 缺 401；
+//   1) 路径级 200 绑定 pool-detail / delivery-tasks（6）：改指 DeliveryTask / anyOf/allOf
+//      替换 $ref / 同级 oneOf 夹带 / 缺 401 / 大厅列表 items 改指带成本/恒真手机号 schema；
 //   2) 路径级 200 绑定 inbox（7）：items 改指 DeliveryTask / anyOf/allOf 替换 /
 //      items 同级 oneOf / wrapper 同级 anyOf/allOf / 缺 401；
 //   3) 鉴权（8）：两个 operation 的 security: [] / 多方案 / 混匿名 / 非空 scope；
@@ -28,7 +28,7 @@ const INBOX_PATH = '/couriers/me/transfer-requests'
 let mutationTotal = 0
 
 after(() => {
-  assert.equal(mutationTotal, 29, '负向回归必须精确展开 29 个变异')
+  assert.equal(mutationTotal, 30, '负向回归必须精确展开 30 个变异')
 })
 
 function mutatePath(raw, path, mutate) {
@@ -80,7 +80,7 @@ test('正向：当前 openapi.yaml 通过（零失败）', () => {
   assert.deepEqual(failuresOf(baseline), [])
 })
 
-test('负向 1/6：路径级 200 绑定 pool-detail（5 个变异）', () => {
+test('负向 1/6：路径级 200 绑定 pool-detail / delivery-tasks（6 个变异）', () => {
   const refLine = "                $ref: '#/components/schemas/PoolTaskDetail'"
 
   const changedRef = mutatePath(baseline, POOL_PATH, (body) => {
@@ -115,6 +115,16 @@ test('负向 1/6：路径级 200 绑定 pool-detail（5 个变异）', () => {
     return body.replace(target, '')
   })
   expectFailure(no401, 'pool-detail 缺 401', ['pool-detail', '401'])
+
+  const tasksItemsRef = mutatePath(baseline, '/delivery-tasks', (body) => {
+    const target = "                      $ref: '#/components/schemas/DeliveryTask'"
+    assertMutationIncludes(body, target, 'delivery-tasks 200.items.items $ref')
+    return body.replace(target, "                      $ref: '#/components/schemas/DeliveryTaskDetail'")
+  })
+  expectFailure(tasksItemsRef, 'GET /delivery-tasks 200.items 改指带成本/恒真手机号 schema', [
+    '/delivery-tasks 200.items',
+    'DeliveryTask',
+  ])
 })
 
 test('负向 2/6：路径级 200 绑定 inbox（7 个变异）', () => {

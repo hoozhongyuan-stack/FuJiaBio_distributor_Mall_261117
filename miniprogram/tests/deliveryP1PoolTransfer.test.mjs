@@ -537,6 +537,30 @@ test('P1 池详情：缺少 task_no 给返回大厅出口；grabbing 期间拦�
   assert.equal(failed.data.requestId, '')
 })
 
+test('P1 池详情：抢单中系统返回（onUnload）后成功回调不再 redirectTo 任务详情', async (t) => {
+  setupTimers(t)
+  resetWx()
+  const pendingGrab = deferred()
+  const { api } = makeApi({
+    fetchPoolTaskDetail: async () => makePoolDetail(),
+    grabTask: async () => pendingGrab.promise,
+  })
+  const page = loadPage('packages/delivery/pages/pool/detail/index.ts', { api })
+  page.onLoad({ task_no: 'SH20261215001' })
+  await flush()
+  await flush()
+  tickSkeletonExit(t)
+  const redirectBefore = wxState.redirectTo.length
+  const grabPromise = page.onGrab()
+  assert.equal(page.data.grabbing, true)
+  page.onUnload()
+  assert.equal(page.data.unloaded, true)
+  pendingGrab.resolve(makeTask({ status: 'pending_delivery' }))
+  await grabPromise
+  assert.equal(wxState.redirectTo.length, redirectBefore, '已卸载不得跳转替换大厅栈')
+  assert.equal(page.data.grabbing, false)
+})
+
 test('P1 池详情：409 缺少 current_status 使用「手慢了，该单已被抢走」兜底', async (t) => {
   setupTimers(t)
   resetWx()

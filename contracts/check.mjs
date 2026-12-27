@@ -2784,6 +2784,39 @@ for (const path of M5_05_PATHS) {
         String(taskPhone?.description ?? '').includes('scope=pool'),
       'MP-B3 DeliveryTask.receiver_phone 必须声明为 [string, null] 并写明 scope=pool 领取前隐藏',
     )
+    // 路径级 200 items 精确绑定 DeliveryTask：防改指带成本/恒真手机号的其它 schema。
+    const tasksOkSchema =
+      tasksGet?.responses?.['200']?.content?.['application/json']?.schema
+    const tasksItemsSchema = tasksOkSchema?.properties?.items
+    check(
+      tasksItemsSchema !== null &&
+        typeof tasksItemsSchema === 'object' &&
+        !Array.isArray(tasksItemsSchema) &&
+        tasksItemsSchema.type === 'array',
+      'MP-B3 GET /delivery-tasks 200.items 必须为 type=array',
+    )
+    if (
+      tasksItemsSchema !== null &&
+      typeof tasksItemsSchema === 'object' &&
+      !Array.isArray(tasksItemsSchema)
+    ) {
+      for (const key of ['oneOf', 'anyOf', 'allOf', 'patternProperties']) {
+        check(
+          !Object.prototype.hasOwnProperty.call(tasksItemsSchema, key),
+          `MP-B3 GET /delivery-tasks 200.items 禁止同级 ${key}（防绕过路径级绑定）`,
+        )
+      }
+      const allowedTasksItemsKeys = new Set(['type', 'description', 'items'])
+      check(
+        Object.keys(tasksItemsSchema).every((key) => allowedTasksItemsKeys.has(key)),
+        `MP-B3 GET /delivery-tasks 200.items 只允许 type/items（description 可选），实际 ${JSON.stringify(Object.keys(tasksItemsSchema))}`,
+      )
+      assertExactRefSchema(
+        tasksItemsSchema.items,
+        '#/components/schemas/DeliveryTask',
+        'MP-B3 GET /delivery-tasks 200.items.items',
+      )
+    }
   }
 
   // PoolTaskDetail：白名单闭合、C17 裁决（复用任务详情字段 + 隐藏电话）、无配送员/成本字段。
