@@ -136,6 +136,7 @@ pub struct AddressResponse {
 #[derive(Debug, Serialize)]
 pub struct InviteResolutionResponse {
     pub salesperson_id: i64,
+    pub salesperson_name: Option<String>,
     pub ownership_changed: bool,
     pub current_owner_id: Option<i64>,
 }
@@ -358,6 +359,7 @@ pub async fn resolve_invite(
 
     Ok(Json(InviteResolutionResponse {
         salesperson_id: resolution.salesperson_id.get(),
+        salesperson_name: resolution.salesperson_name,
         ownership_changed: resolution.ownership_changed,
         current_owner_id: resolution.current_owner_id.map(|id| id.get()),
     }))

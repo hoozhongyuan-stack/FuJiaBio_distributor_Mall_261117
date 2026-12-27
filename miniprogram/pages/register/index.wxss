@@ -46,3 +46,24 @@
   color: var(--color-text-secondary);
   word-break: break-all;
 }
+
+.invite-source-card {
+  margin-bottom: var(--space-2);
+}
+
+.invite-source-text {
+  margin: 12rpx 0 16rpx;
+  font-size: var(--font-body-size);
+  line-height: var(--font-body-line-height);
+  color: var(--color-text-primary);
+}
+
+.invite-cancel {
+  margin-top: 16rpx;
+  min-height: var(--layout-tap-target-min);
+  display: flex;
+  align-items: center;
+  color: var(--color-text-link);
+  font-size: var(--font-secondary-size);
+  line-height: var(--font-secondary-line-height);
+}

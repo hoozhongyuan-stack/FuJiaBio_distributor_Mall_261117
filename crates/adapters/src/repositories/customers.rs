@@ -11,11 +11,12 @@ use chrono::{DateTime, Utc};
 use sqlx::{Postgres, QueryBuilder, Row};
 
 use b2b_modules::{
-    AddressInput, CustomerAddress, CustomerApplicationInput, CustomerFilter, CustomerLevel,
-    CustomerLevelInput, CustomerProfile, CustomerProfileUpdate, CustomerRepository, CustomerStatus,
-    FollowUpInput, FollowUpRecord, IdentityProfile, InviteResolution, OpeningBalanceInput,
-    OwnershipChange, PaymentMethodSet, RecordScope, ReviewDecision, SalespersonInvite,
-    TransferGuard, VisitInput, VisitRecord,
+    AddressInput, ApplicationSubmitOutcome, CustomerAddress, CustomerApplicationInput,
+    CustomerFilter, CustomerLevel, CustomerLevelInput, CustomerProfile, CustomerProfileUpdate,
+    CustomerRepository, CustomerStatus, FollowUpInput, FollowUpRecord, IdentityProfile,
+    InviteAttributionCandidate, InviteResolution, OpeningBalanceInput, OwnershipChange,
+    PaymentMethodSet, RecordScope, ReviewDecision, SalespersonInvite, TransferGuard, VisitInput,
+    VisitRecord,
 };
 
 use super::invoices::FILE_REFERENCES_SQL;
@@ -308,9 +309,30 @@ impl CustomerRepository for PgCustomers {
         tx: &'a mut dyn TransactionHandle,
         identity_id: IdentityId,
         input: &'a CustomerApplicationInput,
-    ) -> BoxFuture<'a, Result<(CustomerId, CustomerStatus), AppError>> {
+    ) -> BoxFuture<'a, Result<ApplicationSubmitOutcome, AppError>> {
         Box::pin(async move {
             let tx = downcast_tx(tx)?;
+            // 提交前状态/归属：用于归因门禁（仅新建与驳回重提可写归属）与审计 from。
+            let existing = sqlx::query(
+                "SELECT status, salesperson_id FROM customers WHERE identity_id = $1 FOR UPDATE",
+            )
+            .bind(identity_id.get())
+            .fetch_optional(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            let (previous_status, previous_salesperson_id) = match existing {
+                Some(row) => {
+                    let status_raw: String = row.try_get("status").map_err(map_sqlx_error)?;
+                    let status = CustomerStatus::from_literal(&status_raw)
+                        .ok_or_else(|| AppError::Internal(format!("未知客户状态：{status_raw}")))?;
+                    let owner = row
+                        .try_get::<Option<i64>, _>("salesperson_id")
+                        .map_err(map_sqlx_error)?
+                        .map(IdentityId::new);
+                    (Some(status), owner)
+                }
+                None => (None, None),
+            };
             // 同一账号只有一份有效申请：identity_id 唯一；驳回后重新申请回到 pending，
             // 并清空上一次审核人/审核时间，避免重提后仍展示旧审核信息。
             let row = sqlx::query(
@@ -345,17 +367,20 @@ impl CustomerRepository for PgCustomers {
             let status_raw: String = row.try_get("status").map_err(map_sqlx_error)?;
             let status = CustomerStatus::from_literal(&status_raw)
                 .ok_or_else(|| AppError::Internal(format!("未知客户状态：{status_raw}")))?;
-            Ok((
-                CustomerId::new(row.try_get("id").map_err(map_sqlx_error)?),
+            Ok(ApplicationSubmitOutcome {
+                customer_id: CustomerId::new(row.try_get("id").map_err(map_sqlx_error)?),
                 status,
-            ))
+                previous_status,
+                previous_salesperson_id,
+            })
         })
     }
 
-    fn assign_owner_if_unassigned<'a>(
+    fn assign_owner_for_application<'a>(
         &'a self,
         tx: &'a mut dyn TransactionHandle,
         customer_id: CustomerId,
+        expected_owner: Option<IdentityId>,
         salesperson_id: IdentityId,
         reason: &'a str,
         actor_user_id: Option<UserId>,
@@ -365,13 +390,15 @@ impl CustomerRepository for PgCustomers {
             let affected = sqlx::query(
                 r#"
                 UPDATE customers
-                   SET salesperson_id = $2,
+                   SET salesperson_id = $3,
                        version = version + 1
                  WHERE id = $1
-                   AND salesperson_id IS NULL
+                   AND salesperson_id IS NOT DISTINCT FROM $2
+                   AND salesperson_id IS DISTINCT FROM $3
                 "#,
             )
             .bind(customer_id.get())
+            .bind(expected_owner.map(IdentityId::get))
             .bind(salesperson_id.get())
             .execute(&mut **tx)
             .await
@@ -385,10 +412,11 @@ impl CustomerRepository for PgCustomers {
                 r#"
                 INSERT INTO customer_ownership_changes
                   (customer_id, from_salesperson_id, to_salesperson_id, reason, changed_by_user_id)
-                VALUES ($1, NULL, $2, $3, $4)
+                VALUES ($1, $2, $3, $4, $5)
                 "#,
             )
             .bind(customer_id.get())
+            .bind(expected_owner.map(IdentityId::get))
             .bind(salesperson_id.get())
             .bind(reason.trim())
             .bind(actor_user_id.map(UserId::get))
@@ -397,6 +425,62 @@ impl CustomerRepository for PgCustomers {
             .map_err(map_sqlx_error)?;
 
             Ok(true)
+        })
+    }
+
+    fn find_active_invite_by_token<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        token: &'a str,
+    ) -> BoxFuture<'a, Result<Option<InviteAttributionCandidate>, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let row = sqlx::query(
+                r#"
+                SELECT id, salesperson_identity_id
+                  FROM salesperson_invites
+                 WHERE token = $1
+                   AND status = 'active'
+                   AND (expires_at IS NULL OR expires_at > now())
+                "#,
+            )
+            .bind(token)
+            .fetch_optional(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            row.as_ref()
+                .map(|row| {
+                    Ok(InviteAttributionCandidate {
+                        invite_id: row.try_get("id").map_err(map_sqlx_error)?,
+                        salesperson_id: IdentityId::new(
+                            row.try_get("salesperson_identity_id")
+                                .map_err(map_sqlx_error)?,
+                        ),
+                    })
+                })
+                .transpose()
+        })
+    }
+
+    fn record_invite_hit<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        invite_id: i64,
+        user_id: Option<UserId>,
+        customer_id: CustomerId,
+    ) -> BoxFuture<'a, Result<(), AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            sqlx::query(
+                "INSERT INTO salesperson_invite_hits (invite_id, user_id, customer_id) VALUES ($1, $2, $3)",
+            )
+            .bind(invite_id)
+            .bind(user_id.map(UserId::get))
+            .bind(customer_id.get())
+            .execute(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            Ok(())
         })
     }
 
@@ -1143,11 +1227,12 @@ impl CustomerRepository for PgCustomers {
             let tx = downcast_tx(tx)?;
             let row = sqlx::query(
                 r#"
-                SELECT id, salesperson_identity_id
-                  FROM salesperson_invites
-                 WHERE token = $1
-                   AND status = 'active'
-                   AND (expires_at IS NULL OR expires_at > now())
+                SELECT i.id, i.salesperson_identity_id, sp.name AS salesperson_name
+                  FROM salesperson_invites i
+                  LEFT JOIN salespeople sp ON sp.identity_id = i.salesperson_identity_id
+                 WHERE i.token = $1
+                   AND i.status = 'active'
+                   AND (i.expires_at IS NULL OR i.expires_at > now())
                 "#,
             )
             .bind(token)
@@ -1161,6 +1246,11 @@ impl CustomerRepository for PgCustomers {
                 row.try_get("salesperson_identity_id")
                     .map_err(map_sqlx_error)?,
             );
+            let salesperson_name = row
+                .try_get::<Option<String>, _>("salesperson_name")
+                .map_err(map_sqlx_error)?
+                .map(|name| name.trim().to_owned())
+                .filter(|name| !name.is_empty());
 
             sqlx::query(
                 "INSERT INTO salesperson_invite_hits (invite_id, user_id, customer_id) VALUES ($1, $2, $3)",
@@ -1192,6 +1282,7 @@ impl CustomerRepository for PgCustomers {
 
             Ok(InviteResolution {
                 salesperson_id,
+                salesperson_name,
                 ownership_changed: false,
                 current_owner_id: current_owner.map(IdentityId::new),
             })

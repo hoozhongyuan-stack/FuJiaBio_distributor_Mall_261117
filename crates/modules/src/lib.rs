@@ -66,11 +66,12 @@ pub use catalog::{
     sanitize_detail_html_readonly,
 };
 pub use customer::{
-    AddressInput, CustomerAddress, CustomerApplicationInput, CustomerFacade, CustomerFilter,
-    CustomerLevel, CustomerLevelInput, CustomerProfile, CustomerProfileUpdate, CustomerRepository,
-    CustomerStatus, FollowUpInput, FollowUpRecord, IdentityProfile, InviteResolution,
-    OpeningBalanceInput, OwnershipChange, PaymentMethodSet, RecordScope, ReviewDecision,
-    ReviewOutcome, SalespersonInvite, TransferGuard, VisitInput, VisitRecord,
+    AddressInput, ApplicationSubmitOutcome, CustomerAddress, CustomerApplicationInput,
+    CustomerApplicationResult, CustomerFacade, CustomerFilter, CustomerLevel, CustomerLevelInput,
+    CustomerProfile, CustomerProfileUpdate, CustomerRepository, CustomerStatus, FollowUpInput,
+    FollowUpRecord, IdentityProfile, InviteAttributionCandidate, InviteAttributionOutcome,
+    InviteResolution, OpeningBalanceInput, OwnershipChange, PaymentMethodSet, RecordScope,
+    ReviewDecision, ReviewOutcome, SalespersonInvite, TransferGuard, VisitInput, VisitRecord,
     effective_payment_methods,
 };
 pub use delivery::{

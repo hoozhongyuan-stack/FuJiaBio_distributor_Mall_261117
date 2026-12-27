@@ -651,6 +651,18 @@ export function fetchCustomerProfile(): Promise<CustomerProfile> {
   return get<CustomerProfile>('/customers/me')
 }
 
+export interface InviteResolution {
+  salesperson_id: number
+  salesperson_name: string | null
+  ownership_changed: boolean
+  current_owner_id: number | null
+}
+
+/** 匿名解析邀请来源（只记录来源命中，不改归属）；邀请无效/过期/停用返回 404。 */
+export function resolveInvite(token: string): Promise<InviteResolution> {
+  return post<InviteResolution>(`/invites/${encodeURIComponent(token)}/resolve`)
+}
+
 /** 提交/重新提交注册资料（驳回后重提回到 pending，不新建档案）。 */
 export function submitCustomerApplication(
   input: CustomerApplicationInput,

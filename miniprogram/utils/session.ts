@@ -46,11 +46,19 @@ export function getToken(): string {
   return memoryToken ?? ''
 }
 
-/** 登录成功后写入令牌。 */
+/** 登录成功后写入令牌；切换账号时清掉上一个账号的暂存邀请 token。 */
 export function setToken(token: string): void {
+  const previous = memoryToken
   memoryToken = token
   tokenLoaded = true
   wx.setStorageSync(TOKEN_KEY, token)
+  if (previous !== null && previous !== '' && previous !== token) {
+    try {
+      wx.removeStorageSync('b2b_pending_invite')
+    } catch {
+      // 清缓存失败不阻断登录
+    }
+  }
 }
 
 /** 读取最近一次已知的 identity_kind；未知返回空字符串。 */
@@ -113,11 +121,16 @@ export function clearRealToken(): void {
   wx.removeStorageSync(TOKEN_KEY)
 }
 
-/** 退出登录或会话失效时清掉真实令牌、开发期假令牌与身份缓存（不动代客范围，由 `clearActingScope` 负责）。 */
+/** 退出登录或会话失效时清掉真实令牌、开发期假令牌、身份缓存与暂存邀请 token。 */
 export function clearToken(): void {
   clearRealToken()
   clearDevMockToken()
   clearIdentityKind()
+  try {
+    wx.removeStorageSync('b2b_pending_invite')
+  } catch {
+    // 清缓存失败不阻断退出
+  }
 }
 
 /** 是否有登录态（真实令牌或开发期假令牌；是否有效由请求层/后端判定）。 */

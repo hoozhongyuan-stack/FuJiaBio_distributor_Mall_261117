@@ -3586,12 +3586,20 @@ for (const path of M5_05_PATHS) {
     Boolean(props.invite_token),
     '邀请归因注册：POST /customers/applications 请求体缺少 invite_token 字段',
   )
+  check(
+    props.invite_token?.maxLength === 128,
+    `邀请归因注册：invite_token 必须声明 maxLength=128（实际 ${props.invite_token?.maxLength}）`,
+  )
   const inviteDesc = String(props.invite_token?.description ?? '')
   for (const marker of [
-    '有效且未过期',
-    'customers.salesperson_id',
-    '已有归属不覆盖',
-    '无效、过期或停用 token 忽略',
+    '最长 128 字符',
+    '仅新建申请与驳回重提',
+    'kind=salesperson',
+    'status=active',
+    '驳回重提可按新邀请改归属',
+    'pending/approved/disabled 不写归属',
+    '无效、过期',
+    '邀请行停用或业务员停用一律忽略',
     '不阻断注册',
   ]) {
     check(
@@ -3599,6 +3607,51 @@ for (const path of M5_05_PATHS) {
       `邀请归因注册：invite_token 契约说明缺少口径标记 ${marker}`,
     )
   }
+
+  const reviewSalesperson =
+    doc?.paths?.['/admin/customers/{customer_id}/review']?.post?.requestBody
+      ?.content?.['application/json']?.schema?.properties?.salesperson_id
+  const reviewSalespersonDesc = String(reviewSalesperson?.description ?? '')
+  for (const marker of [
+    '显式传入时必须存在、kind=salesperson 且启用',
+    '同事务写一条归属变更记录',
+    '已有归属（含邀请归因）保留原业务员',
+  ]) {
+    check(
+      reviewSalespersonDesc.includes(marker),
+      `邀请归因注册：审核 salesperson_id 描述缺少口径标记 ${marker}`,
+    )
+  }
+
+  const customerResolve = doc?.paths?.['/invites/{token}/resolve']?.post
+  const customerResolveDesc = String(customerResolve?.responses?.['200']?.description ?? '')
+  for (const marker of ['不改归属', '注册申请邀请归因', 'salesperson_name']) {
+    check(
+      customerResolveDesc.includes(marker),
+      `邀请归因注册：客户侧 resolve 描述缺少口径标记 ${marker}`,
+    )
+  }
+  const customerResolveProps =
+    customerResolve?.responses?.['200']?.content?.['application/json']?.schema?.properties ?? {}
+  check(
+    Boolean(customerResolveProps.salesperson_name),
+    '邀请归因注册：客户侧 resolve 响应缺少 salesperson_name',
+  )
+
+  const salesResolve = doc?.paths?.['/sales/invites/{token}/resolve']?.post
+  const salesResolveDesc = String(salesResolve?.description ?? '')
+  for (const marker of ['不改归属', '注册申请邀请归因', 'salesperson_name']) {
+    check(
+      salesResolveDesc.includes(marker),
+      `邀请归因注册：业务员侧 resolve 描述缺少口径标记 ${marker}`,
+    )
+  }
+  const salesResolveProps =
+    salesResolve?.responses?.['200']?.content?.['application/json']?.schema?.properties ?? {}
+  check(
+    Boolean(salesResolveProps.salesperson_name),
+    '邀请归因注册：业务员侧 resolve 响应缺少 salesperson_name',
+  )
 }
 
 // N3：动态零引用检查（覆盖全部 components.schemas；Session 为 M0 基线已知例外）

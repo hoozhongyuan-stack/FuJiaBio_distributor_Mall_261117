@@ -63,6 +63,9 @@ const wxState = {
   photoBytes: JPEG_BYTES,
   storage: new Map(),
   keySeq: 0,
+  shareMenuShow: 0,
+  shareMenuHide: 0,
+  shareMenuLast: '',
 }
 
 function resetWx() {
@@ -82,6 +85,9 @@ function resetWx() {
   wxState.photoBytes = JPEG_BYTES
   wxState.storage = new Map()
   wxState.keySeq = 0
+  wxState.shareMenuShow = 0
+  wxState.shareMenuHide = 0
+  wxState.shareMenuLast = ''
 }
 
 globalThis.wx = {
@@ -137,6 +143,14 @@ globalThis.wx = {
     wxState.storage.delete(key)
   },
   getStorageInfoSync: () => ({ keys: [...wxState.storage.keys()] }),
+  showShareMenu: () => {
+    wxState.shareMenuShow += 1
+    wxState.shareMenuLast = 'show'
+  },
+  hideShareMenu: () => {
+    wxState.shareMenuHide += 1
+    wxState.shareMenuLast = 'hide'
+  },
   request: () => {
     throw new Error('页面不得直接调用 wx.request')
   },
@@ -745,6 +759,7 @@ test('API 映射：客户注册申请仅在携带邀请 token 时传 invite_toke
     phone: '13800138000',
     invite_token: '   ',
   })
+  await api.resolveInvite('inv-token-1')
   assert.deepEqual(calls[0], {
     path: '/customers/applications',
     data: {
@@ -756,6 +771,7 @@ test('API 映射：客户注册申请仅在携带邀请 token 时传 invite_toke
   })
   assert.equal('invite_token' in calls[1].data, false, '未携带邀请时不传 invite_token')
   assert.equal('invite_token' in calls[2].data, false, '空白邀请 token 不传')
+  assert.deepEqual(calls[3], { path: '/invites/inv-token-1/resolve', data: undefined })
 })
 
 // ---------- MP-P08 领券中心 ----------
@@ -1432,27 +1448,64 @@ test('邀请客户：生成邀请展示口令/分享参数，复制与海报占�
   assert.equal(forbidden.page.data.forbidden, true)
 })
 
-test('邀请客户：分享路径携带 invite token 落到注册页；无 token 时退回注册页', async (t) => {
+test('邀请客户：仅 token 就绪后展示转发菜单；加载中/失败/403 隐藏', async (t) => {
   setupTimers(t)
   resetWx()
+  let resolveInvite
+  const ready = new Promise((resolve) => {
+    resolveInvite = resolve
+  })
   const { page } = loadPage('packages/salesman/pages/invite/index.ts', {
-    createSalesInvite: async () => ({
-      invite_id: 8,
-      token: 'inv-token-share',
-      sun_code_payload: 'invite:inv-token-share',
-      share_target: 'home',
-      share_ref: null,
-      expires_at: '2027-01-25T00:00:00Z',
-    }),
+    createSalesInvite: async () => {
+      await ready
+      return {
+        invite_id: 8,
+        token: 'inv-token-share',
+        sun_code_payload: 'invite:inv-token-share',
+        share_target: 'home',
+        share_ref: null,
+        expires_at: '2027-01-25T00:00:00Z',
+      }
+    },
   })
   page.onLoad()
+  assert.equal(wxState.shareMenuLast, 'hide', 'token 未就绪时隐藏转发菜单')
+  assert.equal(wxState.shareMenuShow, 0)
+  resolveInvite()
   await settle(t)
+  assert.equal(page.data.loaded, true)
+  assert.equal(wxState.shareMenuLast, 'show', 'token 就绪后展示转发菜单')
   const share = page.onShareAppMessage()
   assert.ok(share.title.length > 0)
   assert.equal(share.path, '/pages/register/index?invite_token=inv-token-share')
-
   page.setData({ tokenText: '' })
-  assert.equal(page.onShareAppMessage().path, '/pages/register/index')
+  assert.equal(page.onShareAppMessage().path, '/pages/index/index')
+
+  // 加载失败：隐藏转发菜单
+  resetWx()
+  const failed = loadPage('packages/salesman/pages/invite/index.ts', {
+    createSalesInvite: async () => {
+      throw apiError(500, '服务暂时不可用')
+    },
+  })
+  failed.page.onLoad()
+  await settle(t)
+  assert.equal(failed.page.data.errorMessage, '服务暂时不可用')
+  assert.equal(wxState.shareMenuLast, 'hide')
+  assert.equal(wxState.shareMenuShow, 0)
+
+  // 403：隐藏转发菜单
+  resetWx()
+  const forbidden = loadPage('packages/salesman/pages/invite/index.ts', {
+    createSalesInvite: async () => {
+      throw apiError(403, '缺少 sales.edit')
+    },
+  })
+  forbidden.page.onLoad()
+  await settle(t)
+  assert.equal(forbidden.page.data.forbidden, true)
+  assert.equal(wxState.shareMenuLast, 'hide')
+  assert.equal(wxState.shareMenuShow, 0)
 })
 
 test('邀请客户：下拉刷新复用未过期 token，不重复创建；过期或重新生成才新建', async (t) => {
@@ -2588,6 +2641,8 @@ test('MP-B2 静态：路由/定位权限、骨架/空态/错误/无权限锚点�
   assert.ok(inviteTs.includes('onShareAppMessage'), '邀请页需实现分享回调')
   assert.ok(inviteTs.includes('encodeURIComponent(token)'), '分享路径需携带编码后的 invite token')
   assert.ok(inviteTs.includes('/pages/register/index?invite_token='), '分享落地页需为注册页并带 invite_token')
+  assert.ok(inviteTs.includes('syncShareMenu'), '邀请页需按 token 就绪态同步转发菜单')
+  assert.ok(inviteTs.includes('hideShareMenu'), '未就绪/失败/403 需隐藏转发菜单')
   const deliveryHomeWxss = read('packages/delivery/pages/home/index.wxss')
   assert.ok(deliveryHomeWxss.includes('.hero-link') && deliveryHomeWxss.includes('min-height: var(--layout-tap-target-min)'))
   assert.ok(!deliveryHomeWxss.includes('min-height: 44rpx'))

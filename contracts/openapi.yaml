@@ -2890,10 +2890,13 @@ paths:
                 phone: { type: string }
                 invite_token:
                   type: string
+                  maxLength: 128
                   description: >-
-                    可选业务员邀请 token（邀请分享路径 `?invite_token=` 传入）。有效且未过期时，
-                    注册申请记录邀请来源并把 `customers.salesperson_id` 落为邀请业务员（仅当前未归属时
-                    写入并追加归属变更记录；已有归属不覆盖）；无效、过期或停用 token 忽略，不阻断注册。
+                    可选业务员邀请 token（邀请分享路径 `?invite_token=` 传入，最长 128 字符，超长 422）。
+                    仅新建申请与驳回重提场景尝试归因；有效且未过期、归属业务员身份 `kind=salesperson` 且
+                    `status=active` 时记录邀请命中并写入 `customers.salesperson_id` 与归属变更记录
+                    （驳回重提可按新邀请改归属；pending/approved/disabled 不写归属）；无效、过期、
+                    邀请行停用或业务员停用一律忽略，不阻断注册。
       responses:
         '200':
           description: 申请已受理
@@ -3040,13 +3043,16 @@ paths:
       responses:
         '200':
           description: |
-            返回来源业务员与当前归属；`ownership_changed` 恒为 false —— 归属只能由后台交接修改。
+            返回来源业务员（`salesperson_name` 取业务员档案姓名，未建档/为空时 `null`，前端用中性文案）
+            与当前归属；本端点只记录来源命中，`ownership_changed` 恒为 false，不改归属。
+            归属仅由注册申请邀请归因（仅新建/驳回重提、业务员在职）、后台审核指派或后台交接写入。
           content:
             application/json:
               schema:
                 type: object
                 properties:
                   salesperson_id: { type: integer, format: int64 }
+                  salesperson_name: { type: string, nullable: true }
                   ownership_changed: { type: boolean }
                   current_owner_id:
                     type: integer
@@ -3411,8 +3417,10 @@ paths:
                   type: integer
                   format: int64
                   description: |
-                    通过时分配业务员，同事务写一条归属变更记录；必须存在、kind=salesperson 且启用（否则 422）。
-                    `customer_scope=own` 缺省归属审核人自己、不得指派他人；`all` 范围缺省保持未分配。
+                    通过时可分配业务员：显式传入时必须存在、kind=salesperson 且启用（否则 422），
+                    同事务写一条归属变更记录（与原归属相同不写）。
+                    `customer_scope=own` 缺省归属审核人自己、不得指派他人；`all` 范围缺省不指定业务员：
+                    未归属保持未分配，已有归属（含邀请归因）保留原业务员。
                 reject_reason:
                   type: string
                   maxLength: 200
@@ -4211,7 +4219,11 @@ paths:
   /sales/invites/{token}/resolve:
     post:
       tags: [sales]
-      summary: 业务员侧扫码解析（与客户侧 /invites/{token}/resolve 同语义：不改归属）
+      summary: 业务员侧扫码解析（与客户侧 /invites/{token}/resolve 同语义：只记录来源，不改归属）
+      description: |
+        与客户侧 `POST /invites/{token}/resolve` 同语义：返回来源业务员（`salesperson_name` 取业务员档案姓名，
+        未建档/为空时 `null`，前端用中性文案）与当前归属，只记录来源命中，`ownership_changed` 恒为 false，
+        不改归属；归属仅由注册申请邀请归因（仅新建/驳回重提、业务员在职）、后台审核指派或后台交接写入。
       parameters:
         - name: token
           in: path
@@ -4226,6 +4238,7 @@ paths:
                 type: object
                 properties:
                   salesperson_id: { type: integer, format: int64 }
+                  salesperson_name: { type: string, nullable: true }
                   ownership_changed: { type: boolean }
                   current_owner_id: { type: integer, format: int64, nullable: true }
         '404':

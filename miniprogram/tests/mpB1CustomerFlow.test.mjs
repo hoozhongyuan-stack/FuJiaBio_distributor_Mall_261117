@@ -134,13 +134,18 @@ function makeSession(overrides = {}) {
   const stub = {
     getToken: () => state.token,
     setToken: (token) => {
+      const previous = state.token
       state.token = token
+      if (previous !== '' && previous !== token) {
+        wxState.storage.delete('b2b_pending_invite')
+      }
     },
     hasToken: () => state.token !== '',
     clearToken: () => {
       state.cleared += 1
       state.token = ''
       state.kind = ''
+      wxState.storage.delete('b2b_pending_invite')
     },
     clearRealToken: () => {
       state.token = ''
@@ -1617,11 +1622,17 @@ test('客户注册：驳回回填与原因、停用/通过态、422 字段错误
   assert.equal(fail.page.data.submitting, false)
 })
 
-test('客户注册：邀请分享进入携带 invite_token 提交，成功后清理暂存', async () => {
+test('客户注册：邀请来源展示（姓名/中性文案）、显式确认才提交 invite_token、成功后清理', async () => {
   resetWx()
   const submitted = []
   let profileSubmitted = false
   const { page } = loadPage('pages/register/index.ts', {
+    resolveInvite: async () => ({
+      salesperson_id: 7,
+      salesperson_name: '张三',
+      ownership_changed: false,
+      current_owner_id: null,
+    }),
     fetchCustomerProfile: async () => {
       if (profileSubmitted) return makeProfile({ status: 'pending' })
       throw apiError(404, '尚未提交注册申请')
@@ -1636,41 +1647,261 @@ test('客户注册：邀请分享进入携带 invite_token 提交，成功后清
   await flush()
   assert.equal(page.data.state, 'form')
   assert.equal(page.data.inviteToken, 'inv-token-share-1')
-  assert.equal(wxState.storage.get('b2b_pending_invite_token'), 'inv-token-share-1')
+  assert.ok(page.data.inviteSource.includes('张三'), '有业务员名时展示姓名来源')
+  assert.equal(page.data.inviteConfirmed, false, '显式确认默认未勾选')
+  const stored = wxState.storage.get('b2b_pending_invite')
+  assert.equal(stored.token, 'inv-token-share-1')
+  assert.ok(typeof stored.context === 'string' && stored.context !== '', '暂存需绑定入口上下文')
 
+  // 未确认：提交不携带 invite_token
   page.setData({ companyName: '甲便利店', contactName: '张三', phone: '13800138000', agreed: true })
   await page.onSubmit()
   assert.equal(submitted.length, 1)
-  assert.equal(submitted[0].invite_token, 'inv-token-share-1')
+  assert.equal('invite_token' in submitted[0], false, '未显式确认不得提交 invite_token')
   assert.equal(page.data.state, 'pending')
-  assert.equal(page.data.inviteToken, '')
-  assert.equal(wxState.storage.has('b2b_pending_invite_token'), false, '提交成功后应清理暂存 token')
+  assert.equal(wxState.storage.has('b2b_pending_invite'), false, '提交成功后应清理暂存')
+
+  // 确认后提交携带 token
+  resetWx()
+  const confirmedInputs = []
+  const confirmed = loadPage('pages/register/index.ts', {
+    resolveInvite: async () => ({
+      salesperson_id: 7,
+      salesperson_name: '',
+      ownership_changed: false,
+      current_owner_id: null,
+    }),
+    fetchCustomerProfile: async () => {
+      throw apiError(404, '尚未提交注册申请')
+    },
+    submitCustomerApplication: async (input) => {
+      confirmedInputs.push(input)
+      return { customer_id: 13, status: 'pending' }
+    },
+  })
+  confirmed.page.onLoad({ invite_token: 'inv-token-share-2' })
+  await flush()
+  assert.equal(confirmed.page.data.inviteSource, '来自业务员的邀请', '无业务员名时用中性文案')
+  confirmed.page.onToggleInviteConfirm()
+  assert.equal(confirmed.page.data.inviteConfirmed, true)
+  confirmed.page.setData({ companyName: '甲便利店', contactName: '张三', phone: '13800138000', agreed: true })
+  await confirmed.page.onSubmit()
+  assert.equal(confirmedInputs[0].invite_token, 'inv-token-share-2')
 })
 
-test('客户注册：未登录从分享进入先暂存 token，登录后回到注册页仍带归因提交', async () => {
+test('客户注册：不通过邀请注册取消入口清除 token 与确认态', async () => {
   resetWx()
-  const guest = loadPage('pages/register/index.ts', {}, { token: '' })
-  guest.page.onLoad({ invite_token: 'inv-token-login-2' })
-  await flush()
-  assert.equal(guest.page.data.state, 'login')
-  assert.equal(wxState.storage.get('b2b_pending_invite_token'), 'inv-token-login-2')
-
   const submitted = []
-  const loggedIn = loadPage('pages/register/index.ts', {
+  const { page } = loadPage('pages/register/index.ts', {
+    resolveInvite: async () => ({
+      salesperson_id: 7,
+      salesperson_name: '张三',
+      ownership_changed: false,
+      current_owner_id: null,
+    }),
     fetchCustomerProfile: async () => {
       throw apiError(404, '尚未提交注册申请')
     },
     submitCustomerApplication: async (input) => {
       submitted.push(input)
-      return { customer_id: 13, status: 'pending' }
+      return { customer_id: 14, status: 'pending' }
     },
   })
-  loggedIn.page.onLoad()
+  page.onLoad({ invite_token: 'inv-token-cancel' })
   await flush()
-  assert.equal(loggedIn.page.data.state, 'form')
-  assert.equal(loggedIn.page.data.inviteToken, 'inv-token-login-2')
-  loggedIn.page.setData({ companyName: '乙便利店', contactName: '李四', phone: '13900139000', agreed: true })
-  await loggedIn.page.onSubmit()
+  page.onToggleInviteConfirm()
+  page.onCancelInvite()
+  assert.equal(page.data.inviteToken, '')
+  assert.equal(page.data.inviteSource, '')
+  assert.equal(page.data.inviteConfirmed, false)
+  assert.equal(wxState.storage.has('b2b_pending_invite'), false)
+  assert.equal(wxState.toast.at(-1).title, '已取消邀请归因')
+
+  page.setData({ companyName: '甲便利店', contactName: '张三', phone: '13800138000', agreed: true })
+  await page.onSubmit()
+  assert.equal('invite_token' in submitted[0], false, '取消邀请后不得提交 invite_token')
+})
+
+test('客户注册：邀请 404/解析失败、非客户 403、不可重提状态、退出与切换账号清理 token', async () => {
+  // resolve 404：清理暂存并按普通申请继续
+  resetWx()
+  const notFound = loadPage('pages/register/index.ts', {
+    resolveInvite: async () => {
+      throw apiError(404, '邀请不存在')
+    },
+    fetchCustomerProfile: async () => {
+      throw apiError(404, '尚未提交注册申请')
+    },
+  })
+  notFound.page.onLoad({ invite_token: 'inv-token-expired' })
+  await flush()
+  assert.equal(notFound.page.data.inviteToken, '')
+  assert.equal(wxState.storage.has('b2b_pending_invite'), false)
+
+  // resolve 非 404 失败：保留 token 并用中性文案
+  resetWx()
+  const networkFail = loadPage('pages/register/index.ts', {
+    resolveInvite: async () => {
+      throw apiError(500, '服务暂时不可用')
+    },
+    fetchCustomerProfile: async () => {
+      throw apiError(404, '尚未提交注册申请')
+    },
+  })
+  networkFail.page.onLoad({ invite_token: 'inv-token-network' })
+  await flush()
+  assert.equal(networkFail.page.data.inviteToken, 'inv-token-network')
+  assert.equal(networkFail.page.data.inviteSource, '来自业务员的邀请')
+
+  // 非客户 403：清理 token
+  resetWx()
+  const forbidden = loadPage('pages/register/index.ts', {
+    resolveInvite: async () => ({
+      salesperson_id: 7,
+      salesperson_name: '张三',
+      ownership_changed: false,
+      current_owner_id: null,
+    }),
+    fetchCustomerProfile: async () => {
+      throw apiError(403, '当前会话不是客户身份')
+    },
+  })
+  forbidden.page.onLoad({ invite_token: 'inv-token-403' })
+  await flush()
+  assert.equal(forbidden.page.data.state, 'forbidden')
+  assert.equal(forbidden.page.data.inviteToken, '')
+  assert.equal(wxState.storage.has('b2b_pending_invite'), false)
+
+  // pending/approved/disabled：不可重提状态清理 token
+  for (const status of ['pending', 'approved', 'disabled']) {
+    resetWx()
+    const pageCase = loadPage('pages/register/index.ts', {
+      resolveInvite: async () => ({
+        salesperson_id: 7,
+        salesperson_name: '张三',
+        ownership_changed: false,
+        current_owner_id: null,
+      }),
+      fetchCustomerProfile: async () => makeProfile({ status }),
+    })
+    pageCase.page.onLoad({ invite_token: `inv-token-${status}` })
+    await flush()
+    assert.equal(pageCase.page.data.inviteToken, '', `${status} 应清理邀请 token`)
+    assert.equal(wxState.storage.has('b2b_pending_invite'), false, `${status} 应清理暂存`)
+  }
+
+  // 退出登录（clearToken）与切换账号（会话上下文变化）均清理
+  resetWx()
+  const session = loadPage('pages/register/index.ts', {
+    resolveInvite: async () => ({
+      salesperson_id: 7,
+      salesperson_name: '张三',
+      ownership_changed: false,
+      current_owner_id: null,
+    }),
+    fetchCustomerProfile: async () => {
+      throw apiError(404, '尚未提交注册申请')
+    },
+  })
+  session.page.onLoad({ invite_token: 'inv-token-account' })
+  await flush()
+  assert.ok(wxState.storage.has('b2b_pending_invite'))
+  session.sessionStub.clearToken()
+  assert.equal(wxState.storage.has('b2b_pending_invite'), false, '退出登录应清理暂存邀请')
+
+  resetWx()
+  const accountA = loadPage('pages/register/index.ts', {
+    resolveInvite: async () => ({
+      salesperson_id: 7,
+      salesperson_name: '张三',
+      ownership_changed: false,
+      current_owner_id: null,
+    }),
+    fetchCustomerProfile: async () => {
+      throw apiError(404, '尚未提交注册申请')
+    },
+  })
+  accountA.page.onLoad({ invite_token: 'inv-token-switch' })
+  await flush()
+  assert.ok(wxState.storage.has('b2b_pending_invite'))
+  // 切换账号（会话令牌变化）后重新进入注册页：旧上下文 token 不生效且被清理
+  const accountB = loadPage(
+    'pages/register/index.ts',
+    {
+      fetchCustomerProfile: async () => {
+        throw apiError(404, '尚未提交注册申请')
+      },
+    },
+    { token: 'token-2' },
+  )
+  accountB.page.onLoad()
+  await flush()
+  assert.equal(accountB.page.data.inviteToken, '')
+  assert.equal(wxState.storage.has('b2b_pending_invite'), false)
+})
+
+test('客户注册：页内登录真实 handler 留在注册页并保留邀请 token 完成归因', async () => {
+  resetWx()
+  const loginPhones = []
+  const submitted = []
+  let loggedIn = false
+  const { page, sessionState } = loadPage(
+    'pages/register/index.ts',
+    {
+      resolveInvite: async () => ({
+        salesperson_id: 7,
+        salesperson_name: '张三',
+        ownership_changed: false,
+        current_owner_id: null,
+      }),
+      miniLogin: async (phone) => {
+        loginPhones.push(phone)
+        loggedIn = true
+        return {
+          token: 'customer-token-new',
+          identity_id: 88,
+          expires_in_seconds: 7200,
+          identity_kind: 'customer',
+        }
+      },
+      fetchCustomerProfile: async () => {
+        if (!loggedIn) throw apiError(401, '登录已失效')
+        throw apiError(404, '尚未提交注册申请')
+      },
+      submitCustomerApplication: async (input) => {
+        submitted.push(input)
+        return { customer_id: 15, status: 'pending' }
+      },
+    },
+    { token: '' },
+  )
+  page.onLoad({ invite_token: 'inv-token-login-2' })
+  await flush()
+  assert.equal(page.data.state, 'login')
+  assert.equal(wxState.storage.get('b2b_pending_invite').token, 'inv-token-login-2')
+
+  // 非法手机号不发起登录
+  page.onLoginPhoneInput({ detail: { value: '123' } })
+  await page.onLoginSubmit()
+  assert.equal(loginPhones.length, 0)
+
+  page.onLoginPhoneInput({ detail: { value: '13900139000' } })
+  await page.onLoginSubmit()
+  await flush()
+  assert.deepEqual(loginPhones, ['13900139000'])
+  assert.equal(sessionState.token, 'customer-token-new', '页内登录应写入真实会话令牌')
+  assert.equal(page.data.state, 'form', '登录后应留在注册页并进入申请表单')
+  assert.equal(page.data.inviteToken, 'inv-token-login-2', '登录后保留邀请 token')
+  assert.equal(wxState.switchTab.length, 0, '不得用 switchTab 销毁注册页')
+  assert.equal(wxState.navigateTo.length, 0)
+  assert.ok(
+    wxState.storage.get('b2b_pending_invite').context.startsWith('customer:'),
+    '登录后暂存上下文应重新绑定到当前客户会话',
+  )
+
+  page.onToggleInviteConfirm()
+  page.setData({ companyName: '乙便利店', contactName: '李四', phone: '13900139000', agreed: true })
+  await page.onSubmit()
   assert.equal(submitted.length, 1)
   assert.equal(submitted[0].invite_token, 'inv-token-login-2')
 })
