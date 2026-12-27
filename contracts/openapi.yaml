@@ -2377,9 +2377,11 @@ paths:
         **字段级可见性（R12）**：配送员端仅下发独立收益字段 `courier_fee_cent`（任务上的可空业务规则快照，
         未配置为 `null`，已取消为 `0`，不复用成本/预估字段）；`estimated_delivery_fee_cent` 属成本可见性字段，
         仅后台 `cost.view` + `can_view_cost` 双条件满足时返回，配送员端响应**不包含**；不包含成本/毛利/成本价字段。
-        收件资料按 C17 完整展示。`page` 最小 1、`page_size` 默认 20/上限 100（0/负数按默认归一，超大 offset 返回空页，
-        `meta.total` 为独立 count 不受截断影响）；未登录 401、非配送员/停用身份 403（`IDENTITY_DISABLED`）、
-        scope/status 非法 422。
+        **抢单前隐藏电话（N1）**：`scope=pool` 大厅列表的 `receiver_phone` 固定返回 `null`（大厅列表与池内详情
+        领取前均不返回手机号）；领取后（抢单成功任务进入本人 `scope=mine` / 配送中）任务列表与任务详情按
+        C17 收件资料完整展示、可见手机号；后台列表等既有范围不变。`page` 最小 1、`page_size` 默认 20/上限 100
+        （0/负数按默认归一，超大 offset 返回空页，`meta.total` 为独立 count 不受截断影响）；未登录 401、
+        非配送员/停用身份 403（`IDENTITY_DISABLED`）、scope/status 非法 422。
       security:
         - miniBearer: []
       parameters:
@@ -14164,7 +14166,9 @@ components:
         customer_company: { type: string }
         store_short_name: { type: string, description: 门店简称（未维护为空串，展示可回退公司名） }
         receiver: { type: string }
-        receiver_phone: { type: string }
+        receiver_phone:
+          type: [string, 'null']
+          description: 客户手机号；`scope=pool` 大厅列表领取前固定为 null，抢单后本人任务/详情可见
         receiver_address: { type: string }
         delivery_area: { type: [string, 'null'] }
         expected_slot: { type: [string, 'null'], enum: [am, pm, null] }

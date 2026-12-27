@@ -2650,6 +2650,26 @@ for (const path of M5_05_PATHS) {
     'MP-B3 GET /shop-info 必须匿名可读（security: []）',
   )
 
+  // N1：大厅列表（scope=pool）同样隐藏手机号；领取后 mine/详情可见（契约说明 + 类型闭集）。
+  {
+    const tasksGet = doc?.paths?.['/delivery-tasks']?.get
+    const tasksDesc = String(tasksGet?.description ?? '').replace(/\s+/g, '')
+    check(
+      tasksDesc.includes('**抢单前隐藏电话（N1）**') &&
+        tasksDesc.includes('`scope=pool`大厅列表的`receiver_phone`固定返回`null`') &&
+        tasksDesc.includes('领取后') &&
+        tasksDesc.includes('可见手机号'),
+      'MP-B3 GET /delivery-tasks 说明必须写明 scope=pool 列表隐藏手机号（receiver_phone=null）、领取后可见',
+    )
+    const taskPhone = doc?.components?.schemas?.DeliveryTask?.properties?.receiver_phone
+    check(
+      Array.isArray(taskPhone?.type) &&
+        sameSet(taskPhone.type, ['string', 'null']) &&
+        String(taskPhone?.description ?? '').includes('scope=pool'),
+      'MP-B3 DeliveryTask.receiver_phone 必须声明为 [string, null] 并写明 scope=pool 领取前隐藏',
+    )
+  }
+
   // PoolTaskDetail：白名单闭合、C17 裁决（复用任务详情字段 + 隐藏电话）、无配送员/成本字段。
   const poolSchema = doc?.components?.schemas?.PoolTaskDetail
   check(

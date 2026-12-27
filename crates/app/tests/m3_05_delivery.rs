@@ -750,7 +750,11 @@ async fn u75_publish_grab_and_pool_isolation() {
         .expect("大厅行");
     assert_eq!(row["customer_company"], format!("M3 配送客户{tag}"));
     assert_eq!(row["receiver"], "丁老板");
-    assert_eq!(row["receiver_phone"], "13900001111");
+    assert!(
+        row["receiver_phone"].is_null(),
+        "大厅列表领取前隐藏手机号：{row}"
+    );
+    assert!(!pool.to_string().contains("13900001111"));
     assert_eq!(row["receiver_address"], "上海市浦东新区 M5 路 1 号");
     assert!(
         row.get("estimated_delivery_fee_cent").is_none(),
@@ -799,9 +803,13 @@ async fn u75_publish_grab_and_pool_isolation() {
 
     let (_, mine_f) = get(&fx.router, "/api/v1/delivery-tasks?scope=mine", &f.token).await;
     let mine_f = mine_f["items"].as_array().expect("items 数组");
-    assert!(
-        mine_f.iter().any(|task| task["task_no"] == task_a.as_str()),
-        "抢单后 mine 应出现该任务"
+    let grabbed_row = mine_f
+        .iter()
+        .find(|task| task["task_no"] == task_a.as_str())
+        .expect("抢单后 mine 应出现该任务");
+    assert_eq!(
+        grabbed_row["receiver_phone"], "13900001111",
+        "领取后 mine 可见手机号"
     );
     assert!(
         mine_f.iter().all(|task| task["task_no"] != task_c.as_str()),

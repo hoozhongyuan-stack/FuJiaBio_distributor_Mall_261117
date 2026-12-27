@@ -1094,9 +1094,17 @@ impl DeliveryTaskWorkflow {
             let (tasks, total) = self.delivery.list_tasks(&mut *tx, &filter).await?;
             // 配送员端：成本/预估配送费字段仍按 R12 裁剪（include_fee=false），
             // 仅下发收益口径的单笔配送费 `courier_fee_cent`。
+            // N1：大厅列表（scope=pool）领取前同样隐藏客户手机号（receiver_phone=null）；
+            // 抢单后任务进入 mine / 详情（责任人校验）才可见，其余范围既有口径不变。
             let items = tasks
                 .iter()
-                .map(|task| task_json(task, false, true))
+                .map(|task| {
+                    let mut value = task_json(task, false, true);
+                    if scope == "pool" {
+                        value["receiver_phone"] = Value::Null;
+                    }
+                    value
+                })
                 .collect::<Vec<_>>();
             Ok(json!({
                 "items": items,

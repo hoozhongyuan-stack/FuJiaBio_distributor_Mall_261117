@@ -178,6 +178,32 @@ test('鉴权守卫：两个 operation 缺省/security: []/匿名/换方案必须
   expectFailure(no401, 'inbox 缺少 401', ['transfer-requests', '401'])
 })
 
+test('N1 大厅列表守卫：scope=pool 隐藏手机号说明/类型被改坏必须失败', () => {
+  const descBroken = mutatePath(baseline, '/delivery-tasks', (body) => {
+    const target = '**抢单前隐藏电话（N1）**：`scope=pool` 大厅列表的 `receiver_phone` 固定返回 `null`'
+    assert.ok(body.includes(target))
+    return body.replace(target, '**收件资料完整展示**：`scope=pool` 大厅列表的 `receiver_phone` 固定返回 `null`')
+  })
+  expectFailure(descBroken, 'GET /delivery-tasks 说明去掉 scope=pool 隐藏手机号口径', [
+    '/delivery-tasks',
+    'scope=pool',
+  ])
+
+  const typeBroken = mutateSchema(baseline, 'DeliveryTask', (body) => {
+    const target =
+      "        receiver_phone:\n          type: [string, 'null']\n          description: 客户手机号；`scope=pool` 大厅列表领取前固定为 null，抢单后本人任务/详情可见"
+    assert.ok(body.includes(target))
+    return body.replace(
+      target,
+      '        receiver_phone: { type: string }',
+    )
+  })
+  expectFailure(typeBroken, 'DeliveryTask.receiver_phone 去掉 null 类型', [
+    'DeliveryTask.receiver_phone',
+    'scope=pool',
+  ])
+})
+
 test('IncomingTransferRequest 守卫：根/属性级组合关键字与 oneOf 夹带手机号/成本必须失败', () => {
   const rootOneOf = mutateSchema(baseline, 'IncomingTransferRequest', (body) => {
     const target = '      type: object\n      additionalProperties: false\n'

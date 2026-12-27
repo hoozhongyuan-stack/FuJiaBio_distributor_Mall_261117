@@ -227,6 +227,9 @@ test('P1 静态：池详情路由/入口接线、隐藏电话、盲接字段与�
   assert.ok(poolTs.includes('/packages/delivery/pages/pool/detail/index?task_no='), '大厅需跳转池详情')
   assert.ok(poolWxml.includes('bindtap="onOpenDetail"'), '大厅卡片需有「详情」入口')
   assert.ok(poolWxml.includes('bindtap="onGrab"'), '大厅既有抢单入口保留')
+  assert.ok(poolWxml.includes('领取后可见'), '大厅卡片手机号位显示「领取后可见」占位')
+  assert.ok(!/receiver_phone|\bphone\b/.test(poolWxml), '大厅列表 WXML 不得展示客户手机号')
+  assert.ok(!/\.receiver_phone/.test(poolTs), '大厅列表 TS 不得映射客户手机号')
 
   const detailTs = read('packages/delivery/pages/pool/detail/index.ts')
   const detailWxml = read('packages/delivery/pages/pool/detail/index.wxml')
@@ -278,6 +281,9 @@ test('P1 接线：大厅卡片「详情」跳转池详情；任务详情补门�
   await flush()
   await flush()
   tickSkeletonExit(t)
+  assert.equal(pool.data.items.length, 1)
+  assert.equal(JSON.stringify(pool.data).includes('13900001111'), false, '大厅列表页面数据不得包含手机号')
+  assert.equal('receiver_phone' in pool.data.items[0], false, '大厅列表视图不映射 receiver_phone')
   pool.onOpenDetail({ currentTarget: { dataset: { taskNo: 'SH/2026 01' } } })
   assert.equal(wxState.navigateTo.at(-1).url, '/packages/delivery/pages/pool/detail/index?task_no=SH%2F2026%2001')
 

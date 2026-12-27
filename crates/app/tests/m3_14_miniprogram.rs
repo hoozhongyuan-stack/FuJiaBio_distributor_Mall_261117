@@ -1251,7 +1251,7 @@ async fn mini_courier_pool_grab_start_sign_fees_flow() {
     assert_eq!(status, StatusCode::OK, "配送员登录失败：{body}");
     let token = body["token"].as_str().expect("token").to_owned();
 
-    // 进厅：C17 不脱敏（公司/收货人/电话/详细地址），不含预估配送费。
+    // 进厅（N1）：大厅列表隐藏客户手机号（receiver_phone=null），公司/收货人/详细地址可见。
     let (status, pool) = get(&fx.router, "/api/v1/delivery-tasks?scope=pool", &token).await;
     assert_eq!(status, StatusCode::OK, "进厅失败：{pool}");
     let row = pool["items"]
@@ -1262,7 +1262,14 @@ async fn mini_courier_pool_grab_start_sign_fees_flow() {
         .expect("大厅应包含待抢任务");
     assert_eq!(row["customer_company"], format!("M14 配送客户{tag}"));
     assert_eq!(row["receiver"], "丁老板");
-    assert_eq!(row["receiver_phone"], "13900004444");
+    assert!(
+        row["receiver_phone"].is_null(),
+        "大厅列表必须隐藏手机号：{pool}"
+    );
+    assert!(
+        !pool.to_string().contains("13900004444"),
+        "大厅列表响应不得含客户手机号：{pool}"
+    );
     assert_eq!(row["receiver_address"], "上海市浦东新区 M14 路 14 号");
     assert!(row.get("estimated_delivery_fee_cent").is_none());
     assert_eq!(row["courier_fee_cent"], 3_000);
@@ -1288,12 +1295,29 @@ async fn mini_courier_pool_grab_start_sign_fees_flow() {
     .await;
     assert_eq!(status, StatusCode::OK, "任务详情失败：{detail}");
     assert_eq!(detail["status"], "pending_delivery");
+    assert_eq!(
+        detail["receiver_phone"], "13900004444",
+        "抢单后本人任务详情可见手机号"
+    );
     assert!(
         detail["allowed_actions"]
             .as_array()
             .expect("actions")
             .iter()
             .any(|item| item.as_str() == Some("start"))
+    );
+    // 抢单后本人任务列表（scope=mine）可见手机号。
+    let (status, mine) = get(&fx.router, "/api/v1/delivery-tasks?scope=mine", &token).await;
+    assert_eq!(status, StatusCode::OK, "我的配送失败：{mine}");
+    let mine_row = mine["items"]
+        .as_array()
+        .expect("items 数组")
+        .iter()
+        .find(|item| item["task_no"] == task_no.as_str())
+        .expect("我的配送应包含已抢任务");
+    assert_eq!(
+        mine_row["receiver_phone"], "13900004444",
+        "领取后 mine 列表可见手机号"
     );
 
     // 领货（开始配送）。
