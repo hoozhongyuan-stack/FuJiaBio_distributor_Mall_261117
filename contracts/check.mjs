@@ -2508,6 +2508,18 @@ for (const path of M5_05_PATHS) {
   const CLOSED_NESTED_KEYS = new Set([...CLOSED_ROOT_KEYS, 'nullable'])
   const SCALAR_PROPERTY_KEYS = new Set(['type', 'format', 'enum', 'description'])
   const ARRAY_PROPERTY_KEYS = new Set(['type', 'description', 'items'])
+  const SCALAR_TYPES = new Set(['string', 'integer', 'number', 'boolean', 'null'])
+  const isScalarTypeDeclaration = (type) => {
+    if (Array.isArray(type)) {
+      return (
+        type.length > 0 &&
+        type.every((item) => typeof item === 'string' && SCALAR_TYPES.has(item))
+      )
+    }
+    return typeof type === 'string' && SCALAR_TYPES.has(type)
+  }
+  const typeHasObject = (type) =>
+    type === 'object' || (Array.isArray(type) && type.includes('object'))
   const checkForbiddenSchemaKeywords = (node, path) => {
     if (Object.prototype.hasOwnProperty.call(node, 'patternProperties')) {
       check(
@@ -2533,13 +2545,22 @@ for (const path of M5_05_PATHS) {
     checkForbiddenSchemaKeywords(node, path)
     if (node.additionalProperties === false) {
       const allowed = isRoot ? CLOSED_ROOT_KEYS : CLOSED_NESTED_KEYS
+      check(
+        node.type === 'object',
+        `MP-B3 ${path} 闭集对象必须声明 type: object，实际 ${JSON.stringify(node.type)}`,
+      )
       for (const key of Object.keys(node)) {
         check(
           allowed.has(key),
           `MP-B3 ${path} 闭集对象关键字白名单仅允许 ${[...allowed].join('/')}，发现多余关键字 ${key}`,
         )
       }
-      for (const [field, prop] of Object.entries(node.properties ?? {})) {
+      const props = node.properties
+      check(
+        props !== null && typeof props === 'object' && !Array.isArray(props),
+        `MP-B3 ${path} 闭集对象必须声明 properties`,
+      )
+      for (const [field, prop] of Object.entries(props ?? {})) {
         assertPropertyKeywordWhitelist(prop, `${path}.properties.${field}`, seen)
       }
       return
@@ -2547,17 +2568,29 @@ for (const path of M5_05_PATHS) {
     assertPropertyKeywordWhitelist(node, path, seen)
   }
   const assertPropertyKeywordWhitelist = (node, path, seen = new Set()) => {
-    if (!node || typeof node !== 'object' || seen.has(node)) return
-    seen.add(node)
+    if (!node || typeof node !== 'object') return
     if (Array.isArray(node)) {
+      if (seen.has(node)) return
+      seen.add(node)
       node.forEach((item, index) =>
         assertPropertyKeywordWhitelist(item, `${path}[${index}]`, seen),
       )
       return
     }
-    checkForbiddenSchemaKeywords(node, path)
+    // 闭集对象由 assertClosedKeywordWhitelist 内部 seen.add；调用方不得预加，
+    // 否则被调用方立即 return 导致嵌套闭集未知关键字（if/then 等）漏检。
     if (node.additionalProperties === false) {
       assertClosedKeywordWhitelist(node, path, seen, false)
+      return
+    }
+    if (seen.has(node)) return
+    seen.add(node)
+    checkForbiddenSchemaKeywords(node, path)
+    if (typeHasObject(node.type)) {
+      check(
+        false,
+        `MP-B3 ${path} type 含 object 时必须声明 additionalProperties: false 并走闭集分支，实际 ${JSON.stringify(node)}`,
+      )
       return
     }
     if (Object.prototype.hasOwnProperty.call(node, 'items')) {
@@ -2567,6 +2600,10 @@ for (const path of M5_05_PATHS) {
           `MP-B3 ${path} 数组属性仅允许 type/description/items，发现多余关键字 ${key}`,
         )
       }
+      check(
+        node.type === 'array',
+        `MP-B3 ${path} 含 items 的数组属性必须声明 type: array，实际 ${JSON.stringify(node.type)}`,
+      )
       assertPropertyKeywordWhitelist(node.items, `${path}.items`, seen)
       return
     }
@@ -2577,15 +2614,93 @@ for (const path of M5_05_PATHS) {
     ) {
       check(
         false,
-        `MP-B3 ${path} 嵌套对象必须声明 additionalProperties: false 并纳入闭集关键字白名单`,
+        `MP-B3 ${path} 嵌套对象必须声明 type: object 与 additionalProperties: false 并纳入闭集关键字白名单`,
       )
       return
     }
-    for (const key of Object.keys(node)) {
+    const keys = Object.keys(node)
+    if (keys.length === 0) {
+      check(
+        false,
+        `MP-B3 ${path} 禁止空 schema {}（必须声明标量 type 或闭集对象）`,
+      )
+      return
+    }
+    for (const key of keys) {
       check(
         SCALAR_PROPERTY_KEYS.has(key),
         `MP-B3 ${path} 标量属性仅允许 type/format/enum/description，发现多余关键字 ${key}`,
       )
+    }
+    check(
+      Object.prototype.hasOwnProperty.call(node, 'type'),
+      `MP-B3 ${path} 标量属性必须显式声明 type（禁止缺省/空 schema）`,
+    )
+    if (Object.prototype.hasOwnProperty.call(node, 'type')) {
+      check(
+        isScalarTypeDeclaration(node.type),
+        `MP-B3 ${path} 标量属性 type 必须为 string/integer/number/boolean/null（数组时每项均为标量），实际 ${JSON.stringify(node.type)}`,
+      )
+    }
+  }
+  const assertStringArrayProperty = (schema, label) => {
+    check(schema?.type === 'array', `MP-B3 ${label} 必须为 type=array`)
+    const items = schema?.items
+    check(
+      items !== null && typeof items === 'object' && !Array.isArray(items),
+      `MP-B3 ${label}.items 缺失`,
+    )
+    if (items === null || typeof items !== 'object' || Array.isArray(items)) return
+    const keys = Object.keys(items)
+    check(
+      items.type === 'string',
+      `MP-B3 ${label}.items 必须锁定为 { type: string }，实际 ${JSON.stringify(items)}`,
+    )
+    check(
+      keys.every((key) => ['type', 'description'].includes(key)),
+      `MP-B3 ${label}.items 仅允许 type/description，发现多余关键字 ${keys.join(',')}`,
+    )
+  }
+  // PoolTaskDetail 子树敏感电话字段扫描：仅根 receiver_phone 允许且 type 必须为 null；
+  // 其他任意位置（含 items.items 嵌套闭集）出现 receiver_phone/phone 均失败。
+  const assertPoolPhoneFields = (schema, label) => {
+    const entries = []
+    const walk = (node, path, seen) => {
+      if (!node || typeof node !== 'object' || seen.has(node)) return
+      seen.add(node)
+      if (Array.isArray(node)) {
+        node.forEach((item, index) => walk(item, `${path}[${index}]`, seen))
+        return
+      }
+      if (node.properties && typeof node.properties === 'object') {
+        for (const [field, sub] of Object.entries(node.properties)) {
+          entries.push({ field, path: `${path}.properties.${field}`, schema: sub })
+          walk(sub, `${path}.properties.${field}`, seen)
+        }
+      }
+      if (node.items && typeof node.items === 'object') {
+        walk(node.items, `${path}.items`, seen)
+      }
+      if (node.additionalProperties && typeof node.additionalProperties === 'object') {
+        walk(node.additionalProperties, `${path}.additionalProperties`, seen)
+      }
+    }
+    walk(schema, label, new Set())
+    for (const entry of entries) {
+      if (entry.field !== 'receiver_phone' && entry.field !== 'phone') continue
+      if (entry.field === 'receiver_phone' && entry.path === `${label}.properties.receiver_phone`) {
+        const type = entry.schema?.type
+        check(
+          type === 'null' ||
+            (Array.isArray(type) && type.length === 1 && type[0] === 'null'),
+          `MP-B3 ${entry.path} 必须声明为 null（领取前隐藏客户手机号）`,
+        )
+      } else {
+        check(
+          false,
+          `MP-B3 ${entry.path} 不得出现敏感电话字段 ${entry.field}（仅根 receiver_phone 允许且必须为 null）`,
+        )
+      }
     }
   }
 
@@ -2777,6 +2892,13 @@ for (const path of M5_05_PATHS) {
         tasksDesc.includes('可见手机号'),
       'MP-B3 GET /delivery-tasks 说明必须写明 scope=pool 列表隐藏手机号（receiver_phone=null）、领取后可见',
     )
+    check(
+      !Object.prototype.hasOwnProperty.call(
+        doc?.components?.schemas?.DeliveryTask ?? {},
+        'patternProperties',
+      ),
+      'MP-B3 DeliveryTask 根禁止 patternProperties（后台共用非闭集 schema 不做整体收紧）',
+    )
     const taskPhone = doc?.components?.schemas?.DeliveryTask?.properties?.receiver_phone
     check(
       Array.isArray(taskPhone?.type) &&
@@ -2787,6 +2909,44 @@ for (const path of M5_05_PATHS) {
     // 路径级 200 items 精确绑定 DeliveryTask：防改指带成本/恒真手机号的其它 schema。
     const tasksOkSchema =
       tasksGet?.responses?.['200']?.content?.['application/json']?.schema
+    check(
+      tasksOkSchema !== null &&
+        typeof tasksOkSchema === 'object' &&
+        !Array.isArray(tasksOkSchema) &&
+        tasksOkSchema.type === 'object',
+      'MP-B3 GET /delivery-tasks 200 根包装必须为 type=object',
+    )
+    if (tasksOkSchema !== null && typeof tasksOkSchema === 'object' && !Array.isArray(tasksOkSchema)) {
+      for (const key of ['oneOf', 'anyOf', 'allOf', 'patternProperties']) {
+        check(
+          !Object.prototype.hasOwnProperty.call(tasksOkSchema, key),
+          `MP-B3 GET /delivery-tasks 200 根包装禁止 ${key}`,
+        )
+      }
+      const allowedTasksRootKeys = new Set(['type', 'description', 'required', 'properties'])
+      check(
+        Object.keys(tasksOkSchema).every((key) => allowedTasksRootKeys.has(key)),
+        `MP-B3 GET /delivery-tasks 200 根包装仅允许 type/required/properties（description 可选），实际 ${JSON.stringify(Object.keys(tasksOkSchema))}`,
+      )
+      check(
+        sameSet(Object.keys(tasksOkSchema.properties ?? {}), ['items', 'meta']),
+        `MP-B3 GET /delivery-tasks 200 根包装 properties 必须精确为 items/meta，实际 ${JSON.stringify(Object.keys(tasksOkSchema.properties ?? {}))}`,
+      )
+      check(
+        Array.isArray(tasksOkSchema.required) &&
+          sameSet(tasksOkSchema.required, ['items', 'meta']),
+        `MP-B3 GET /delivery-tasks 200 根包装 required 必须精确为 items/meta，实际 ${JSON.stringify(tasksOkSchema.required)}`,
+      )
+      assertExactRefSchema(
+        tasksOkSchema.properties?.meta,
+        '#/components/schemas/PageMeta',
+        'MP-B3 GET /delivery-tasks 200.meta',
+      )
+      check(
+        Boolean(doc?.components?.schemas?.PageMeta),
+        'MP-B3 GET /delivery-tasks 200.meta 引用的 PageMeta schema 不存在',
+      )
+    }
     const tasksItemsSchema = tasksOkSchema?.properties?.items
     check(
       tasksItemsSchema !== null &&
@@ -2848,6 +3008,11 @@ for (const path of M5_05_PATHS) {
   }
   assertNoCostFields(poolSchema, 'PoolTaskDetail')
   assertClosedKeywordWhitelist(poolSchema, 'PoolTaskDetail', new Set(), true)
+  assertPoolPhoneFields(poolSchema, 'PoolTaskDetail')
+  assertStringArrayProperty(
+    poolSchema?.properties?.allowed_actions,
+    'PoolTaskDetail.allowed_actions',
+  )
 
   const poolItems = poolSchema?.properties?.items?.items
   check(
@@ -3333,6 +3498,10 @@ for (const path of M5_05_PATHS) {
   assertNoCostFields(poolSchema?.properties?.items, 'PoolTaskDetail.items[]')
   assertClosedKeywordWhitelist(courierDetail, 'CourierTaskDetail', new Set(), true)
   assertClosedKeywordWhitelist(poolItems, 'PoolTaskDetail.items[]', new Set(), false)
+  assertStringArrayProperty(
+    courierDetail?.properties?.allowed_actions,
+    'CourierTaskDetail.allowed_actions',
+  )
 
   // 转单接收方盲接：精确闭集 + 字段类型 + 禁止手机号/收货人姓名。
   const incomingFields = [
