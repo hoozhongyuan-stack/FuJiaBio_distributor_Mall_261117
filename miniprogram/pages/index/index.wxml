@@ -136,15 +136,24 @@
       <view class="btn btn-primary btn-small" bindtap="onSearch">搜索</view>
     </view>
 
-    <swiper class="banner-swiper" wx:if="{{banners.length > 0}}" indicator-dots autoplay circular interval="4000">
-      <swiper-item wx:for="{{banners}}" wx:key="id">
-        <view class="banner" data-index="{{index}}" bindtap="onBannerTap">
-          <image wx:if="{{item.image_path}}" class="banner-image" src="{{item.image_path}}" mode="aspectFill" />
-          <image wx:else class="banner-image" src="/assets/placeholder/ph-banner-home@3x.png" mode="aspectFill" />
-          <view class="banner-title">{{item.title}}</view>
-        </view>
-      </swiper-item>
-    </swiper>
+    <view class="banner-card" wx:if="{{banners.length > 0}}">
+      <swiper
+        class="banner-swiper"
+        indicator-dots
+        autoplay
+        circular
+        interval="4000"
+        bindchange="onBannerChange"
+      >
+        <swiper-item wx:for="{{banners}}" wx:key="id">
+          <view class="banner-media" data-index="{{index}}" bindtap="onBannerTap">
+            <image wx:if="{{item.image_path}}" class="banner-image" src="{{item.image_path}}" mode="aspectFill" />
+            <image wx:else class="banner-image" src="/assets/placeholder/ph-banner-home@3x.png" mode="aspectFill" />
+          </view>
+        </swiper-item>
+      </swiper>
+      <view class="banner-title" data-index="{{bannerIndex}}" bindtap="onBannerTap">{{banners[bannerIndex].title}}</view>
+    </view>
     <!-- 运营位未配置 banner 时的无文字占位（不伪造标题/促销文案） -->
     <view class="banner-placeholder" wx:elif="{{banners.length === 0}}">
       <image class="banner-image" src="/assets/placeholder/ph-banner-home@3x.png" mode="aspectFill" />
@@ -162,8 +171,8 @@
     <view class="card">
       <view class="row">
         <view class="col">
-          <view class="strong">{{identityCode}}</view>
-          <view class="muted">{{identityText}} · {{groupName}}</view>
+          <view class="strong">{{customerName || identityCode}}</view>
+          <view class="muted">{{customerName ? identityCode + ' · ' : ''}}{{identityText}}{{groupName ? ' · ' + groupName : ''}}</view>
         </view>
         <view class="tag" wx:if="{{canAssist}}">可代客下单</view>
       </view>

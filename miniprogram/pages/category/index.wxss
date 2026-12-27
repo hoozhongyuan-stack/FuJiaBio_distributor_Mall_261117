@@ -1,6 +1,9 @@
 .category-page {
-  /* 为固定购物车条 + 自定义 TabBar 预留滚动底部空间（设计评审 P0） */
-  padding-bottom: calc(220rpx + var(--layout-tab-bar-height) + env(safe-area-inset-bottom));
+  /* 为固定购物车条 + 间隙 + 自定义 TabBar（实际外高 = 100rpx + safe-area）预留滚动底部空间 */
+  padding-bottom: calc(
+    var(--layout-tab-bar-height) + env(safe-area-inset-bottom) + var(--space-2) + var(--layout-sticky-bar-height) +
+      var(--layout-page-gutter)
+  );
 }
 
 
@@ -20,6 +23,11 @@
 
 .search-input {
   flex: 1;
+  /* 显式高度 + 纵向 padding 归零：避免原生 input 默认高度被 .input 的 20rpx 上下内边距压扁导致占位裁切 */
+  height: var(--layout-button-height-sm);
+  min-height: var(--layout-button-height-sm);
+  padding: 0 24rpx;
+  box-sizing: border-box;
 }
 
 .cat-strip {
@@ -246,8 +254,8 @@
   position: fixed;
   left: 0;
   right: 0;
-  /* 锚在自定义 TabBar 之上，底条自身不重复叠安全区 */
-  bottom: calc(var(--layout-tab-bar-height) + env(safe-area-inset-bottom));
+  /* 锚在自定义 TabBar 上方并留 --space-2 间距，底条自身不重复叠安全区 */
+  bottom: calc(var(--layout-tab-bar-height) + env(safe-area-inset-bottom) + var(--space-2));
   min-height: var(--layout-sticky-bar-height);
   padding: 16rpx 24rpx;
   box-sizing: border-box;

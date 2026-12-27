@@ -475,7 +475,7 @@ test('登录页：真实令牌存在时不显示 Mock 提示', async () => {
   assert.equal(page.data.devMock, false)
   assert.deepEqual(
     calls.map((call) => call.path),
-    ['/auth/me'],
+    ['/auth/me', '/customers/me'],
   )
 })
 

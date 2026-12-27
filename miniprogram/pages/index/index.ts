@@ -8,6 +8,7 @@
 import {
   addCartItem,
   downloadPublicImage,
+  fetchCustomerProfile,
   fetchHomeLayout,
   fetchMe,
   fetchProducts,
@@ -53,6 +54,7 @@ Page({
     identityCode: '',
     identityText: '',
     groupName: '',
+    customerName: '',
     canAssist: false,
     isSalesman: false,
     isCourier: false,
@@ -64,6 +66,7 @@ Page({
     keyword: '',
     loginFocus: false,
     banners: [] as Array<SlotView & { image_path: string }>,
+    bannerIndex: 0,
     notices: [] as Array<SlotView & { image_path: string }>,
     noticeVisible: false,
     products: [] as HomeProductView[],
@@ -96,7 +99,7 @@ Page({
 
   /** 未登录游客态（E4）：保留搜索与热销商品楼层；运营位需客户会话，不请求。 */
   async loadGuestContent() {
-    this.setData({ banners: [], notices: [], noticeVisible: false })
+    this.setData({ banners: [], bannerIndex: 0, notices: [], noticeVisible: false })
     await this.loadProducts(this.data.keyword)
   },
 
@@ -117,7 +120,7 @@ Page({
 
   async loadBanners() {
     if (!hasToken()) {
-      this.setData({ banners: [], notices: [] })
+      this.setData({ banners: [], bannerIndex: 0, notices: [] })
       return
     }
     try {
@@ -125,10 +128,18 @@ Page({
       const view = buildHomeView(layout)
       const banners = await hydrateImages(view.banners, downloadPublicImage)
       const notices = await hydrateImages(view.notices ?? [], downloadPublicImage)
-      this.setData({ banners, notices })
+      this.setData({ banners, bannerIndex: 0, notices })
     } catch {
       // 营销位失败不阻断首页入口；搜索/热销独立加载。
-      this.setData({ banners: [], notices: [] })
+      this.setData({ banners: [], bannerIndex: 0, notices: [] })
+    }
+  },
+
+  /** 轮播切换时同步外部标题卡；圆点留在图片区内，标题卡不随 swiper 叠层。 */
+  onBannerChange(event: { detail: { current?: number } }) {
+    const current = event.detail.current
+    if (typeof current === 'number' && current >= 0 && current < this.data.banners.length) {
+      this.setData({ bannerIndex: current })
     }
   },
 
@@ -279,6 +290,7 @@ Page({
         identityCode: '',
         identityText: '',
         groupName: '',
+        customerName: '',
         canAssist: false,
         isSalesman: false,
         isCourier: false,
@@ -311,6 +323,8 @@ Page({
         noticeMessage: '',
         noticeRequestId: '',
       })
+      // 客户角色补充展示客户名（/customers/me 的 company_name）；失败静默回退到身份编码。
+      void this.loadCustomerName(me.identity_kind)
       if (firstLoad) gate.finish()
     } catch (error) {
       if (firstLoad && gate.isTimedOut()) return
@@ -319,6 +333,7 @@ Page({
         this.setData({
           loaded: true,
           loggedIn: false,
+          customerName: '',
           errorMessage: view.message,
           requestId: view.request_id,
         })
@@ -336,6 +351,23 @@ Page({
 
   retryLoad() {
     void this.refresh()
+  },
+
+  /**
+   * 角色卡客户名：`/auth/me` 只返回身份编码/分组，客户名取自 `/customers/me` 的 `company_name`。
+   * 非客户角色、开发期 Mock、无档案或请求失败时静默回退为身份编码，不阻断首页。
+   */
+  async loadCustomerName(identityKind: string) {
+    if (identityKind !== 'customer' || isDevMockSession()) {
+      if (this.data.customerName !== '') this.setData({ customerName: '' })
+      return
+    }
+    try {
+      const profile = await fetchCustomerProfile()
+      this.setData({ customerName: profile.company_name === undefined ? '' : profile.company_name })
+    } catch {
+      this.setData({ customerName: '' })
+    }
   },
 
   onPhoneInput(event: InputEvent) {
@@ -363,6 +395,7 @@ Page({
         identityCode: me.identity_code,
         identityText: identityKindText(me.identity_kind),
         groupName: me.group_name === undefined ? '' : me.group_name,
+        customerName: '',
         canAssist: me.identity_kind === 'salesperson' || me.identity_kind === 'staff',
         isSalesman: me.identity_kind === 'salesperson',
         isCourier: me.identity_kind === 'courier',
@@ -371,6 +404,7 @@ Page({
         noticeRequestId: '',
         devMock: isDevMockSession(),
       })
+      void this.loadCustomerName(me.identity_kind)
       wx.showToast({ title: '登录成功', icon: 'success' })
       // 业务员登录后按身份分流到业务员工作台；客户与配送员保留入口页原行为。
       if (me.identity_kind === 'salesperson') {
@@ -394,6 +428,7 @@ Page({
       identityCode: '',
       identityText: '',
       groupName: '',
+      customerName: '',
       canAssist: false,
       isSalesman: false,
       isCourier: false,
@@ -405,6 +440,7 @@ Page({
       keyword: '',
       loginFocus: false,
       banners: [],
+      bannerIndex: 0,
       notices: [],
       noticeVisible: false,
       products: [],

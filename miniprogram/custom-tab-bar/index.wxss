@@ -1,10 +1,14 @@
+/* TabBar 根节点在 page 之外，不继承 page 上的 CSS 变量；
+   tokens.wxss 已把 Token 同时挂在 .tab-bar 上，配合 apply-shared 在此生效。 */
 .tab-bar {
   position: fixed;
   left: 0;
   right: 0;
   bottom: 0;
   display: flex;
-  min-height: var(--layout-tab-bar-height);
+  align-items: stretch;
+  /* 外高 = 内容区 --layout-tab-bar-height + 底部安全区，与各 Tab 页底部占位/锚点一致 */
+  height: calc(var(--layout-tab-bar-height) + env(safe-area-inset-bottom));
   padding-bottom: env(safe-area-inset-bottom);
   background: var(--color-bg-tab-bar);
   border-top: 1rpx solid var(--color-border-hairline);
