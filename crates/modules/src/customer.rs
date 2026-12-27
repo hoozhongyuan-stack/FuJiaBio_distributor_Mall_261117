@@ -202,13 +202,29 @@ pub struct CustomerProfileUpdate {
 }
 
 /// 客户注册/重新申请入参。
-#[derive(Debug, Clone)]
+///
+/// L9：`invite_token` 是邀请凭据，不得经 `Debug` 外泄，因此不 derive `Debug`。
+#[derive(Clone)]
 pub struct CustomerApplicationInput {
     pub company_name: String,
     pub store_short_name: String,
     pub group_name: String,
     pub contact_name: String,
     pub phone: String,
+    pub invite_token: Option<String>,
+}
+
+impl std::fmt::Debug for CustomerApplicationInput {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CustomerApplicationInput")
+            .field("company_name", &self.company_name)
+            .field("store_short_name", &self.store_short_name)
+            .field("group_name", &self.group_name)
+            .field("contact_name", &self.contact_name)
+            .field("phone", &self.phone)
+            .field("invite_token", &"<redacted>")
+            .finish()
+    }
 }
 
 /// 审核结论。
@@ -469,6 +485,18 @@ pub trait CustomerRepository: Send + Sync + std::fmt::Debug {
         identity_id: IdentityId,
         input: &'a CustomerApplicationInput,
     ) -> BoxFuture<'a, Result<(CustomerId, CustomerStatus), AppError>>;
+
+    /// 注册邀请归因：仅在客户尚未归属时写入业务员，并追加归属变更记录。
+    ///
+    /// 返回 `true` 表示已写入归属；`false` 表示客户已有归属（不覆盖）。
+    fn assign_owner_if_unassigned<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        customer_id: CustomerId,
+        salesperson_id: IdentityId,
+        reason: &'a str,
+        actor_user_id: Option<UserId>,
+    ) -> BoxFuture<'a, Result<bool, AppError>>;
 
     /// 审核：条件更新（只允许从 `pending` 迁移），受影响行数为 0 时返回当前状态。
     fn review<'a>(
@@ -773,6 +801,9 @@ impl CustomerFacade {
     }
 
     /// 注册/重新申请：公司名、联系人、手机号必填，分组名可空。
+    ///
+    /// 携带有效 `invite_token` 时复用既有邀请解析记录命中，并在客户尚未归属时落归属；
+    /// token 无效/过期/停用按未携带处理，不阻断注册。
     pub async fn submit_application(
         &self,
         tx: &mut dyn TransactionHandle,
@@ -780,7 +811,39 @@ impl CustomerFacade {
         input: &CustomerApplicationInput,
     ) -> Result<(CustomerId, CustomerStatus), AppError> {
         validate_application(input)?;
-        self.repo.submit_application(tx, identity_id, input).await
+        let invite_token = input
+            .invite_token
+            .as_deref()
+            .map(str::trim)
+            .filter(|token| !token.is_empty());
+        let (customer_id, status) = self.repo.submit_application(tx, identity_id, input).await?;
+        if let Some(token) = invite_token {
+            let user_id = self
+                .repo
+                .identity_profile(tx, identity_id)
+                .await?
+                .map(|profile| profile.user_id);
+            match self
+                .repo
+                .resolve_invite(tx, token, user_id, Some(customer_id))
+                .await
+            {
+                Ok(resolution) => {
+                    self.repo
+                        .assign_owner_if_unassigned(
+                            tx,
+                            customer_id,
+                            resolution.salesperson_id,
+                            "注册申请邀请归因",
+                            user_id,
+                        )
+                        .await?;
+                }
+                Err(AppError::NotFound) => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Ok((customer_id, status))
     }
 
     pub async fn review(

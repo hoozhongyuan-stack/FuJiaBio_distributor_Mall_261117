@@ -53,7 +53,7 @@ impl std::fmt::Debug for MiniLoginResponse {
 }
 
 /// 注册/重新申请请求。
-#[derive(Debug, Deserialize)]
+#[derive(Deserialize)]
 pub struct ApplicationBody {
     pub company_name: String,
     #[serde(default)]
@@ -62,6 +62,22 @@ pub struct ApplicationBody {
     pub group_name: String,
     pub contact_name: String,
     pub phone: String,
+    /// 可选业务员邀请 token（分享路径带入）；无效/过期时忽略，不阻断注册。
+    #[serde(default)]
+    pub invite_token: Option<String>,
+}
+
+impl std::fmt::Debug for ApplicationBody {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ApplicationBody")
+            .field("company_name", &self.company_name)
+            .field("store_short_name", &self.store_short_name)
+            .field("group_name", &self.group_name)
+            .field("contact_name", &self.contact_name)
+            .field("phone", &self.phone)
+            .field("invite_token", &"<redacted>")
+            .finish()
+    }
 }
 
 /// 注册结果。
@@ -185,6 +201,7 @@ pub async fn submit_application(
                 group_name: body.group_name,
                 contact_name: body.contact_name,
                 phone: body.phone,
+                invite_token: body.invite_token,
             },
             &actor,
             Some(request_id.as_str()),

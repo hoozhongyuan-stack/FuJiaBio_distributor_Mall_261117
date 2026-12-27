@@ -120,7 +120,7 @@ impl CustomerAdminWorkflow {
                 },
                 "salesperson_id": match decision {
                     ReviewDecision::Approve { salesperson_id, .. } => {
-                        salesperson_id.map(IdentityId::get)
+                        salesperson_id.or(outcome.before.salesperson_id).map(IdentityId::get)
                     }
                     ReviewDecision::Reject { .. } => None,
                 },

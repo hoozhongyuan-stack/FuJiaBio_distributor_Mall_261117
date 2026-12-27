@@ -642,6 +642,8 @@ export interface CustomerApplicationInput {
   group_name?: string
   contact_name: string
   phone: string
+  /** 业务员邀请 token（分享路径带入）；有效时后端落邀请归因。 */
+  invite_token?: string
 }
 
 /** 我的客户档案（未提交申请时后端返回 404）。 */
@@ -663,6 +665,10 @@ export function submitCustomerApplication(
   }
   if (input.group_name !== undefined && input.group_name !== '') {
     payload.group_name = input.group_name
+  }
+  const inviteToken = input.invite_token === undefined ? '' : input.invite_token.trim()
+  if (inviteToken !== '') {
+    payload.invite_token = inviteToken
   }
   return post<{ customer_id: number; status: string }>('/customers/applications', payload)
 }

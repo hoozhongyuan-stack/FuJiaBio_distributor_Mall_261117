@@ -352,6 +352,54 @@ impl CustomerRepository for PgCustomers {
         })
     }
 
+    fn assign_owner_if_unassigned<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        customer_id: CustomerId,
+        salesperson_id: IdentityId,
+        reason: &'a str,
+        actor_user_id: Option<UserId>,
+    ) -> BoxFuture<'a, Result<bool, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let affected = sqlx::query(
+                r#"
+                UPDATE customers
+                   SET salesperson_id = $2,
+                       version = version + 1
+                 WHERE id = $1
+                   AND salesperson_id IS NULL
+                "#,
+            )
+            .bind(customer_id.get())
+            .bind(salesperson_id.get())
+            .execute(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?
+            .rows_affected();
+            if affected == 0 {
+                return Ok(false);
+            }
+
+            sqlx::query(
+                r#"
+                INSERT INTO customer_ownership_changes
+                  (customer_id, from_salesperson_id, to_salesperson_id, reason, changed_by_user_id)
+                VALUES ($1, NULL, $2, $3, $4)
+                "#,
+            )
+            .bind(customer_id.get())
+            .bind(salesperson_id.get())
+            .bind(reason.trim())
+            .bind(actor_user_id.map(UserId::get))
+            .execute(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+
+            Ok(true)
+        })
+    }
+
     fn review<'a>(
         &'a self,
         tx: &'a mut dyn TransactionHandle,
@@ -377,7 +425,7 @@ impl CustomerRepository for PgCustomers {
                                level_id = $2,
                                cod_enabled = $3,
                                online_pay_enabled = $4,
-                               salesperson_id = $5,
+                               salesperson_id = COALESCE($5, customers.salesperson_id),
                                approved_at = now(),
                                first_approved_at = COALESCE(first_approved_at, now()),
                                reviewed_by = $6,

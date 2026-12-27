@@ -2888,6 +2888,12 @@ paths:
                   description: 公司分组名，纯检索字段，不参与权限/价格/对账/业绩（C02）
                 contact_name: { type: string }
                 phone: { type: string }
+                invite_token:
+                  type: string
+                  description: >-
+                    可选业务员邀请 token（邀请分享路径 `?invite_token=` 传入）。有效且未过期时，
+                    注册申请记录邀请来源并把 `customers.salesperson_id` 落为邀请业务员（仅当前未归属时
+                    写入并追加归属变更记录；已有归属不覆盖）；无效、过期或停用 token 忽略，不阻断注册。
       responses:
         '200':
           description: 申请已受理

@@ -29,6 +29,41 @@ import { hasToken } from '../../utils/session'
 
 type RegisterState = 'checking' | 'form' | 'pending' | 'disabled' | 'approved' | 'login' | 'forbidden' | 'error'
 
+/** 待提交的邀请 token：分享进入后若需先登录，暂存本地，登录后回到注册页仍能完成归因。 */
+const PENDING_INVITE_TOKEN_KEY = 'b2b_pending_invite_token'
+
+function normalizeInviteToken(value: unknown): string {
+  if (typeof value !== 'string') return ''
+  let text = value.trim()
+  if (text === '') return ''
+  try {
+    text = decodeURIComponent(text).trim()
+  } catch {
+    // 非法转义时按原文使用
+  }
+  return text
+}
+
+function readStoredInviteToken(): string {
+  try {
+    return normalizeInviteToken(wx.getStorageSync(PENDING_INVITE_TOKEN_KEY))
+  } catch {
+    return ''
+  }
+}
+
+function storeInviteToken(token: string): void {
+  try {
+    if (token === '') {
+      wx.removeStorageSync(PENDING_INVITE_TOKEN_KEY)
+    } else {
+      wx.setStorageSync(PENDING_INVITE_TOKEN_KEY, token)
+    }
+  } catch {
+    // 本地缓存不可用时仅内存态生效，不阻断注册
+  }
+}
+
 type RegisterData = {
   state: RegisterState
   profile: CustomerProfile | null
@@ -38,6 +73,7 @@ type RegisterData = {
   storeShortName: string
   contactName: string
   phone: string
+  inviteToken: string
   agreed: boolean
   fieldErrors: Record<string, string>
   errorMessage: string
@@ -61,6 +97,7 @@ const initialData: RegisterData = {
   storeShortName: '',
   contactName: '',
   phone: '',
+  inviteToken: '',
   agreed: false,
   fieldErrors: {},
   errorMessage: '',
@@ -84,7 +121,14 @@ function issuesToMap(issues: FieldIssue[]): Record<string, string> {
 Page({
   data: initialData as RegisterData,
 
-  onLoad() {
+  onLoad(query?: Record<string, string | undefined>) {
+    const fromQuery = normalizeInviteToken(query === undefined ? undefined : query.invite_token)
+    if (fromQuery !== '') {
+      storeInviteToken(fromQuery)
+      this.setData({ inviteToken: fromQuery })
+    } else {
+      this.setData({ inviteToken: readStoredInviteToken() })
+    }
     void this.loadStatus()
   },
 
@@ -123,6 +167,10 @@ Page({
 
   applyProfile(profile: CustomerProfile) {
     const rejectReason = profile.reject_reason === null ? '' : profile.reject_reason
+    // 已有申请/已通过/已停用不再需要待提交邀请；仅驳回可重提时保留。
+    if (profile.status !== 'rejected') {
+      this.clearInviteToken()
+    }
     if (profile.status === 'pending') {
       this.setData({
         state: 'pending',
@@ -168,6 +216,13 @@ Page({
 
   retry() {
     void this.loadStatus()
+  },
+
+  clearInviteToken() {
+    storeInviteToken('')
+    if (this.data.inviteToken !== '') {
+      this.setData({ inviteToken: '' })
+    }
   },
 
   onFieldInput(event: InputEvent & { currentTarget: { dataset: { field?: string } } }) {
@@ -234,12 +289,15 @@ Page({
     }
     this.setData({ submitting: true, fieldErrors: {}, errorMessage: '', requestId: '' })
     try {
+      const inviteToken = this.data.inviteToken.trim()
       const result = await submitCustomerApplication({
         company_name: form.company_name.trim(),
         store_short_name: form.store_short_name.trim(),
         contact_name: form.contact_name.trim(),
         phone: form.phone.trim(),
+        ...(inviteToken === '' ? {} : { invite_token: inviteToken }),
       })
+      this.clearInviteToken()
       const previous = this.data.profile
       const profile: CustomerProfile =
         previous === null

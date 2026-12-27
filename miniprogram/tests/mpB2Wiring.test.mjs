@@ -710,6 +710,54 @@ test('API 映射：B3 新端点与查询参数（券/发票/订单/业绩/客户
   assert.equal(findCall('DELETE', '/customers/me/invoice-titles/4').length, 1)
 })
 
+test('API 映射：客户注册申请仅在携带邀请 token 时传 invite_token', async () => {
+  const calls = []
+  const requestStub = {
+    get: async () => ({}),
+    post: async (requestPath, data) => {
+      calls.push({ path: requestPath, data })
+      return {}
+    },
+    put: async () => ({}),
+    patch: async () => ({}),
+    del: async () => ({}),
+    upload: async () => ({}),
+    downloadStoredFile: async () => '',
+  }
+  const api = loadTsModule(path.join(ROOT, 'utils/api.ts'), {
+    'utils/request': requestStub,
+    'utils/session': { setIdentityKind: () => {} },
+  })
+  await api.submitCustomerApplication({
+    company_name: '甲便利店',
+    contact_name: '张三',
+    phone: '13800138000',
+    invite_token: ' inv-token-1 ',
+  })
+  await api.submitCustomerApplication({
+    company_name: '甲便利店',
+    contact_name: '张三',
+    phone: '13800138000',
+  })
+  await api.submitCustomerApplication({
+    company_name: '甲便利店',
+    contact_name: '张三',
+    phone: '13800138000',
+    invite_token: '   ',
+  })
+  assert.deepEqual(calls[0], {
+    path: '/customers/applications',
+    data: {
+      company_name: '甲便利店',
+      contact_name: '张三',
+      phone: '13800138000',
+      invite_token: 'inv-token-1',
+    },
+  })
+  assert.equal('invite_token' in calls[1].data, false, '未携带邀请时不传 invite_token')
+  assert.equal('invite_token' in calls[2].data, false, '空白邀请 token 不传')
+})
+
 // ---------- MP-P08 领券中心 ----------
 
 test('领券中心：可领/已领/已领完/未开始/已结束状态推导、空态与 403', async (t) => {
@@ -1382,6 +1430,29 @@ test('邀请客户：生成邀请展示口令/分享参数，复制与海报占�
   forbidden.page.onLoad()
   await settle(t)
   assert.equal(forbidden.page.data.forbidden, true)
+})
+
+test('邀请客户：分享路径携带 invite token 落到注册页；无 token 时退回注册页', async (t) => {
+  setupTimers(t)
+  resetWx()
+  const { page } = loadPage('packages/salesman/pages/invite/index.ts', {
+    createSalesInvite: async () => ({
+      invite_id: 8,
+      token: 'inv-token-share',
+      sun_code_payload: 'invite:inv-token-share',
+      share_target: 'home',
+      share_ref: null,
+      expires_at: '2027-01-25T00:00:00Z',
+    }),
+  })
+  page.onLoad()
+  await settle(t)
+  const share = page.onShareAppMessage()
+  assert.ok(share.title.length > 0)
+  assert.equal(share.path, '/pages/register/index?invite_token=inv-token-share')
+
+  page.setData({ tokenText: '' })
+  assert.equal(page.onShareAppMessage().path, '/pages/register/index')
 })
 
 test('邀请客户：下拉刷新复用未过期 token，不重复创建；过期或重新生成才新建', async (t) => {
@@ -2514,6 +2585,9 @@ test('MP-B2 静态：路由/定位权限、骨架/空态/错误/无权限锚点�
   assert.ok(inviteTs.includes('expires - Date.now() < INVITE_EXPIRE_SKEW_MS'), '需按 expires_at 判断有效性')
   assert.ok(inviteTs.includes('gate.cancel()'), '缓存命中分支必须 cancel 骨架定时器（防 timedOut 污染）')
   assert.match(inviteTs, /writeScopedCache\(INVITE_CACHE_KEY, invite\)\s*\n\s*if \(showSkeleton && gate\.isTimedOut\(\)\)/, '写缓存必须在超时早退之前（防重试重复落库）')
+  assert.ok(inviteTs.includes('onShareAppMessage'), '邀请页需实现分享回调')
+  assert.ok(inviteTs.includes('encodeURIComponent(token)'), '分享路径需携带编码后的 invite token')
+  assert.ok(inviteTs.includes('/pages/register/index?invite_token='), '分享落地页需为注册页并带 invite_token')
   const deliveryHomeWxss = read('packages/delivery/pages/home/index.wxss')
   assert.ok(deliveryHomeWxss.includes('.hero-link') && deliveryHomeWxss.includes('min-height: var(--layout-tap-target-min)'))
   assert.ok(!deliveryHomeWxss.includes('min-height: 44rpx'))

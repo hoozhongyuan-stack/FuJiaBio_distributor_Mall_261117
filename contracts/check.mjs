@@ -3577,6 +3577,30 @@ for (const path of M5_05_PATHS) {
 
 }
 
+// ---------- 3m. 邀请归因注册（fix/miniprogram-sales-invite-attribution） ----------
+{
+  const appPost = doc?.paths?.['/customers/applications']?.post
+  const props =
+    appPost?.requestBody?.content?.['application/json']?.schema?.properties ?? {}
+  check(
+    Boolean(props.invite_token),
+    '邀请归因注册：POST /customers/applications 请求体缺少 invite_token 字段',
+  )
+  const inviteDesc = String(props.invite_token?.description ?? '')
+  for (const marker of [
+    '有效且未过期',
+    'customers.salesperson_id',
+    '已有归属不覆盖',
+    '无效、过期或停用 token 忽略',
+    '不阻断注册',
+  ]) {
+    check(
+      inviteDesc.includes(marker),
+      `邀请归因注册：invite_token 契约说明缺少口径标记 ${marker}`,
+    )
+  }
+}
+
 // N3：动态零引用检查（覆盖全部 components.schemas；Session 为 M0 基线已知例外）
 {
   const schemas = Object.keys(doc?.components?.schemas ?? {})

@@ -1617,6 +1617,64 @@ test('客户注册：驳回回填与原因、停用/通过态、422 字段错误
   assert.equal(fail.page.data.submitting, false)
 })
 
+test('客户注册：邀请分享进入携带 invite_token 提交，成功后清理暂存', async () => {
+  resetWx()
+  const submitted = []
+  let profileSubmitted = false
+  const { page } = loadPage('pages/register/index.ts', {
+    fetchCustomerProfile: async () => {
+      if (profileSubmitted) return makeProfile({ status: 'pending' })
+      throw apiError(404, '尚未提交注册申请')
+    },
+    submitCustomerApplication: async (input) => {
+      submitted.push(input)
+      profileSubmitted = true
+      return { customer_id: 12, status: 'pending' }
+    },
+  })
+  page.onLoad({ invite_token: 'inv-token-share-1' })
+  await flush()
+  assert.equal(page.data.state, 'form')
+  assert.equal(page.data.inviteToken, 'inv-token-share-1')
+  assert.equal(wxState.storage.get('b2b_pending_invite_token'), 'inv-token-share-1')
+
+  page.setData({ companyName: '甲便利店', contactName: '张三', phone: '13800138000', agreed: true })
+  await page.onSubmit()
+  assert.equal(submitted.length, 1)
+  assert.equal(submitted[0].invite_token, 'inv-token-share-1')
+  assert.equal(page.data.state, 'pending')
+  assert.equal(page.data.inviteToken, '')
+  assert.equal(wxState.storage.has('b2b_pending_invite_token'), false, '提交成功后应清理暂存 token')
+})
+
+test('客户注册：未登录从分享进入先暂存 token，登录后回到注册页仍带归因提交', async () => {
+  resetWx()
+  const guest = loadPage('pages/register/index.ts', {}, { token: '' })
+  guest.page.onLoad({ invite_token: 'inv-token-login-2' })
+  await flush()
+  assert.equal(guest.page.data.state, 'login')
+  assert.equal(wxState.storage.get('b2b_pending_invite_token'), 'inv-token-login-2')
+
+  const submitted = []
+  const loggedIn = loadPage('pages/register/index.ts', {
+    fetchCustomerProfile: async () => {
+      throw apiError(404, '尚未提交注册申请')
+    },
+    submitCustomerApplication: async (input) => {
+      submitted.push(input)
+      return { customer_id: 13, status: 'pending' }
+    },
+  })
+  loggedIn.page.onLoad()
+  await flush()
+  assert.equal(loggedIn.page.data.state, 'form')
+  assert.equal(loggedIn.page.data.inviteToken, 'inv-token-login-2')
+  loggedIn.page.setData({ companyName: '乙便利店', contactName: '李四', phone: '13900139000', agreed: true })
+  await loggedIn.page.onSubmit()
+  assert.equal(submitted.length, 1)
+  assert.equal(submitted[0].invite_token, 'inv-token-login-2')
+})
+
 // ---------- 订单列表 / 订单详情 ----------
 
 test('订单列表：默认「全部」Tab、状态参数、筛选透传与 E2 清空筛选', async (t) => {

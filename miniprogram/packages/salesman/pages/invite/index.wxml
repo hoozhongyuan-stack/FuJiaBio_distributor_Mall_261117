@@ -81,6 +81,7 @@
         <view class="btn btn-primary btn-small" bindtap="copyToken">复制邀请口令</view>
         <view class="btn btn-plain btn-small" bindtap="copyPayload">复制分享参数</view>
       </view>
+      <view class="muted invite-share-hint">点击右上角「···」转发给客户，客户打开注册页时将携带本次邀请 token 完成归因。</view>
       <view class="btn btn-plain btn-small regenerate-btn" bindtap="onRegenerate">重新生成邀请</view>
     </view>
   </block>

@@ -258,6 +258,12 @@ async fn cleanup(pool: &PgPool, like: &str) {
         "DELETE FROM customer_prices WHERE customer_id IN
            (SELECT id FROM customers WHERE phone LIKE $1)",
         "DELETE FROM audit_logs WHERE actor_identity LIKE $1",
+        "DELETE FROM salesperson_invite_hits WHERE invite_id IN
+           (SELECT id FROM salesperson_invites
+             WHERE salesperson_identity_id IN
+               (SELECT id FROM identities WHERE code LIKE $1))",
+        "DELETE FROM salesperson_invites WHERE salesperson_identity_id IN
+           (SELECT id FROM identities WHERE code LIKE $1)",
         "DELETE FROM customers WHERE phone LIKE $1",
         "DELETE FROM files WHERE storage_key LIKE $1",
         "DELETE FROM sku_level_prices WHERE sku_unit_id IN
@@ -1617,6 +1623,221 @@ async fn sales_record_scope_handover_months_limit_and_write_owner_recheck() {
         Some(3),
         "all 范围应看到全部记录：{visits_all}"
     );
+
+    cleanup(&pool, short).await;
+}
+
+/// 邀请归因注册闭环：有效 token 落归属/命中/归属变更；审核缺省保留归属；无效 token 不阻断；
+/// 已有归属不被后一次邀请覆盖。
+#[tokio::test]
+#[ignore]
+async fn invite_registration_attribution_and_review_preserves_owner() {
+    let url = database_url();
+    let suffix = run_suffix();
+    let short = &suffix[suffix.len() - 8..];
+    let (router, pool) = test_state(&url).await;
+    cleanup(&pool, short).await;
+
+    let all_perms = [
+        "customer.view",
+        "customer.approve",
+        "customer.edit",
+        "price.view",
+        "price.edit",
+        "sales.edit",
+    ];
+    let (sales_seed, sales_login) =
+        seed_staff(&pool, "inv", short, &all_perms, "own", "salesperson").await;
+    let sales = staff_login(&router, &sales_login).await;
+    let (status, invite_body) = post(
+        &router,
+        "/api/v1/sales/invites",
+        Some(&sales),
+        Some(json!({"share_target": "home"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "创建邀请失败：{invite_body}");
+    let invite_id = invite_body["invite_id"].as_i64().expect("invite_id");
+    let invite_token = invite_body["token"].as_str().expect("token").to_owned();
+
+    // 1) 带有效 token 注册：落归属 + 邀请命中 + 归属变更记录。
+    let phone = format!("1{}{short}", 7);
+    let customer_token = mini_login(&router, &phone).await;
+    let (status, app_body) = post(
+        &router,
+        "/api/v1/customers/applications",
+        Some(&customer_token),
+        Some(json!({
+            "company_name": format!("邀请归因客户-{short}"),
+            "store_short_name": "邀请店",
+            "contact_name": "李四",
+            "phone": phone,
+            "invite_token": invite_token,
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "带邀请注册失败：{app_body}");
+    let customer_id = app_body["customer_id"].as_i64().expect("customer_id");
+    let owner: Option<i64> =
+        sqlx::query_scalar("SELECT salesperson_id FROM customers WHERE id = $1")
+            .bind(customer_id)
+            .fetch_one(&pool)
+            .await
+            .expect("查归属");
+    assert_eq!(
+        owner,
+        Some(sales_seed.identity_id),
+        "有效邀请 token 应落归属业务员"
+    );
+    let hits: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM salesperson_invite_hits WHERE invite_id = $1 AND customer_id = $2",
+    )
+    .bind(invite_id)
+    .bind(customer_id)
+    .fetch_one(&pool)
+    .await
+    .expect("查邀请命中");
+    assert_eq!(hits, 1, "注册申请应记录邀请命中");
+    let changes: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM customer_ownership_changes
+          WHERE customer_id = $1
+            AND from_salesperson_id IS NULL
+            AND to_salesperson_id = $2
+            AND reason = '注册申请邀请归因'",
+    )
+    .bind(customer_id)
+    .bind(sales_seed.identity_id)
+    .fetch_one(&pool)
+    .await
+    .expect("查归属变更");
+    assert_eq!(changes, 1, "邀请归因应留归属变更记录");
+
+    // 2) 后台审核通过未指派业务员：保留邀请归因归属（不得清空）。
+    let (_admin_seed, admin_login) =
+        seed_staff(&pool, "inva", short, &all_perms, "all", "staff").await;
+    let admin = staff_login(&router, &admin_login).await;
+    let level_name = format!("邀请等级-{short}");
+    let (status, level_body) = post(
+        &router,
+        "/api/v1/admin/customer-levels",
+        Some(&admin),
+        Some(json!({
+            "name": level_name,
+            "discount_bps": 1000,
+            "sort_no": 1,
+            "active": true
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "建等级失败：{level_body}");
+    let level_id = level_body["level_id"].as_i64().expect("level_id");
+    let (status, review_body) = post(
+        &router,
+        &format!("/api/v1/admin/customers/{customer_id}/review"),
+        Some(&admin),
+        Some(json!({
+            "decision": "approve",
+            "level_id": level_id,
+            "payment_methods": ["cod"]
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "审核通过失败：{review_body}");
+    let owner_after_review: Option<i64> =
+        sqlx::query_scalar("SELECT salesperson_id FROM customers WHERE id = $1")
+            .bind(customer_id)
+            .fetch_one(&pool)
+            .await
+            .expect("查审核后归属");
+    assert_eq!(
+        owner_after_review,
+        Some(sales_seed.identity_id),
+        "审核未指派业务员时应保留邀请归因归属"
+    );
+
+    // 3) 无效 token 忽略，不阻断注册，不落归属。
+    let phone_invalid = format!("1{}{short}", 8);
+    let invalid_token = mini_login(&router, &phone_invalid).await;
+    let (status, invalid_body) = post(
+        &router,
+        "/api/v1/customers/applications",
+        Some(&invalid_token),
+        Some(json!({
+            "company_name": format!("无效邀请客户-{short}"),
+            "contact_name": "王五",
+            "phone": phone_invalid,
+            "invite_token": "not-a-real-invite-token"
+        })),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "无效邀请 token 不应阻断注册：{invalid_body}"
+    );
+    let invalid_customer = invalid_body["customer_id"].as_i64().expect("customer_id");
+    let invalid_owner: Option<i64> =
+        sqlx::query_scalar("SELECT salesperson_id FROM customers WHERE id = $1")
+            .bind(invalid_customer)
+            .fetch_one(&pool)
+            .await
+            .expect("查无效邀请归属");
+    assert_eq!(invalid_owner, None, "无效 token 不得落归属");
+
+    // 4) 已归属客户再次携带另一业务员 token 重提：归属不被覆盖，但记录新邀请命中。
+    let (sales_b_seed, sales_b_login) =
+        seed_staff(&pool, "invb", short, &all_perms, "own", "salesperson").await;
+    let sales_b = staff_login(&router, &sales_b_login).await;
+    let (status, invite_b_body) = post(
+        &router,
+        "/api/v1/sales/invites",
+        Some(&sales_b),
+        Some(json!({"share_target": "home"})),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "创建第二个邀请失败：{invite_b_body}"
+    );
+    let invite_b_id = invite_b_body["invite_id"].as_i64().expect("invite_id");
+    let invite_b_token = invite_b_body["token"].as_str().expect("token").to_owned();
+    let (status, reapply_body) = post(
+        &router,
+        "/api/v1/customers/applications",
+        Some(&customer_token),
+        Some(json!({
+            "company_name": format!("邀请归因客户-{short}"),
+            "store_short_name": "邀请店",
+            "contact_name": "李四",
+            "phone": phone,
+            "invite_token": invite_b_token,
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "重提申请失败：{reapply_body}");
+    let owner_after_reapply: Option<i64> =
+        sqlx::query_scalar("SELECT salesperson_id FROM customers WHERE id = $1")
+            .bind(customer_id)
+            .fetch_one(&pool)
+            .await
+            .expect("查重提后归属");
+    assert_eq!(
+        owner_after_reapply,
+        Some(sales_seed.identity_id),
+        "已有归属不得被新的邀请 token 覆盖（原归属 {}，新邀请业务员 {}）",
+        sales_seed.identity_id,
+        sales_b_seed.identity_id
+    );
+    let hits_b: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM salesperson_invite_hits WHERE invite_id = $1 AND customer_id = $2",
+    )
+    .bind(invite_b_id)
+    .bind(customer_id)
+    .fetch_one(&pool)
+    .await
+    .expect("查第二个邀请命中");
+    assert_eq!(hits_b, 1, "重提携带的有效邀请仍应记录来源命中");
 
     cleanup(&pool, short).await;
 }

@@ -2457,6 +2457,21 @@ impl CustomerRepository for StubRepositories {
         Box::pin(async { Err(AppError::NotImplemented("customer::submit_application")) })
     }
 
+    fn assign_owner_if_unassigned<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _customer_id: CustomerId,
+        _salesperson_id: IdentityId,
+        _reason: &'a str,
+        _actor_user_id: Option<UserId>,
+    ) -> BoxFuture<'a, Result<bool, AppError>> {
+        Box::pin(async {
+            Err(AppError::NotImplemented(
+                "customer::assign_owner_if_unassigned",
+            ))
+        })
+    }
+
     fn review<'a>(
         &'a self,
         _tx: &'a mut dyn TransactionHandle,

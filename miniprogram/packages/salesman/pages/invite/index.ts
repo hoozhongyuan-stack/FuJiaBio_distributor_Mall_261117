@@ -110,6 +110,21 @@ Page({
 
   onShow() {
     this.setData({ reduceMotion: getReduceMotion() })
+    if (typeof wx.showShareMenu === 'function') {
+      wx.showShareMenu({ withShareTicket: false, menus: ['shareAppMessage'] })
+    }
+  },
+
+  /** 分享给客户：落地注册页并携带邀请 token，客户提交申请时完成邀请归因。 */
+  onShareAppMessage() {
+    const token = this.data.tokenText
+    return {
+      title: '邀请您申请采购资格',
+      path:
+        token === ''
+          ? '/pages/register/index'
+          : `/pages/register/index?invite_token=${encodeURIComponent(token)}`,
+    }
   },
 
   onPullDownRefresh() {
