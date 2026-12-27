@@ -130,6 +130,16 @@ async function flush() {
   for (let i = 0; i < 30; i += 1) await Promise.resolve()
 }
 
+function deferred() {
+  let resolve
+  let reject
+  const promise = new Promise((res, rej) => {
+    resolve = res
+    reject = rej
+  })
+  return { promise, resolve, reject }
+}
+
 function setupTimers(t) {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 0 })
   t.after(() => t.mock.timers.reset())
@@ -234,16 +244,25 @@ test('P1 静态：池详情路由/入口接线、隐藏电话、盲接字段与�
   const detailTs = read('packages/delivery/pages/pool/detail/index.ts')
   const detailWxml = read('packages/delivery/pages/pool/detail/index.wxml')
   const detailWxss = read('packages/delivery/pages/pool/detail/index.wxss')
+  const detailJson = JSON.parse(read('packages/delivery/pages/pool/detail/index.json'))
+  assert.equal(detailJson.navigationBarTitleText, '抢单详情', '池详情标题必须为「抢单详情」')
   assert.ok(detailTs.includes('fetchPoolTaskDetail'), '池详情页需调用 pool-detail 接口')
   assert.ok(detailTs.includes('grabTask'), '池详情底部抢单复用既有 grabTask')
   assert.ok(detailTs.includes('can_grab'), '池详情按 allowed_actions 判断可抢')
   assert.ok(detailWxml.includes('任务号'))
-  assert.ok(detailWxml.includes('客户/门店'))
-  assert.ok(detailWxml.includes('门店简称'))
+  assert.ok(detailWxml.includes('客户公司'), '池详情客户公司恒显（与任务详情一致）')
+  assert.ok(detailWxml.includes('{{detail.customer_company}}'))
+  assert.ok(detailWxml.includes('门店简称'), '池详情门店简称条件显')
+  assert.ok(detailWxml.includes('wx:if="{{detail.store_short_name}}"'))
+  assert.ok(!detailWxml.includes('客户/门店'), '池详情不得再用「客户/门店」重复行')
   assert.ok(detailWxml.includes('取送地址'))
-  assert.ok(detailWxml.includes('要求时间'))
+  assert.ok(detailWxml.includes('期望时段'))
+  assert.ok(!detailWxml.includes('要求时间'), '字段标签统一为「期望时段」')
   assert.ok(detailWxml.includes('件数 / 估重'))
   assert.ok(detailWxml.includes('备注'))
+  assert.ok(detailWxml.includes('缺少任务号') && detailWxml.includes('返回大厅'), 'task_no 缺失给「返回大厅」出口')
+  assert.ok(detailWxml.includes('bar-error'), '抢单失败反馈就近（底栏内联错误）')
+  assert.ok(!detailWxml.includes('error-box'), '池详情不再使用页首 error-box')
   assert.ok(detailWxml.includes('bindtap="onGrab"'), '底部保留抢单动作')
   assert.ok(detailWxml.includes('bindtap="goBack"'), '底部保留返回')
   assert.ok(!/receiver_phone|phone/.test(detailWxml), '池详情 WXML 不得展示手机号字段')
@@ -316,7 +335,9 @@ test('P1 池详情：展示任务详情字段与备注、隐藏手机号；底�
   assert.equal(page.data.skeletonState, 'done')
   const view = page.data.detail
   assert.equal(view.task_no, 'SH20261215001')
-  assert.equal(view.customer_name, '甲便利店')
+  assert.equal(view.customer_company, '甲便利店有限公司', '客户公司恒显（不因优先简称而丢失）')
+  assert.equal(view.store_short_name, '甲便利店', '门店简称单独字段')
+  assert.equal('customer_name' in view, false, '不再映射混合的 customer_name')
   assert.equal(view.receiver_address, '科技南路 16 号')
   assert.equal(view.box_text, '4 件')
   assert.equal(view.amount_text, '¥10.00')
@@ -327,7 +348,7 @@ test('P1 池详情：展示任务详情字段与备注、隐藏手机号；底�
   assert.equal(JSON.stringify(page.data).includes('13900001111'), false, '页面数据不得包含客户手机号')
   assert.equal(JSON.stringify(page.data).includes('receiver_phone'), false, '页面视图不映射 phone 字段')
 
-  // 门店简称为空时回退公司名
+  // 门店简称为空时客户公司仍恒显、门店简称行条件隐藏
   const fallback = loadPage('packages/delivery/pages/pool/detail/index.ts', {
     api: makeApi({ fetchPoolTaskDetail: async () => makePoolDetail({ store_short_name: '' }) }).api,
   })
@@ -335,7 +356,8 @@ test('P1 池详情：展示任务详情字段与备注、隐藏手机号；底�
   await flush()
   await flush()
   tickSkeletonExit(t)
-  assert.equal(fallback.data.detail.customer_name, '甲便利店有限公司')
+  assert.equal(fallback.data.detail.customer_company, '甲便利店有限公司')
+  assert.equal(fallback.data.detail.store_short_name, '')
 
   // 返回
   page.goBack()
@@ -456,6 +478,155 @@ test('P1 池详情：加载失败 E6/离线 E7 与超时后下拉重试恢复', 
   assert.equal(offline.data.skeletonState, 'done')
   assert.equal(offline.data.detail.task_no, 'SH20261215001')
   assert.equal(wxState.stopPullDown, 1)
+})
+
+test('P1 池详情：缺少 task_no 给返回大厅出口；grabbing 期间拦截返回；失败底栏内联且重试成功清空', async (t) => {
+  setupTimers(t)
+  resetWx()
+  const missing = loadPage('packages/delivery/pages/pool/detail/index.ts', {
+    api: makeApi({ fetchPoolTaskDetail: async () => makePoolDetail() }).api,
+  })
+  missing.onLoad({})
+  assert.equal(missing.data.missingTaskNo, true)
+  assert.equal(missing.data.loadError, '缺少任务号')
+  missing.goBack()
+  assert.equal(wxState.navigateBack.at(-1).delta, 1, '缺少任务号页可返回大厅')
+
+  const pendingGrab = deferred()
+  let grabMode = 'pending'
+  const { api } = makeApi({
+    fetchPoolTaskDetail: async () => makePoolDetail(),
+    grabTask: async () => {
+      if (grabMode === 'pending') return pendingGrab.promise
+      if (grabMode === 'fail') throw new Error('网络异常')
+      return makeTask({ status: 'pending_delivery' })
+    },
+  })
+  const page = loadPage('packages/delivery/pages/pool/detail/index.ts', { api })
+  page.onLoad({ task_no: 'SH20261215001' })
+  await flush()
+  await flush()
+  tickSkeletonExit(t)
+  assert.equal(page.data.detail.task_no, 'SH20261215001')
+
+  const backBefore = wxState.navigateBack.length
+  const grabPromise = page.onGrab()
+  assert.equal(page.data.grabbing, true)
+  page.goBack()
+  assert.equal(wxState.navigateBack.length, backBefore, '抢单进行中必须拦截返回')
+  pendingGrab.resolve(makeTask({ status: 'pending_delivery' }))
+  await grabPromise
+  assert.equal(page.data.grabbing, false)
+  assert.equal(wxState.redirectTo.at(-1).url, '/packages/delivery/pages/task/detail/index?task_no=SH20261215001')
+
+  // 非 409 失败：错误保留在底栏内联（data.errorMessage/requestId），重试成功后清空。
+  grabMode = 'fail'
+  const failed = loadPage('packages/delivery/pages/pool/detail/index.ts', { api })
+  failed.onLoad({ task_no: 'SH20261215001' })
+  await flush()
+  await flush()
+  tickSkeletonExit(t)
+  await failed.onGrab()
+  assert.equal(failed.data.errorMessage, '网络异常')
+  assert.equal(failed.data.requestId, 'req-test')
+  assert.equal(failed.data.detail.task_no, 'SH20261215001', '失败不丢详情，底栏可就近显示错误')
+  grabMode = 'ok'
+  failed.retry()
+  await flush()
+  assert.equal(failed.data.errorMessage, '', 'retry 成功后清空错误条残留')
+  assert.equal(failed.data.requestId, '')
+})
+
+test('P1 池详情：409 缺少 current_status 使用「手慢了，该单已被抢走」兜底', async (t) => {
+  setupTimers(t)
+  resetWx()
+  const { api } = makeApi({
+    fetchPoolTaskDetail: async () => makePoolDetail(),
+    grabTask: async () => {
+      const error = new Error('conflict')
+      error.status = 409
+      error.allowed_actions = []
+      throw error
+    },
+  })
+  const page = loadPage('packages/delivery/pages/pool/detail/index.ts', { api })
+  page.onLoad({ task_no: 'SH20261215001' })
+  await flush()
+  await flush()
+  tickSkeletonExit(t)
+  await page.onGrab()
+  assert.equal(wxState.toast.at(-1).title, '手慢了，该单已被抢走')
+})
+
+test('P1 大厅：列表隐藏手机号；抢单进行中禁用全部卡片动作并给轻提示', async (t) => {
+  setupTimers(t)
+  resetWx()
+  const pendingGrab = deferred()
+  const { api } = makeApi({
+    fetchDeliveryTasks: async () => ({
+      items: [makeTask({ status: 'pending_grab', allowed_actions: ['grab'] })],
+      meta: { page: 1, page_size: 20, total: 1 },
+    }),
+    grabTask: async () => pendingGrab.promise,
+  })
+  const pool = loadPage('packages/delivery/pages/pool/index.ts', { api })
+  pool.onShow()
+  await flush()
+  await flush()
+  tickSkeletonExit(t)
+  assert.equal(JSON.stringify(pool.data).includes('13900001111'), false, '大厅列表数据不得含手机号')
+  assert.equal(pool.data.items[0].receiver_phone, undefined, '大厅列表视图不映射手机号')
+
+  const navBefore = wxState.navigateTo.length
+  const grabPromise = pool.onGrab({ currentTarget: { dataset: { taskNo: 'SH20261215001' } } })
+  await flush()
+  assert.equal(pool.data.grabbingTaskNo, 'SH20261215001')
+  pool.onOpenDetail({ currentTarget: { dataset: { taskNo: 'SH20261215001' } } })
+  assert.equal(wxState.navigateTo.length, navBefore, '抢单进行中不得进入详情叠栈')
+  assert.equal(wxState.toast.at(-1).title, '抢单处理中，请稍候')
+  pool.onGrab({ currentTarget: { dataset: { taskNo: 'SH-OTHER' } } })
+  assert.equal(wxState.toast.at(-1).title, '抢单处理中，请稍候', '被吞点击给轻提示')
+  pendingGrab.resolve(makeTask({ status: 'pending_delivery' }))
+  await grabPromise
+  assert.equal(pool.data.grabbingTaskNo, '')
+})
+
+test('P1 转单：409 空 current_status 不拼空括号，allowed_actions 英文枚举中文化', async (t) => {
+  setupTimers(t)
+  resetWx()
+  const { api } = makeApi({
+    fetchIncomingTransfers: async () => [
+      {
+        request_id: 15,
+        task_no: 'SH20261215015',
+        from_courier_id: 4,
+        from_courier_name: '赵六',
+        reason: '顺路',
+        status: 'pending',
+        created_at: '2026-12-26T01:00:00Z',
+        customer_company: '甲便利店有限公司',
+        store_short_name: '甲便利店',
+        receiver_address: '科技南路 16 号',
+        box_count: 4,
+        receivable_cent: 1000,
+      },
+    ],
+    rejectTransfer: async () => {
+      const error = new Error('conflict')
+      error.status = 409
+      error.allowed_actions = ['start', 'transfer']
+      throw error
+    },
+  })
+  const page = loadPage('packages/delivery/pages/transfer/index.ts', { api })
+  page.onLoad({})
+  await flush()
+  await page.decide(15, false)
+  const message = page.data.errorMessage
+  assert.ok(message.includes('已变更'), `current_status 缺失不能用空括号：${message}`)
+  assert.ok(message.includes('开始配送') && message.includes('转单'), `allowed_actions 需中文化：${message}`)
+  assert.ok(!message.includes('「」'), `不得出现空括号：${message}`)
+  assert.ok(!message.includes('start') && !message.includes('transfer'), `不得暴露英文枚举：${message}`)
 })
 
 // ---------- 转单接收方盲接 ----------

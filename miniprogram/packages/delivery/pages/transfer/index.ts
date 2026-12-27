@@ -15,7 +15,7 @@ import {
   rejectTransfer,
 } from '../../../../utils/api'
 import { DatasetEvent, InputEvent } from '../../../../utils/events'
-import { deliveryTaskStatusText, formatDateTime } from '../../../../utils/format'
+import { deliveryTaskActionText, deliveryTaskStatusText, formatDateTime } from '../../../../utils/format'
 import { fenToYuan } from '../../../../utils/money'
 import {
   describeError,
@@ -249,7 +249,7 @@ Page({
         const title = retryable
           ? '状态已刷新，请重试'
           : current === ''
-            ? error.message
+            ? '任务状态已变更，请刷新后重试'
             : `任务状态已变为「${deliveryTaskStatusText(current)}」`
         this.setData({ submitting: false, transferKey: '' })
         wx.showToast({ title, icon: 'none' })
@@ -305,13 +305,14 @@ Page({
       if (isApiError(error) && error.status === 409) {
         const current = error.current_status === undefined ? '' : error.current_status
         const allowed = error.allowed_actions === undefined ? [] : error.allowed_actions
-        const actionText = allowed.length > 0 ? allowed.join('/') : '无'
+        const statusText = current === '' ? '已变更' : deliveryTaskStatusText(current)
+        const actionText = allowed.length > 0 ? allowed.map(deliveryTaskActionText).join('/') : '无'
         this.setData({ decidingRequestId: 0, decisionKey: '', decisionKeyRequestId: 0 })
         wx.showToast({ title: '转单状态已变更，请刷新', icon: 'none' })
         this.setData({
-          errorMessage: `当前状态「${deliveryTaskStatusText(current)}」，可执行：${actionText}`,
+          errorMessage: `当前状态「${statusText}」，可执行：${actionText}`,
         })
-        await this.load()
+        await this.load(true)
         return
       }
       if (isSessionTerminated(error)) return

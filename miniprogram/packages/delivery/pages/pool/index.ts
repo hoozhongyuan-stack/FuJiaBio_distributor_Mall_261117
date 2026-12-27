@@ -380,6 +380,10 @@ Page({
   },
 
   onOpenDetail(event: DatasetEvent<{ taskNo: string }>) {
+    if (this.data.grabbingTaskNo !== '') {
+      wx.showToast({ title: '抢单处理中，请稍候', icon: 'none' })
+      return
+    }
     const taskNo = event.currentTarget.dataset.taskNo
     if (taskNo === undefined || taskNo === '') return
     wx.navigateTo({
@@ -388,7 +392,10 @@ Page({
   },
 
   async onGrab(event: DatasetEvent<{ taskNo: string }>) {
-    if (this.data.grabbingTaskNo !== '') return
+    if (this.data.grabbingTaskNo !== '') {
+      wx.showToast({ title: '抢单处理中，请稍候', icon: 'none' })
+      return
+    }
     const taskNo = event.currentTarget.dataset.taskNo
     const key =
       this.data.grabKey !== '' && this.data.grabKeyTaskNo === taskNo
@@ -414,12 +421,13 @@ Page({
         const allowed = error.allowed_actions === undefined ? [] : error.allowed_actions
         const stillGrabbable = allowed.indexOf('grab') >= 0
         this.setData({ grabbingTaskNo: '', grabKey: '', grabKeyTaskNo: '' })
-        wx.showToast({
-          title: stillGrabbable
-            ? '任务状态已变更，请刷新后重试'
-            : `任务状态已变为「${deliveryTaskStatusText(current)}」，已被他人抢走`,
-          icon: 'none',
-        })
+        const title =
+          current === ''
+            ? '手慢了，该单已被抢走'
+            : stillGrabbable
+              ? '任务状态已变更，请刷新后重试'
+              : `任务状态已变为「${deliveryTaskStatusText(current)}」，已被他人抢走`
+        wx.showToast({ title, icon: 'none' })
         void this.load(true)
         return
       }
@@ -432,6 +440,8 @@ Page({
       }
       const view = describeError(error)
       this.setData({ errorMessage: view.message, requestId: view.request_id })
+      // 非 409 失败就近提示（toast），不只留在页首错误条。
+      wx.showToast({ title: view.message, icon: 'none' })
       if (isApiError(error) && error.status === 403) {
         // 业务 403 留在页面提示并刷新数据（不登出）。
         this.setData({ grabKey: '', grabKeyTaskNo: '' })

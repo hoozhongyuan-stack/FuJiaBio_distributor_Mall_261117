@@ -101,6 +101,26 @@
   word-break: break-all;
 }
 
+.bar--stack {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 12rpx;
+}
+
+.bar-error {
+  color: var(--color-text-danger);
+  font-size: var(--font-secondary-size);
+  line-height: var(--font-secondary-line-height);
+  word-break: break-all;
+}
+
+.bar-error-link {
+  margin-top: 4rpx;
+  color: var(--color-text-link);
+  font-size: var(--font-caption-size);
+  line-height: var(--font-caption-line-height);
+}
+
 .bar-actions {
   width: 100%;
   justify-content: flex-end;

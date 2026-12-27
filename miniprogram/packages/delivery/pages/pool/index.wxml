@@ -127,14 +127,14 @@
           <view class="muted task-meta-text">{{item.slot_text}} · {{item.box_text}} · 估重 {{item.weight_text}}</view>
           <view class="row-gap task-actions">
             <view
-              class="btn btn-plain btn-small"
+              class="btn btn-plain btn-small {{grabbingTaskNo !== '' ? 'btn-disabled' : ''}}"
               data-task-no="{{item.task_no}}"
               bindtap="onOpenDetail"
             >
               详情
             </view>
             <view
-              class="btn btn-primary btn-small {{grabbingTaskNo === item.task_no ? 'btn-disabled' : ''}}"
+              class="btn btn-primary btn-small {{grabbingTaskNo !== '' ? 'btn-disabled' : ''}}"
               data-task-no="{{item.task_no}}"
               bindtap="onGrab"
             >

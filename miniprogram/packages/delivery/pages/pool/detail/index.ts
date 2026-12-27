@@ -1,10 +1,11 @@
 /**
  * 抢单大厅池内只读详情（`GET /delivery-tasks/{task_no}/pool-detail`）。
  *
- * 按 C17 裁决复用任务详情展示字段（任务号、客户/门店简称、地址、件数、金额、期望时段、
- * 备注等），领取前隐藏客户手机号（后端 `receiver_phone` 固定为 null，页面不映射不展示）。
- * 只读；底部保留「抢单」（幂等键同一次重试复用，409 读顶层 `current_status`/`allowed_actions`）
- * 与「返回」。抢单接口语义不变。
+ * 按 C17 裁决复用任务详情展示字段（任务号、客户公司恒显 + 门店简称条件显、地址、件数、
+ * 金额、期望时段、备注等），领取前隐藏客户手机号（后端 `receiver_phone` 固定为 null，
+ * 页面不映射不展示）。只读；底部保留「抢单」（幂等键同一次重试复用，409 读顶层
+ * `current_status`/`allowed_actions`，缺失时用「手慢了，该单已被抢走」兜底）与「返回」
+ * （抢单进行中拦截返回）。抢单接口语义不变。
  */
 
 import {
@@ -41,7 +42,7 @@ interface PoolDetailView {
   status_text: string
   status_tone: string
   warehouse_name: string
-  customer_name: string
+  customer_company: string
   store_short_name: string
   receiver: string
   receiver_address: string
@@ -72,6 +73,7 @@ interface PoolDetailData {
   errorKind: string
   unavailable: boolean
   unavailableMessage: string
+  missingTaskNo: boolean
   showFee: boolean
   reduceMotion: boolean
   skeletonState: string
@@ -87,12 +89,6 @@ function isOfflineError(error: unknown): boolean {
   )
 }
 
-/** 客户/门店简称：优先门店简称，未维护时回退客户公司名。 */
-function customerNameOf(task: PoolTaskDetail): string {
-  const shortName = typeof task.store_short_name === 'string' ? task.store_short_name.trim() : ''
-  return shortName !== '' ? shortName : task.customer_company
-}
-
 function toView(task: PoolTaskDetail): PoolDetailView {
   const remark = typeof task.remark === 'string' ? task.remark.trim() : ''
   const address = typeof task.receiver_address === 'string' ? task.receiver_address : ''
@@ -105,8 +101,8 @@ function toView(task: PoolTaskDetail): PoolDetailView {
     status_text: deliveryTaskStatusText(task.status),
     status_tone: deliveryTaskStatusTone(task.status),
     warehouse_name: task.warehouse_name,
-    customer_name: customerNameOf(task),
-    store_short_name: typeof task.store_short_name === 'string' ? task.store_short_name : '',
+    customer_company: task.customer_company,
+    store_short_name: typeof task.store_short_name === 'string' ? task.store_short_name.trim() : '',
     receiver: task.receiver,
     receiver_address: address,
     delivery_area: area,
@@ -154,6 +150,7 @@ Page({
     errorKind: '',
     unavailable: false,
     unavailableMessage: '',
+    missingTaskNo: false,
     showFee: false,
     reduceMotion: false,
     skeletonState: 'loading',
@@ -165,7 +162,12 @@ Page({
     const taskNo = query.task_no === undefined ? '' : decodeURIComponent(query.task_no)
     this.setData({ taskNo, reduceMotion: getReduceMotion() })
     if (taskNo === '') {
-      this.setData({ loading: false, skeletonState: 'done', loadError: '缺少任务号' })
+      this.setData({
+        loading: false,
+        skeletonState: 'done',
+        loadError: '缺少任务号',
+        missingTaskNo: true,
+      })
       return
     }
     void this.load()
@@ -179,7 +181,7 @@ Page({
   },
 
   onPullDownRefresh() {
-    void this.load(true).then(() => wx.stopPullDownRefresh())
+    void this.load().then(() => wx.stopPullDownRefresh())
   },
 
   async load(keepError = false) {
@@ -236,6 +238,9 @@ Page({
           loadError: '',
           noticeMessage: '',
           unavailable: false,
+          missingTaskNo: false,
+          errorMessage: '',
+          requestId: '',
         })
         gate.finish()
       } else {
@@ -246,6 +251,9 @@ Page({
           loadError: '',
           noticeMessage: '',
           unavailable: false,
+          missingTaskNo: false,
+          errorMessage: '',
+          requestId: '',
         })
       }
       this.loadItemImages(view)
@@ -262,7 +270,7 @@ Page({
           unavailable: true,
           unavailableMessage:
             current === ''
-              ? '任务已被抢走或撤回，当前不可抢'
+              ? '手慢了，该单已被抢走'
               : `任务状态已变更为「${deliveryTaskStatusText(current)}」，当前不可抢`,
           loadError: '',
           noticeMessage: '',
@@ -331,11 +339,15 @@ Page({
   },
 
   retry() {
-    void this.load(true)
+    void this.load()
   },
 
   goBack() {
-    wx.navigateBack({ delta: 1 })
+    if (this.data.grabbing) return
+    wx.navigateBack({
+      delta: 1,
+      fail: () => wx.redirectTo({ url: '/packages/delivery/pages/pool/index' }),
+    })
   },
 
   async onGrab() {
@@ -356,12 +368,13 @@ Page({
         const allowed = error.allowed_actions === undefined ? [] : error.allowed_actions
         const stillGrabbable = allowed.indexOf('grab') >= 0
         this.setData({ grabbing: false, grabKey: '' })
-        wx.showToast({
-          title: stillGrabbable
-            ? '任务状态已变更，请刷新后重试'
-            : `任务状态已变为「${deliveryTaskStatusText(current)}」，已被他人抢走`,
-          icon: 'none',
-        })
+        const title =
+          current === ''
+            ? '手慢了，该单已被抢走'
+            : stillGrabbable
+              ? '任务状态已变更，请刷新后重试'
+              : `任务状态已变为「${deliveryTaskStatusText(current)}」，已被他人抢走`
+        wx.showToast({ title, icon: 'none' })
         await this.load(true)
         return
       }

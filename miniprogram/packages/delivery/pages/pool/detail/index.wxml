@@ -1,12 +1,4 @@
 <view class="page {{reduceMotion ? 'reduce-motion' : ''}}">
-  <view class="error-box" wx:if="{{errorMessage}}">
-    <view>{{errorMessage}}</view>
-    <view class="error-actions">
-      <view bindtap="retry">重新加载</view>
-      <view wx:if="{{requestId}}" bindtap="copyRequestId">复制 request_id：{{requestId}}</view>
-    </view>
-  </view>
-
   <!-- 首屏骨架：与真实两卡同构（任务概要卡 + 取送地址卡） -->
   <view
     class="skeleton-host {{skeletonState === 'loading' ? 'skeleton-host--loading' : ''}} {{skeletonState === 'exiting' ? 'skeleton-host--exiting' : ''}}"
@@ -44,6 +36,14 @@
         </view>
       </view>
     </view>
+  </view>
+
+  <!-- 缺少任务号：提供返回大厅出口 -->
+  <view class="empty" wx:elif="{{missingTaskNo}}">
+    <image class="empty__icon" src="/packages/delivery/assets/empty/empty-error@3x.png" mode="aspectFit" />
+    <view class="empty__title">缺少任务号</view>
+    <view class="empty__desc">请从抢单大厅重新进入订单详情</view>
+    <view class="empty__action" bindtap="goBack">返回大厅</view>
   </view>
 
   <!-- E6：加载失败 / 8s 超时 -->
@@ -99,8 +99,8 @@
         <view class="mono num">{{detail.order_no}}</view>
       </view>
       <view class="row-line">
-        <view class="muted">客户/门店</view>
-        <view>{{detail.customer_name}}</view>
+        <view class="muted">客户公司</view>
+        <view>{{detail.customer_company}}</view>
       </view>
       <view class="row-line" wx:if="{{detail.store_short_name}}">
         <view class="muted">门店简称</view>
@@ -111,7 +111,7 @@
         <view>{{detail.warehouse_name}}</view>
       </view>
       <view class="row-line">
-        <view class="muted">要求时间</view>
+        <view class="muted">期望时段</view>
         <view>{{detail.slot_text}}</view>
       </view>
       <view class="row-line">
@@ -166,9 +166,13 @@
     </view>
   </block>
 
-  <view class="bar" wx:if="{{detail && skeletonState === 'done'}}">
+  <view class="bar bar--stack" wx:if="{{detail && skeletonState === 'done'}}">
+    <view class="bar-error" wx:if="{{errorMessage}}">
+      <view>{{errorMessage}}</view>
+      <view class="bar-error-link" wx:if="{{requestId}}" bindtap="copyRequestId">复制 request_id：{{requestId}}</view>
+    </view>
     <view class="row-gap bar-actions">
-      <view class="btn btn-plain btn-small" bindtap="goBack">返回</view>
+      <view class="btn btn-plain btn-small {{grabbing ? 'btn-disabled' : ''}}" bindtap="goBack">返回</view>
       <view
         class="btn btn-primary btn-small {{grabbing ? 'btn-disabled' : ''}}"
         wx:if="{{detail.can_grab}}"

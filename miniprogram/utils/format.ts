@@ -190,6 +190,22 @@ export function deliveryTaskStatusText(status: string): string {
   return pick(DELIVERY_TASK_STATUS_TEXT, status)
 }
 
+const DELIVERY_TASK_ACTION_TEXT: Record<string, string> = {
+  publish: '发布抢单',
+  unpublish: '撤销发布',
+  assign: '派单',
+  grab: '抢单',
+  start: '开始配送',
+  transfer: '转单',
+  reject: '异常/拒收',
+  sign: '签收',
+}
+
+/** 动作枚举 → 中文（409 顶层 allowed_actions 展示用，避免把英文枚举直接拼给用户）。 */
+export function deliveryTaskActionText(action: string): string {
+  return pick(DELIVERY_TASK_ACTION_TEXT, action)
+}
+
 /**
  * 配送任务状态 → 六语义色 class 后缀（色 + 文案，色不单独承载信息）。
  * 配送中覆盖 pending_assign / pending_grab / pending_delivery / delivering。
