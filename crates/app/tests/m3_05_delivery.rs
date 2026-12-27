@@ -2054,6 +2054,130 @@ async fn u99_transfer_decisions_are_actor_scoped() {
     assert_eq!(courier_id, Some(e.courier_id));
 }
 
+/// 拒绝/撤回鉴权顺序：先判操作者身份（非接收方/申请人 403 且不泄露状态），再判 pending（409）。
+#[tokio::test]
+async fn reject_checks_actor_before_transfer_state() {
+    let tag = format!("u99ro{}", run_suffix());
+    let Some(fx) = fixture(&tag, 3).await else {
+        return;
+    };
+    let e = &fx.couriers[0];
+    let f = &fx.couriers[1];
+    let g = &fx.couriers[2];
+
+    let apply = |suffix: &'static str, task_no: String| {
+        let tag = tag.clone();
+        let token = e.token.clone();
+        let to = f.courier_id;
+        let router = fx.router.clone();
+        async move {
+            let (status, body) = post(
+                &router,
+                &format!("/api/v1/delivery-tasks/{task_no}/transfer-requests"),
+                &token,
+                &format!("m3-{tag}-apply-{suffix}"),
+                json!({"to_courier_id": to, "reason": "鉴权顺序"}),
+            )
+            .await;
+            assert_eq!(status, StatusCode::CREATED, "发起转单失败：{body}");
+            body["request_id"].as_i64().expect("申请 id")
+        }
+    };
+
+    // accepted：接收方接受。
+    let (_, accepted_task) = fx
+        .seed_task("a", "pending_delivery", Some(e.courier_id))
+        .await;
+    let accepted_id = apply("accepted", accepted_task).await;
+    let (status, body) = post(
+        &fx.router,
+        &format!("/api/v1/transfer-requests/{accepted_id}/accept"),
+        &f.token,
+        &format!("m3-{tag}-accept"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "接受失败：{body}");
+
+    // rejected：接收方拒绝。
+    let (_, rejected_task) = fx
+        .seed_task("b", "pending_delivery", Some(e.courier_id))
+        .await;
+    let rejected_id = apply("rejected", rejected_task).await;
+    let (status, body) = post(
+        &fx.router,
+        &format!("/api/v1/transfer-requests/{rejected_id}/reject"),
+        &f.token,
+        &format!("m3-{tag}-reject"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "拒绝失败：{body}");
+
+    // withdrawn：申请人撤回。
+    let (_, withdrawn_task) = fx
+        .seed_task("c", "pending_delivery", Some(e.courier_id))
+        .await;
+    let withdrawn_id = apply("withdrawn", withdrawn_task).await;
+    let (status, body) = post(
+        &fx.router,
+        &format!("/api/v1/transfer-requests/{withdrawn_id}/reject"),
+        &e.token,
+        &format!("m3-{tag}-withdraw"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "撤回失败：{body}");
+
+    let terminal = [
+        (accepted_id, "accepted"),
+        (rejected_id, "rejected"),
+        (withdrawn_id, "withdrawn"),
+    ];
+
+    // 非接收方也非申请人：三种终态一律 403，不泄露状态字段。
+    for (request_id, label) in terminal {
+        let (status, body) = post(
+            &fx.router,
+            &format!("/api/v1/transfer-requests/{request_id}/reject"),
+            &g.token,
+            &format!("m3-{tag}-other-{label}"),
+            json!({}),
+        )
+        .await;
+        assert_eq!(
+            status,
+            StatusCode::FORBIDDEN,
+            "{label} 状态下非当事方应 403：{body}"
+        );
+        assert_eq!(body["code"], "FORBIDDEN");
+        assert!(body.get("current_status").is_none(), "{body}");
+        assert!(body.get("allowed_actions").is_none(), "{body}");
+        assert!(body.get("status").is_none(), "{body}");
+    }
+
+    // 接收方/申请人在终态仍按状态冲突返回 409，顶层带 current_status。
+    for (request_id, label) in terminal {
+        for (role, courier) in [("receiver", f), ("applicant", e)] {
+            let (status, body) = post(
+                &fx.router,
+                &format!("/api/v1/transfer-requests/{request_id}/reject"),
+                &courier.token,
+                &format!("m3-{tag}-{role}-{label}"),
+                json!({}),
+            )
+            .await;
+            assert_eq!(
+                status,
+                StatusCode::CONFLICT,
+                "{label} 状态下 {role} 应 409：{body}"
+            );
+            assert_eq!(body["code"], "STATE_CONFLICT");
+            assert_eq!(body["current_status"], "pending_delivery");
+        }
+    }
+}
+
 /// U109：接受与撤回并发，恰一方成功，终态唯一且不外溢第二条 pending。
 #[tokio::test]
 async fn u109_accept_and_withdraw_race_has_single_winner() {
