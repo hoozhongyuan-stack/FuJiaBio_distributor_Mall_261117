@@ -76,6 +76,8 @@ interface PoolData {
   skeletonState: string
   skeletonSlow: boolean
   timedOut: boolean
+  /** 是否处于筛选态（仓库/关键词/排序非默认）。 */
+  isFiltered: boolean
 }
 
 function isOfflineError(error: unknown): boolean {
@@ -161,6 +163,7 @@ Page({
     skeletonState: 'loading',
     skeletonSlow: false,
     timedOut: false,
+    isFiltered: false,
   } as PoolData,
 
   onShow() {
@@ -180,7 +183,9 @@ Page({
       filterByKeyword(filterByWarehouse(this.data.allItems, warehouse), this.data.keyword),
       sortKey,
     )
-    this.setData({ items: rows })
+    // isFiltered 只含 keyword/warehouse，排序不改变筛选态与计数。
+    const isFiltered = this.data.keyword !== '' || this.data.warehouseIndex > 0
+    this.setData({ items: rows, isFiltered })
   },
 
   onKeywordInput(event: InputEvent) {

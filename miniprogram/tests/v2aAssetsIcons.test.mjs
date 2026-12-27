@@ -604,6 +604,13 @@ test('返工：注册停用态进 E3 用 empty-permission，全站 403 图标统
     const block = source.slice(start, start + 260)
     assert.ok(block.includes('/assets/empty/empty-permission@3x.png'), `${rel} 403 空态应统一 empty-permission`)
   }
+  // 转单页 E3（noPermission）：用 empty-permission 图标 + exitToTasks 离页 CTA
+  const transferWxml = read('packages/delivery/pages/transfer/index.wxml')
+  const transferStart = transferWxml.indexOf('wx:if="{{noPermission}}"')
+  assert.ok(transferStart >= 0, '转单页应声明 noPermission 分支')
+  const transferBlock = transferWxml.slice(transferStart, transferStart + 400)
+  assert.ok(transferBlock.includes('/assets/empty/empty-permission@3x.png'), '转单页 E3 应使用 empty-permission 图标')
+  assert.ok(transferBlock.includes('exitToTasks'), '转单页 E3 CTA 应绑 exitToTasks（不绑 retry）')
   assert.ok(relFiles.includes('assets/empty/empty-permission@3x.png'))
 })
 

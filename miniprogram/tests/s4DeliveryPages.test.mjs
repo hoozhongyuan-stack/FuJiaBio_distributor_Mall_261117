@@ -752,6 +752,105 @@ test('fees：首次加载失败保持 E6；超时后下拉重试；月份切换�
   assert.equal(page.data.items.length, 1)
 })
 
+// ---------- fees 试算器行为级测试 ----------
+
+test('fees 试算器行为：首次预填 30 单与均值结果', async (t) => {
+  setupTimers(t)
+  resetWxState()
+  const { api } = makeApi({
+    fetchDeliveryFees: async () => makeFees({
+      items: [
+        { task_no: 'T1', order_no: 'O1', signed_at: '2026-12-15T06:20:00Z', courier_fee_cent: 2000 },
+        { task_no: 'T2', order_no: 'O2', signed_at: '2026-12-15T07:20:00Z', courier_fee_cent: 3000 },
+      ],
+    }),
+  })
+  const page = loadPage('packages/delivery/pages/fees/index.ts', { api })
+  page.onLoad()
+  await flush()
+  tickSkeletonExit(t)
+  // 均值 = (2000+3000)/2/100 = 25.00 元
+  assert.equal(page.data.calculatorOrders, '30', '首次预填 30 单')
+  assert.equal(page.data.calculatorFeePerOrder, '25.00', '均值 25.00 元/单')
+  assert.equal(page.data.calculatorResult, '¥750.00', '结果 = 30 × 25.00 = ¥750.00')
+  assert.equal(page.data.calculatorDirty, false, '首次预置 dirty=false')
+})
+
+test('fees 试算器行为：编辑后下拉刷新保留输入与结果、只更新列表与 hint', async (t) => {
+  setupTimers(t)
+  resetWxState()
+  let callCount = 0
+  const { api } = makeApi({
+    fetchDeliveryFees: async () => {
+      callCount += 1
+      if (callCount === 1) {
+        return makeFees({
+          items: [
+            { task_no: 'T1', order_no: 'O1', signed_at: '2026-12-15T06:20:00Z', courier_fee_cent: 2000 },
+          ],
+        })
+      }
+      // 第二次返回不同均值
+      return makeFees({
+        items: [
+          { task_no: 'T1', order_no: 'O1', signed_at: '2026-12-15T06:20:00Z', courier_fee_cent: 2000 },
+          { task_no: 'T2', order_no: 'O2', signed_at: '2026-12-15T07:20:00Z', courier_fee_cent: 4000 },
+        ],
+      })
+    },
+  })
+  const page = loadPage('packages/delivery/pages/fees/index.ts', { api })
+  page.onLoad()
+  await flush()
+  tickSkeletonExit(t)
+  // 首次：均值 20.00，30 单 → ¥600.00
+  assert.equal(page.data.calculatorFeePerOrder, '20.00')
+  assert.equal(page.data.calculatorResult, '¥600.00')
+  // 用户编辑：单量改 50，费率改 15.00
+  page.onCalculatorOrdersInput({ detail: { value: '50' } })
+  page.onCalculatorFeeInput({ detail: { value: '15.00' } })
+  assert.equal(page.data.calculatorDirty, true, '编辑后 dirty=true')
+  assert.equal(page.data.calculatorResult, '¥750.00', '50 × 15.00 = ¥750.00')
+  // 下拉刷新：列表更新但输入/结果不变
+  await page.onPullDownRefresh()
+  await flush()
+  assert.equal(page.data.calculatorOrders, '50', '刷新后单量保留 50')
+  assert.equal(page.data.calculatorFeePerOrder, '15.00', '刷新后费率保留 15.00')
+  assert.equal(page.data.calculatorResult, '¥750.00', '刷新后结果保留 ¥750.00')
+  assert.equal(page.data.items.length, 2, '列表已更新为 2 条')
+  assert.ok(page.data.calculatorHint.includes('2 笔'), 'hint 更新为新均值口径')
+})
+
+test('fees 试算器行为：切月重置并重新预填', async (t) => {
+  setupTimers(t)
+  resetWxState()
+  const { api } = makeApi({
+    fetchDeliveryFees: async (month) => makeFees({
+      month,
+      items: [
+        { task_no: 'T1', order_no: 'O1', signed_at: '2026-12-15T06:20:00Z', courier_fee_cent: 2000 },
+      ],
+    }),
+  })
+  const page = loadPage('packages/delivery/pages/fees/index.ts', { api })
+  page.onLoad()
+  await flush()
+  tickSkeletonExit(t)
+  assert.equal(page.data.calculatorFeePerOrder, '20.00')
+  // 用户编辑
+  page.onCalculatorFeeInput({ detail: { value: '15.00' } })
+  assert.equal(page.data.calculatorDirty, true)
+  // 切月：重置 dirty + 输入
+  page.onMonthChange({ detail: { value: '2026-11' } })
+  assert.equal(page.data.calculatorDirty, false, '切月重置 dirty=false')
+  assert.equal(page.data.calculatorFeePerOrder, '', '切月清空费率输入')
+  await flush()
+  tickSkeletonExit(t)
+  // 重新预填（新月份均值仍 20.00）
+  assert.equal(page.data.calculatorFeePerOrder, '20.00', '切月后重新预填')
+  assert.equal(page.data.calculatorOrders, '30', '切月后重新预填 30 单')
+})
+
 test('fees：有缓存静默刷新失败保留内容；E1 空态可切换月份', async (t) => {
   setupTimers(t)
   resetWxState()
@@ -1594,6 +1693,105 @@ test('transfer：待确认失败用内联错误框不遮表单；详情失败 E6
   assert.equal(offline.data.errorKind, 'offline')
 })
 
+// ---------- transfer 门控行为级测试 ----------
+
+function makePendingTransfer(overrides = {}) {
+  return {
+    request_id: 10,
+    task_no: 'SH20261215001',
+    from_courier_id: 1,
+    to_courier_id: 2,
+    initiated_by: 'courier',
+    status: 'pending',
+    reason: '车辆故障',
+    created_at: '2026-12-15T02:00:00Z',
+    decided_at: null,
+    ...overrides,
+  }
+}
+
+function makeTransferDetail(overrides = {}) {
+  const { transfers, ...rest } = overrides
+  return makeDetail({
+    transfers: transfers === undefined ? [makePendingTransfer()] : transfers,
+    ...rest,
+  })
+}
+
+async function loadTransferPage(detail) {
+  const { api } = makeApi({
+    fetchCourierTask: async () => detail,
+    fetchIncomingTransfers: async () => [],
+  })
+  const page = loadPage('packages/delivery/pages/transfer/index.ts', { api })
+  page.onLoad({ task_no: 'SH20261215001' })
+  await flush()
+  return page
+}
+
+test('transfer 门控行为：completed + 本人 pending → stale + 去撤回', async (t) => {
+  setupTimers(t)
+  resetWxState()
+  // completed 终态 + 本人 pending（from_courier_id=1 = courier_id=1）
+  const detail = makeTransferDetail({ status: 'completed' })
+  const page = await loadTransferPage(detail)
+  assert.equal(page.data.blockType, 'stale', 'completed + 本人 pending → stale')
+  assert.equal(page.data.exitKind, 'back', 'stale → back 出口')
+  assert.equal(page.data.canTransfer, false)
+})
+
+test('transfer 门控行为：cancelled + 本人 pending → stale', async (t) => {
+  setupTimers(t)
+  resetWxState()
+  const detail = makeTransferDetail({ status: 'cancelled' })
+  const page = await loadTransferPage(detail)
+  assert.equal(page.data.blockType, 'stale', 'cancelled + 本人 pending → stale')
+  assert.equal(page.data.exitKind, 'back')
+})
+
+test('transfer 门控行为：delivering + 他人 pending（from≠courier_id）→ back + 返回任务详情', async (t) => {
+  setupTimers(t)
+  resetWxState()
+  // delivering 正常态 + 他人 pending（from_courier_id=2 ≠ courier_id=1）
+  const detail = makeTransferDetail({
+    status: 'delivering',
+    transfers: [makePendingTransfer({ from_courier_id: 2 })],
+  })
+  const page = await loadTransferPage(detail)
+  assert.equal(page.data.blockType, 'pending', 'delivering + 他人 pending → pending')
+  assert.equal(page.data.exitKind, 'back', '他人 pending → back 出口（不能撤回他人申请）')
+  assert.ok(
+    page.data.transferBlockedReason.includes('他人发起'),
+    '他人 pending 提示应含「他人发起」',
+  )
+})
+
+test('transfer 门控行为：本人+他人混合 pending → stale（courierChanged）+ back', async (t) => {
+  setupTimers(t)
+  resetWxState()
+  const detail = makeTransferDetail({
+    status: 'delivering',
+    transfers: [
+      makePendingTransfer({ from_courier_id: 1, request_id: 10 }),
+      makePendingTransfer({ from_courier_id: 2, request_id: 11 }),
+    ],
+  })
+  const page = await loadTransferPage(detail)
+  // 有他人 pending（from=2 ≠ courier_id=1）→ courierChanged=true → stale
+  assert.equal(page.data.blockType, 'stale')
+  assert.equal(page.data.exitKind, 'back', '有他人 pending → courierChanged → back 出口')
+})
+
+test('transfer 门控行为：正常本人 pending（delivering）→ pending + 去撤回', async (t) => {
+  setupTimers(t)
+  resetWxState()
+  const detail = makeTransferDetail({ status: 'delivering' })
+  const page = await loadTransferPage(detail)
+  assert.equal(page.data.blockType, 'pending')
+  assert.equal(page.data.exitKind, 'withdraw')
+  assert.equal(page.data.canTransfer, false)
+})
+
 test('reject：离线错误走 E7 errorKind；列表与详情状态色统一', async (t) => {
   setupTimers(t)
   resetWxState()
@@ -2075,7 +2273,7 @@ test('S4 静态：骨架/空态/状态标签/无硬编码色/无「暂无」/表
   assert.ok(detailTs.includes('withdrawingRequestId'), '撤回转单需防重复点击守卫')
   assert.ok(detailTs.includes('await rejectTransfer(requestId, key)'), '撤回走 POST /transfer-requests/{id}/reject 端点')
   assert.ok(detailTs.includes('await this.load()'), '撤回成功/冲突后需刷新任务详情')
-  assert.match(detailTs, /can_transfer:\s*\n\s*actions\.indexOf\('transfer'\) >= 0 &&\s*\n\s*!task\.transfers\.some\(/, '本人 pending 转出期间应隐藏底部「转单」入口')
+  assert.match(detailTs, /can_transfer:\s*\n\s*actions\.indexOf\('transfer'\) >= 0 &&\s*\n\s*\(task\.collected_cent \?\? 0\) <= 0 &&\s*\n\s*!task\.transfers\.some\(/, '本人 pending 转出期间应隐藏底部「转单」入口，collected_cent>0 同口径')
 
   const signWxml = read(`${delivery}/sign/index.wxml`)
   assert.ok(signWxml.includes("{{submitting ? '提交中…' : '确认签收'}}"))
