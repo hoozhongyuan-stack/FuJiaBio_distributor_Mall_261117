@@ -782,6 +782,10 @@ fn v2_b_08_invoice_contract_fields_and_download_auth_clauses() {
         "invoice_file_id",
         "不提供 `file_url`",
         "GET /files/{file_id}",
+        "拜访打卡照片",
+        "customer_visit_checkins.photo_file_id = files.id",
+        "恰好唯一绑定 1 条",
+        "ux_visit_checkins_photo_file",
         "Cache-Control: private, no-store",
     ] {
         assert!(

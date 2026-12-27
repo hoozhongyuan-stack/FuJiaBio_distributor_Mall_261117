@@ -1464,25 +1464,28 @@ async fn m1_end_to_end() {
     assert!(customer_prices.len() >= 3, "专属价应已写入多行：{overview}");
 
     // ---------- U18：打卡只收现场拍照；文字跟进独立 ----------
+    // 真实上传口径：private、created_by=上传业务员、owner_type/owner_id 为空。
     let private_file: i64 = sqlx::query_scalar(
-        "INSERT INTO files (storage_key, visibility, owner_type, owner_id, mime, size_bytes, sha256)
-         VALUES ($1, 'private', 'visit_photo', $2, 'image/jpeg', 1024, $3)
+        "INSERT INTO files (storage_key, visibility, mime, size_bytes, sha256, created_by)
+         VALUES ($1, 'private', 'image/jpeg', 1024, $2,
+                 (SELECT user_id FROM identities WHERE id = $3))
          RETURNING id",
     )
     .bind(format!("m1-visit-private-{run}"))
-    .bind(customer_a)
     .bind(format!("m1hash1{run}"))
+    .bind(sales_b)
     .fetch_one(&pool)
     .await
     .expect("种私密照片");
     let public_file: i64 = sqlx::query_scalar(
-        "INSERT INTO files (storage_key, visibility, owner_type, owner_id, mime, size_bytes, sha256)
-         VALUES ($1, 'public', 'visit_photo', $2, 'image/jpeg', 1024, $3)
+        "INSERT INTO files (storage_key, visibility, mime, size_bytes, sha256, created_by)
+         VALUES ($1, 'public', 'image/jpeg', 1024, $2,
+                 (SELECT user_id FROM identities WHERE id = $3))
          RETURNING id",
     )
     .bind(format!("m1-visit-public-{run}"))
-    .bind(customer_a)
     .bind(format!("m1hash2{run}"))
+    .bind(sales_b)
     .fetch_one(&pool)
     .await
     .expect("种公开照片");

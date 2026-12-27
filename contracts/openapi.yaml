@@ -7875,6 +7875,14 @@ paths:
           调本端点 `GET /files/{file_id}` 下载。
         - 其它主体沿用既有规则：售后举证按申请人/售后权限 + 四维范围（未授权 403）；导出产物仅任务创建人 +
           `export.execute` 可下载并写审计 `export.downloaded`（记 job_no/file_id/actor/结果，成功与失败均留）；
+          **拜访打卡照片**（`customer_visit_checkins.photo_file_id = files.id`）：未登录 401；上传者本人
+          （`files.created_by = 当前会话 user_id`）可下载；员工须具备 `sales.edit` 且命中与 `GET /sales/visits`
+          同口径的 `salesperson_scope`（`self`/`assigned` 要求拜访业务员与客户当前归属均为本人，`all` 不限）与
+          `months_limit`（按 `checked_in_at`）；其他业务员/客户 403。该文件在 `customer_visit_checkins` 中必须
+          **恰好唯一绑定 1 条**（非 1 条 fail-closed 403）。打卡写入 `POST /sales/visits` 要求照片
+          `visibility='private'`、`created_by = 当前登录 user_id`、`owner_type/owner_id` 为空、且未被任何其他业务表
+          引用（含 `customer_visit_checkins` 自身）；不满足返回 422/403 且不写库；并发双绑由唯一索引
+          `ux_visit_checkins_photo_file` 拒绝（23505 → 422）。
           **公开营销素材**（`visibility='public'` 且未绑定单据主体，由 `/admin/materials` 上传）任意已认证主体可读
           （仍要求登录会话，不匿名）；公开文件转 private 后立即按私有规则 fail-closed；未识别主体 fail-closed 403。
         - 200 响应头：`Content-Type` 取文件记录白名单类型（其余降级 `application/octet-stream`）、

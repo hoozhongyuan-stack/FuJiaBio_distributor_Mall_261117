@@ -1594,10 +1594,14 @@ impl InvoiceWorkflow {
                 {
                     return Err(AppError::Forbidden);
                 }
-            } else if record.visit_id.is_some() {
-                // 拜访打卡照片：上传者本人可下载；员工须具备 sales.edit 且命中拜访查询范围
+            } else if record.visit_ref_count > 0 {
+                // 拜访打卡照片：必须唯一绑定一条拜访（安全评审 B1，不能只看 visit_id 存在）；
+                // 上传者本人可下载；员工须具备 sales.edit 且命中拜访查询范围
                 // （与 `GET /sales/visits` 的 salesperson_scope + months_limit 同口径）；
                 // 其他业务员/客户 fail-closed 403。
+                if record.visit_ref_count != 1 || record.visit_id.is_none() {
+                    return Err(AppError::Forbidden);
+                }
                 let uploader = record.created_by == Some(session.session.user_id.get());
                 if !uploader {
                     let staff_allowed = session.session.identity_kind == IdentityKind::Staff

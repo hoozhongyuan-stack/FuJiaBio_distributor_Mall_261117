@@ -320,6 +320,8 @@ pub struct InviteResolution {
 pub struct VisitInput {
     pub customer_id: CustomerId,
     pub salesperson_id: IdentityId,
+    /// 当前登录用户（上传者本人校验用）。
+    pub user_id: UserId,
     pub latitude: f64,
     pub longitude: f64,
     pub address_text: String,

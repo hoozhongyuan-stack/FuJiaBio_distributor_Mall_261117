@@ -7,7 +7,7 @@
 use std::sync::Arc;
 
 use b2b_core::ports::UnitOfWork;
-use b2b_core::{AppError, CustomerId, IdentityId, TransactionHandle};
+use b2b_core::{AppError, CustomerId, IdentityId, TransactionHandle, UserId};
 use b2b_modules::{
     CustomerFacade, FollowUpInput, FollowUpRecord, RecordScope, VisitInput, VisitRecord,
 };
@@ -17,6 +17,7 @@ use b2b_modules::{
 pub struct NewVisit {
     pub customer_id: CustomerId,
     pub salesperson_id: IdentityId,
+    pub user_id: UserId,
     pub latitude: f64,
     pub longitude: f64,
     pub address_text: String,
@@ -46,6 +47,7 @@ impl VisitWorkflow {
                 &VisitInput {
                     customer_id: visit.customer_id,
                     salesperson_id: visit.salesperson_id,
+                    user_id: visit.user_id,
                     latitude: visit.latitude,
                     longitude: visit.longitude,
                     address_text: visit.address_text.clone(),

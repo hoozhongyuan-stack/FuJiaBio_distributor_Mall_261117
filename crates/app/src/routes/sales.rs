@@ -158,6 +158,7 @@ pub async fn create_visit(
         .check_in(&NewVisit {
             customer_id: CustomerId::new(body.customer_id),
             salesperson_id,
+            user_id: view.session.user_id,
             latitude: body.latitude,
             longitude: body.longitude,
             address_text: body.address_text,

@@ -205,6 +205,8 @@ pub struct FileAuthRecord {
     pub created_by: Option<i64>,
     /// 拜访打卡主体（`customer_visit_checkins.photo_file_id = files.id`）。
     pub visit_id: Option<i64>,
+    /// 该文件被 `customer_visit_checkins` 引用的行数；仅等于 1 才算唯一绑定。
+    pub visit_ref_count: i64,
     pub visit_salesperson_id: Option<IdentityId>,
     /// 拜访客户当前归属业务员（`salesperson_scope=self/assigned` 判定）。
     pub visit_customer_salesperson_id: Option<IdentityId>,
