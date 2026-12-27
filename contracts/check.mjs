@@ -105,6 +105,8 @@ function assertNoYamlExtensions(document) {
 }
 
 export function validateContract(raw) {
+  // BOM 开头先归一化，避免绕过 `%YAML/%TAG` 行首匹配 / servers 段匹配。
+  raw = String(raw ?? '').replace(/^\uFEFF/, '')
   const failures = []
   const check = (condition, message) => {
     if (!condition) failures.push(message)
@@ -145,13 +147,33 @@ try {
 
 // ---------- 1.0 OpenAPI 200 响应结构键收口 ----------
 // 200 Response 只允许 description/content/headers + x-*；
-// headers 只允许标准标量头（禁止自定义/收件信息头，schema 只允许标量关键字）；
+// headers 只允许标准标量头（禁止自定义/收件信息头，schema 只允许标量关键字，example 必须标量且匹配 type）；
 // 200 Media Type 只允许 schema + x-*；
-// 所有 miniBearer 操作与配送员受审 200 的 content 只允许 application/json；
-// response/content/media 非普通对象一律失败（不得 continue 跳过）。
+// 配送员受审端点强制显式 security: [{ miniBearer: [] }]（禁止隐式继承全局），
+// 200 必须自有且 content 精确等于 ['application/json']；
+// responses/content/media 非普通对象一律 check(false)（不得 continue 跳过）。
 {
   const isPlainObject = (value) =>
     value !== null && typeof value === 'object' && !Array.isArray(value)
+  const HTTP_METHODS = new Set(['get', 'post', 'put', 'patch', 'delete', 'head', 'options', 'trace'])
+  const DELIVERY_MINI_BEARER_ENDPOINTS = new Set([
+    'GET /delivery-tasks/{task_no}',
+    'GET /delivery-tasks/{task_no}/pool-detail',
+    'GET /delivery-tasks',
+    'POST /delivery-tasks/{task_no}/grab',
+    'GET /couriers/me/transfer-requests',
+    'POST /delivery-tasks/{task_no}/sign-preview',
+    'POST /delivery-tasks/{task_no}/reject',
+    'GET /couriers/me/delivery-fees',
+    'GET /couriers/me/cash-collections',
+    'POST /delivery-notes/{note_no}/print-jobs',
+    'POST /print-jobs/{job_id}/confirm',
+    'POST /print-jobs/{job_id}/fail',
+    'POST /transfer-requests/{request_id}/accept',
+    'POST /transfer-requests/{request_id}/reject',
+    'POST /delivery-tasks/{task_no}/start',
+    'POST /delivery-tasks/{task_no}/sign',
+  ])
   const allowedResponseKeys = new Set(['description', 'content', 'headers'])
   const allowedMediaKeys = new Set(['schema'])
   const standardHeaderNames = new Set([
@@ -159,7 +181,6 @@ try {
     'ETag',
     'Retry-After',
     'Location',
-    'Content-Type',
     'Content-Disposition',
     'Content-Length',
     'Content-Encoding',
@@ -169,12 +190,23 @@ try {
   const allowedHeaderKeys = new Set(['schema', 'description'])
   const allowedHeaderSchemaKeys = new Set(['type', 'format', 'enum', 'description', 'example'])
   const scalarHeaderTypes = new Set(['string', 'integer', 'number', 'boolean'])
-  const auditedJson200Paths = new Set([
-    '/delivery-tasks/{task_no}',
-    '/delivery-tasks/{task_no}/pool-detail',
-    '/couriers/me/transfer-requests',
-    '/delivery-tasks',
-  ])
+  const isExplicitMiniBearerSecurity = (security) =>
+    Array.isArray(security) &&
+    security.length === 1 &&
+    isPlainObject(security[0]) &&
+    Object.keys(security[0]).length === 1 &&
+    Array.isArray(security[0].miniBearer) &&
+    security[0].miniBearer.length === 0
+  const headerExampleMatchesType = (example, type) => {
+    const types = typeof type === 'string' ? [type] : Array.isArray(type) ? type : []
+    if (typeof example === 'string') return types.includes('string')
+    if (typeof example === 'boolean') return types.includes('boolean')
+    if (typeof example === 'number') {
+      if (Number.isInteger(example) && types.includes('integer')) return true
+      return types.includes('number')
+    }
+    return false
+  }
   const validateHeaders = (headers, context) => {
     check(isPlainObject(headers), `${context} 200 headers 必须是普通对象`)
     if (!isPlainObject(headers)) return
@@ -214,17 +246,59 @@ try {
         isScalarType,
         `${context} 200 header ${name} 只允许标准标量类型（string/integer/number/boolean）`,
       )
+      if (header.schema.example !== undefined) {
+        check(
+          headerExampleMatchesType(header.schema.example, type),
+          `${context} 200 header ${name} schema.example 必须是标量且与 type 匹配（禁止对象/数组夹带）`,
+        )
+      }
     }
   }
   for (const [path, pathItem] of Object.entries(doc?.paths ?? {})) {
     if (!isPlainObject(pathItem)) continue
     for (const [method, operation] of Object.entries(pathItem)) {
-      if (method === 'parameters' || !isPlainObject(operation)) continue
-      const responses = operation.responses
-      if (!isPlainObject(responses) || !Object.prototype.hasOwnProperty.call(responses, '200')) {
+      if (!HTTP_METHODS.has(method)) continue
+      const context = `${method.toUpperCase()} ${path}`
+      if (!isPlainObject(operation)) {
+        check(false, `${context} operation 必须是普通对象`)
         continue
       }
-      const context = `${method.toUpperCase()} ${path}`
+      const isDeliveryEndpoint = DELIVERY_MINI_BEARER_ENDPOINTS.has(context)
+      const isDeliveryPath =
+        /^\/(?:delivery-tasks|couriers\/me|delivery-notes|print-jobs|transfer-requests)(?:\/|$)/.test(
+          path,
+        )
+      const effectiveSecurity = operation.security === undefined ? doc?.security : operation.security
+      const effectiveHasMiniBearer =
+        Array.isArray(effectiveSecurity) &&
+        effectiveSecurity.some(
+          (requirement) =>
+            isPlainObject(requirement) &&
+            Object.prototype.hasOwnProperty.call(requirement, 'miniBearer'),
+        )
+      if (isDeliveryEndpoint) {
+        check(
+          operation.security !== undefined,
+          `${context} 必须显式声明 security: [{ miniBearer: [] }]（禁止隐式继承全局）`,
+        )
+        check(
+          isExplicitMiniBearerSecurity(operation.security),
+          `${context} 必须显式声明 security: [{ miniBearer: [] }]，实际 ${JSON.stringify(operation.security)}`,
+        )
+      }
+      const responses = operation.responses
+      check(isPlainObject(responses), `${context} responses 必须是普通对象`)
+      if (!isPlainObject(responses)) {
+        if (isDeliveryEndpoint) {
+          check(false, `${context} 必须声明自有 200 响应`)
+        }
+        continue
+      }
+      const hasOwn200 = Object.prototype.hasOwnProperty.call(responses, '200')
+      if (isDeliveryEndpoint) {
+        check(hasOwn200, `${context} 必须声明自有 200 响应`)
+      }
+      if (!hasOwn200) continue
       const response = responses['200']
       check(isPlainObject(response), `${context} 200 Response 必须是普通对象`)
       if (!isPlainObject(response)) continue
@@ -237,24 +311,21 @@ try {
       if (response.headers !== undefined) {
         validateHeaders(response.headers, context)
       }
-      const isMiniBearer =
-        Array.isArray(operation.security) &&
-        operation.security.some(
-          (requirement) =>
-            isPlainObject(requirement) &&
-            Object.prototype.hasOwnProperty.call(requirement, 'miniBearer'),
+      const mustBeJsonOnly = isDeliveryEndpoint || (isDeliveryPath && effectiveHasMiniBearer)
+      if (mustBeJsonOnly || response.content !== undefined) {
+        check(
+          isPlainObject(response.content),
+          `${context} 200 content 必须是普通对象${mustBeJsonOnly ? "且精确等于 ['application/json']" : ''}`,
         )
-      const restrictJsonOnly = isMiniBearer || auditedJson200Paths.has(path)
-      if (response.content !== undefined) {
-        check(isPlainObject(response.content), `${context} 200 content 必须是普通对象`)
         if (isPlainObject(response.content)) {
+          const mediaTypes = Object.keys(response.content)
+          if (mustBeJsonOnly) {
+            check(
+              mediaTypes.length === 1 && mediaTypes[0] === 'application/json',
+              `${context} 200 content 必须精确等于 ['application/json']，不允许额外 media，实际 ${JSON.stringify(mediaTypes)}`,
+            )
+          }
           for (const [mediaType, media] of Object.entries(response.content)) {
-            if (restrictJsonOnly) {
-              check(
-                mediaType === 'application/json',
-                `${context} 200 content 仅允许 application/json，发现 ${mediaType}`,
-              )
-            }
             check(isPlainObject(media), `${context} 200 Media Type ${mediaType} 必须是普通对象`)
             if (!isPlainObject(media)) continue
             for (const key of Object.keys(media)) {

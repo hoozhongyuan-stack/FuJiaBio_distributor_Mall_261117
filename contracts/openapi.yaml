@@ -1575,6 +1575,8 @@ paths:
 
   /delivery-tasks/{task_no}/sign-preview:
     post:
+      security:
+        - miniBearer: []
       tags: [delivery]
       summary: 签收试算（缺口 #7）
       description: |
@@ -1605,6 +1607,8 @@ paths:
 
   /delivery-tasks/{task_no}/reject:
     post:
+      security:
+        - miniBearer: []
       tags: [delivery]
       summary: 拒收 / 无法送达登记（缺口 #13）
       description: |
@@ -1743,6 +1747,8 @@ paths:
 
   /couriers/me/delivery-fees:
     get:
+      security:
+        - miniBearer: []
       tags: [delivery]
       summary: 我的配送收益（月汇总 + 逐单，M3-14；收益口径快照）
       description: |
@@ -1836,6 +1842,8 @@ paths:
 
   /couriers/me/cash-collections:
     get:
+      security:
+        - miniBearer: []
       tags: [delivery]
       summary: 配送员代收货款待上交（B-06）
       description: |
@@ -2092,6 +2100,8 @@ paths:
 
   /delivery-notes/{note_no}/print-jobs:
     post:
+      security:
+        - miniBearer: []
       tags: [fulfillment]
       summary: 创建打印任务（待核实出纸）
       description: |
@@ -2141,6 +2151,8 @@ paths:
 
   /print-jobs/{job_id}/confirm:
     post:
+      security:
+        - miniBearer: []
       tags: [fulfillment]
       summary: 人工确认出纸（打印轴的唯一成功事件）
       description: |
@@ -2171,6 +2183,8 @@ paths:
 
   /print-jobs/{job_id}/fail:
     post:
+      security:
+        - miniBearer: []
       tags: [fulfillment]
       summary: 登记打印失败/卡纸（PJ3）
       description: |
@@ -2508,6 +2522,8 @@ paths:
 
   /transfer-requests/{request_id}/accept:
     post:
+      security:
+        - miniBearer: []
       tags: [delivery]
       summary: 接受转单（接收方）
       parameters:
@@ -2548,6 +2564,8 @@ paths:
 
   /transfer-requests/{request_id}/reject:
     post:
+      security:
+        - miniBearer: []
       tags: [delivery]
       summary: 拒绝或撤回转单
       parameters:
@@ -2587,6 +2605,8 @@ paths:
 
   /delivery-tasks/{task_no}/start:
     post:
+      security:
+        - miniBearer: []
       tags: [delivery]
       summary: 开始配送（领货并核对纸单）
       parameters:
@@ -2610,6 +2630,8 @@ paths:
 
   /delivery-tasks/{task_no}/sign:
     post:
+      security:
+        - miniBearer: []
       tags: [delivery]
       summary: 签收（含实收数量、回收抵扣、代收）
       description: |

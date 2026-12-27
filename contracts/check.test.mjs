@@ -1,13 +1,13 @@
 // 契约守卫自身的负向回归（标准 YAML 解析器 yaml 见 contracts/package.json）：防 fail-open。
 //
-// 口径：1 正向 + 10 组负向（展开 110 个变异）。
+// 口径：1 正向 + 11 组负向（展开 137 个变异）。
 // 正向：当前 openapi.yaml 必须零失败；
 // 负向：逐组改坏契约文本，守卫必须失败且给出可定位信息：
-//   1) 路径级 200 绑定（17）：pool-detail 5、delivery-tasks items 1、delivery-tasks
-//      根包装 6、任务详情 200 精确 $ref 4（含 sibling properties/description、allOf/oneOf 包装）+ 缺 401；
+//   1) 路径级 200 绑定（18）：pool-detail 5、delivery-tasks items 1、delivery-tasks
+//      根包装 6、任务详情 200 精确 $ref 4 + 缺 401 / 401 改指 Forbidden 2；
 //   2) 路径级 200 绑定 inbox（7）：items 改指 DeliveryTask / anyOf/allOf 替换 /
 //      items 同级 oneOf / wrapper 同级 anyOf/allOf / 缺 401；
-//   3) 鉴权（12）：三个 operation（task detail / pool-detail / inbox）的 security: [] / 多方案 / 混匿名 / 非空 scope；
+//   3) 鉴权（13）：三个 operation 的 security: [] / 多方案 / 混匿名 / 非空 scope + 任务详情删除 security；
 //   4) 闭集关键字白名单与 patternProperties（30）：原有 17 + 非对象属性
 //      null/true/[]/字符串（Pool/Courier 各 4）、标量 {}/缺 type/type 含 object、
 //      Pool 子树 phone_number 变体、非闭集根缺失 additionalProperties: false；
@@ -19,7 +19,8 @@
 //      B3 &a!!str content 邻接，各注入三处 200；
 //   9) OpenAPI 200 结构键收口（11）：Response/Media Type/content 额外键、links、headers 自定义/非标量、example/examples 藏身位、
 //      非普通对象 response/media、非受审清单 miniBearer（grab）非 JSON；
-//   10) 标准解析器文档模型收口（8）：B-1 非字符串键（200 前后顺序/200.0/0xC8）4 + B-2 %YAML/%TAG/合并键 4。
+//   10) 标准解析器文档模型收口（8）：B-1 非字符串键（200 前后顺序/200.0/0xC8）4 + B-2 %YAML/%TAG/合并键 4；
+//   11) 继承 miniBearer 与 responses/200/content 强制（25）：7 个继承端点 text/plain、charset、内联手机号/成本 21 + responses null/[]、缺 200、缺 content 4。
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
@@ -179,8 +180,70 @@ function injectAlt200Key(raw, path, keyLiteral, position) {
   })
 }
 
+// 将指定 200 的 application/json 媒体键替换为其它 key（如 text/plain 或带 charset）。
+function replace200MediaKey(raw, path, newMediaKeyLiteral) {
+  return mutatePath(raw, path, (body) => {
+    const marker = "        '200':\n"
+    const idx = body.indexOf(marker)
+    assert.notEqual(idx, -1, `${path} 缺少 200 响应`)
+    const after = body.slice(idx + marker.length)
+    const nextMatch = after.match(/\n {8}'[0-9]{3}':/)
+    const next = nextMatch ? nextMatch.index : -1
+    const block = next < 0 ? after : after.slice(0, next)
+    const suffix = next < 0 ? '' : after.slice(next)
+    const target = '            application/json:'
+    assertMutationIncludes(block, target, `${path} 200 media`)
+    const newBlock = block.replace(target, `            ${newMediaKeyLiteral}:`)
+    return body.slice(0, idx + marker.length) + newBlock + suffix
+  })
+}
+
+function remove200Response(raw, path) {
+  return mutatePath(raw, path, (body) => {
+    const marker = "        '200':\n"
+    const idx = body.indexOf(marker)
+    assert.notEqual(idx, -1, `${path} 缺少 200 响应`)
+    const after = body.slice(idx + marker.length)
+    const nextMatch = after.match(/\n {8}'[0-9]{3}':/)
+    const end = nextMatch ? idx + marker.length + nextMatch.index : body.length
+    const tail = body.slice(end)
+    return body.slice(0, idx) + (tail.startsWith('\n') ? tail.slice(1) : tail)
+  })
+}
+
+function remove200Content(raw, path) {
+  return mutatePath(raw, path, (body) => {
+    const marker = "        '200':\n"
+    const idx = body.indexOf(marker)
+    assert.notEqual(idx, -1, `${path} 缺少 200 响应`)
+    const after = body.slice(idx + marker.length)
+    const nextMatch = after.match(/\n {8}'[0-9]{3}':/)
+    const next = nextMatch ? nextMatch.index : -1
+    const block = next < 0 ? after : after.slice(0, next)
+    const suffix = next < 0 ? '' : after.slice(next)
+    const contentIdx = block.indexOf('          content:\n')
+    assert.notEqual(contentIdx, -1, `${path} 200 缺少 content`)
+    return body.slice(0, idx + marker.length) + block.slice(0, contentIdx) + suffix
+  })
+}
+
+function removeSecurityBlock(raw, path) {
+  return mutatePath(raw, path, (body) => {
+    const target = '      security:\n        - miniBearer: []\n'
+    assertMutationIncludes(body, target, `${path} security`)
+    return body.replace(target, '')
+  })
+}
+
 test('正向：当前 openapi.yaml 通过（零失败）+ 纯 $ref 白名单口径 + 标准解析器交叉断言', () => {
   assert.deepEqual(failuresOf(baseline), [])
+  // BOM 开头归一化后仍应通过；BOM 不能绕过 %YAML/%TAG 指令拒绝。
+  assert.deepEqual(failuresOf('\uFEFF' + baseline), [])
+  assert.ok(
+    failuresOf('\uFEFF' + '%YAML 1.1\n---\n' + baseline).some((item) =>
+      item.includes('禁止 YAML 文档指令'),
+    ),
+  )
 
   // 标准解析器交叉断言：同一文件用 yaml 解析出的三处 200 绑定必须保持原样。
   const standardDoc = parseDocument(baseline, { uniqueKeys: true })
@@ -229,7 +292,7 @@ test('正向：当前 openapi.yaml 通过（零失败）+ 纯 $ref 白名单口�
   )
 })
 
-test('负向 1/10：路径级 200 绑定 pool-detail / delivery-tasks / task detail（16 个变异）', () => {
+test('负向 1/11：路径级 200 绑定 pool-detail / delivery-tasks / task detail（18 个变异）', () => {
   const refLine = "                $ref: '#/components/schemas/PoolTaskDetail'"
 
   const changedRef = mutatePath(baseline, POOL_PATH, (body) => {
@@ -390,9 +453,19 @@ test('负向 1/10：路径级 200 绑定 pool-detail / delivery-tasks / task det
     return body.replace(target, '')
   })
   expectFailure(taskNo401, '任务详情缺 401', ['GET /delivery-tasks/{task_no}', '401'])
+
+  const task401Forbidden = mutatePath(baseline, TASK_PATH, (body) => {
+    const target = "        '401':\n          $ref: '#/components/responses/Unauthorized'"
+    assertMutationIncludes(body, target, 'task detail 401')
+    return body.replace(target, "        '401':\n          $ref: '#/components/responses/Forbidden'")
+  })
+  expectFailure(task401Forbidden, '任务详情 401 改指 Forbidden', [
+    'GET /delivery-tasks/{task_no}',
+    '401 Unauthorized',
+  ])
 })
 
-test('负向 2/10：路径级 200 绑定 inbox（7 个变异）', () => {
+test('负向 2/11：路径级 200 绑定 inbox（7 个变异）', () => {
   const itemsRef = "                  $ref: '#/components/schemas/IncomingTransferRequest'"
 
   const changedRef = mutatePath(baseline, INBOX_PATH, (body) => {
@@ -453,7 +526,7 @@ test('负向 2/10：路径级 200 绑定 inbox（7 个变异）', () => {
   expectFailure(no401, 'inbox 缺 401', ['transfer-requests', '401'])
 })
 
-test('负向 3/10：鉴权 security（12 个变异：[] / 多方案 / 混匿名 / 非空 scope）', () => {
+test('负向 3/11：鉴权 security（13 个变异：[] / 多方案 / 混匿名 / 非空 scope / 删除回落全局）', () => {
   const secBlock = '      security:\n        - miniBearer: []\n'
   for (const path of [POOL_PATH, INBOX_PATH, TASK_PATH]) {
     const empty = mutatePath(baseline, path, (body) => {
@@ -483,6 +556,12 @@ test('负向 3/10：鉴权 security（12 个变异：[] / 多方案 / 混匿名 
     })
     expectFailure(nonEmptyScope, `${path} 非空 scope security`, [path, '必须精确为'])
   }
+
+  const taskSecurityRemoved = removeSecurityBlock(baseline, TASK_PATH)
+  expectFailure(taskSecurityRemoved, '任务详情删除 security 回落全局', [
+    'GET /delivery-tasks/{task_no} 必须显式声明 security',
+    '禁止隐式继承全局',
+  ])
 })
 
 const PATTERN_BLOCK =
@@ -490,7 +569,7 @@ const PATTERN_BLOCK =
 const NESTED_PATTERN_BLOCK =
   "          patternProperties:\n            x_:\n              type: object\n              properties:\n                receiver_phone: { type: string }\n                cost_price: { type: integer }\n"
 
-test('负向 4/10：闭集关键字白名单、属性对象与 patternProperties（30 个变异）', () => {
+test('负向 4/11：闭集关键字白名单、属性对象与 patternProperties（30 个变异）', () => {
   const incomingRoot = mutateSchema(baseline, 'IncomingTransferRequest', (body) => {
     const target = '      type: object\n      additionalProperties: false\n'
     assertMutationIncludes(body, target, 'Incoming root')
@@ -728,7 +807,7 @@ test('负向 4/10：闭集关键字白名单、属性对象与 patternProperties
   ])
 })
 
-test('负向 5/10：IncomingTransferRequest 组合关键字（2 个变异：根/属性 oneOf 夹带）', () => {
+test('负向 5/11：IncomingTransferRequest 组合关键字（2 个变异：根/属性 oneOf 夹带）', () => {
   const rootOneOf = mutateSchema(baseline, 'IncomingTransferRequest', (body) => {
     const target = '      type: object\n      additionalProperties: false\n'
     assertMutationIncludes(body, target, 'Incoming root')
@@ -760,7 +839,7 @@ test('负向 5/10：IncomingTransferRequest 组合关键字（2 个变异：根/
   ])
 })
 
-test('负向 6/10：N1 大厅列表隐藏手机号守卫（2 个变异）', () => {
+test('负向 6/11：N1 大厅列表隐藏手机号守卫（2 个变异）', () => {
   const descBroken = mutatePath(baseline, '/delivery-tasks', (body) => {
     const target = '**抢单前隐藏电话（N1）**：`scope=pool` 大厅列表的 `receiver_phone` 固定返回 `null`'
     assertMutationIncludes(body, target, 'N1 desc')
@@ -780,7 +859,7 @@ test('负向 6/10：N1 大厅列表隐藏手机号守卫（2 个变异）', () =
   ])
 })
 
-test('负向 7/10：三处 200 的 schema/content/application/json 标签重复键与普通重复键（12 个变异）', () => {
+test('负向 7/11：三处 200 的 schema/content/application/json 标签重复键与普通重复键（12 个变异）', () => {
   const paths = [
     '/delivery-tasks/{task_no}',
     '/delivery-tasks/{task_no}/pool-detail',
@@ -811,7 +890,7 @@ test('负向 7/10：三处 200 的 schema/content/application/json 标签重复�
 
 })
 
-test('负向 8/10：B1 转义键 / B2 &k.1 别名键 / B3 &a!!str 邻接注入三处 200（9 个变异）', () => {
+test('负向 8/11：B1 转义键 / B2 &k.1 别名键 / B3 &a!!str 邻接注入三处 200（9 个变异）', () => {
   const paths = [
     '/delivery-tasks/{task_no}',
     '/delivery-tasks/{task_no}/pool-detail',
@@ -831,7 +910,7 @@ test('负向 8/10：B1 转义键 / B2 &k.1 别名键 / B3 &a!!str 邻接注入�
 
 })
 
-test('负向 9/10：OpenAPI 200 Response / Media Type / content 结构键收口（11 个变异）', () => {
+test('负向 9/11：OpenAPI 200 Response / Media Type / content 结构键收口（11 个变异）', () => {
   const extraResponseKey = appendTo200(baseline, '/delivery-tasks/{task_no}', [
     '          schema: { type: object }',
   ])
@@ -844,7 +923,8 @@ test('负向 9/10：OpenAPI 200 Response / Media Type / content 结构键收口�
     '              schema: { type: string }',
   ])
   expectFailure(extraMediaType, '受审 200 content 额外 text/plain 媒体类型', [
-    '200 content 仅允许 application/json',
+    "200 content 必须精确等于 ['application/json']",
+    'text/plain',
   ])
 
   const extraMediaKey = appendTo200(baseline, '/couriers/me/transfer-requests', [
@@ -935,13 +1015,13 @@ test('负向 9/10：OpenAPI 200 Response / Media Type / content 结构键收口�
     )
   })
   expectFailure(grabTextPlain, 'miniBearer grab 200 content 非 JSON', [
-    'POST /delivery-tasks/{task_no}/grab 200 content 仅允许 application/json',
+    "POST /delivery-tasks/{task_no}/grab 200 content 必须精确等于 ['application/json']",
     'text/plain',
   ])
 
 })
 
-test('负向 10/10：B-1 非字符串键与 B-2 指令/合并键文档模型收口（8 个变异）', () => {
+test('负向 10/11：B-1 非字符串键与 B-2 指令/合并键文档模型收口（8 个变异）', () => {
   // B-1：200 与 '200' 两种先后顺序、浮点 200.0、十六进制 0xC8
   const intBefore = injectAlt200Key(baseline, '/delivery-tasks/{task_no}', '200', 'before')
   expectFailure(intBefore, '200 整型键在 \'200\' 之前', ['非字符串映射键'])
@@ -993,6 +1073,68 @@ test('负向 10/10：B-1 非字符串键与 B-2 指令/合并键文档模型收�
   const unusedTag = '%TAG !e! tag:example.com,2000:\n---\n' + baseline
   expectFailure(unusedTag, '%TAG 未使用也必须拒绝', ['禁止 YAML 文档指令', '%TAG'])
 
+})
+
+test('负向 11/11：继承 miniBearer 收口与 responses/200/content 强制（25 个变异）', () => {
+  const inheritedPaths = [
+    '/delivery-tasks/{task_no}/sign-preview',
+    '/delivery-tasks/{task_no}/reject',
+    '/couriers/me/delivery-fees',
+    '/couriers/me/cash-collections',
+    '/delivery-notes/{note_no}/print-jobs',
+    '/delivery-tasks/{task_no}/start',
+    '/delivery-tasks/{task_no}/sign',
+  ]
+  for (const path of inheritedPaths) {
+    const textPlain = replace200MediaKey(baseline, path, 'text/plain')
+    expectFailure(textPlain, `${path} 200 text/plain`, [path, "200 content 必须精确等于 ['application/json']"])
+
+    const charset = replace200MediaKey(baseline, path, "'application/json; charset=utf-8'")
+    expectFailure(charset, `${path} 200 charset`, [path, "200 content 必须精确等于 ['application/json']"])
+
+    const inline = appendTo200(baseline, path, [
+      '            text/plain:',
+      '              schema:',
+      '                type: object',
+      '                properties:',
+      '                  receiver_phone: { type: string }',
+      '                  cost_price: { type: integer }',
+    ])
+    expectFailure(inline, `${path} 200 text/plain 内联手机号/成本`, [
+      path,
+      "200 content 必须精确等于 ['application/json']",
+      'text/plain',
+    ])
+  }
+
+  const responsesNull = mutatePath(baseline, '/delivery-tasks/{task_no}/reject', (body) => {
+    const idx = body.indexOf('      responses:\n')
+    assert.notEqual(idx, -1, 'reject responses')
+    return body.slice(0, idx) + '      responses: null\n'
+  })
+  expectFailure(responsesNull, 'reject responses: null', [
+    'POST /delivery-tasks/{task_no}/reject responses 必须是普通对象',
+  ])
+
+  const responsesArray = mutatePath(baseline, '/delivery-tasks/{task_no}/sign-preview', (body) => {
+    const idx = body.indexOf('      responses:\n')
+    assert.notEqual(idx, -1, 'sign-preview responses')
+    return body.slice(0, idx) + '      responses: []\n'
+  })
+  expectFailure(responsesArray, 'sign-preview responses: []', [
+    'POST /delivery-tasks/{task_no}/sign-preview responses 必须是普通对象',
+  ])
+
+  const missing200 = remove200Response(baseline, '/delivery-tasks/{task_no}/start')
+  expectFailure(missing200, 'start 缺自有 200', [
+    'POST /delivery-tasks/{task_no}/start 必须声明自有 200 响应',
+  ])
+
+  const missingContent = remove200Content(baseline, '/couriers/me/cash-collections')
+  expectFailure(missingContent, 'cash-collections 200 缺 content', [
+    "GET /couriers/me/cash-collections 200 content 必须是普通对象且精确等于 ['application/json']",
+  ])
+
   // 计数护栏放在 test() 主体内，避免 Node 22 下 after 钩子失败不改变退出码。
-  assert.equal(mutationTotal, 110, '负向回归必须精确展开 110 个变异')
+  assert.equal(mutationTotal, 137, '负向回归必须精确展开 137 个变异')
 })
