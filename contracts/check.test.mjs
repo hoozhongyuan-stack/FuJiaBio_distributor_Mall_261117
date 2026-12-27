@@ -77,8 +77,30 @@ function assertMutationIncludes(block, needle, label) {
   return block
 }
 
-test('正向：当前 openapi.yaml 通过（零失败）', () => {
+test('正向：当前 openapi.yaml 通过（零失败）+ 纯 $ref 白名单口径', () => {
   assert.deepEqual(failuresOf(baseline), [])
+
+  // 白名单 $ref 口径与 assertRefsStrictAndClosed 一致：纯 $ref 属性不得被判为标量多余关键字。
+  const pureRef = mutateSchema(baseline, 'PoolTaskDetail', (body) => {
+    const target =
+      '        remark: { type: string, description: 订单备注（配送备注）；无备注为空串 }'
+    assertMutationIncludes(body, target, 'PoolDetail remark')
+    return body.replace(
+      target,
+      "        remark:\n          $ref: '#/components/schemas/DeliveryTask'",
+    )
+  })
+  const refFailures = failuresOf(pureRef)
+  assert.ok(refFailures.length > 0, '纯 $ref 改指仍应被字段类型等其它守卫拦截')
+  assert.equal(
+    refFailures.some(
+      (item) =>
+        item.includes('纯 $ref 属性') ||
+        item.includes('发现多余关键字 $ref'),
+    ),
+    false,
+    `纯 $ref 属性不得被白名单误报：\n${refFailures.join('\n')}`,
+  )
 })
 
 test('负向 1/6：路径级 200 绑定 pool-detail / delivery-tasks / task detail（16 个变异）', () => {
