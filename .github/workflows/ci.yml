@@ -140,6 +140,10 @@ jobs:
 
       # 契约是两端类型的来源，结构被改坏必须在这里失败（基路径 / request_id / 409 平铺 / details 数组 / 错误码）；
       # 守卫自检含负向回归（oneOf 夹带手机号/成本、200 改指 DeliveryTask、security: [] 等绕过必须失败）。
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
       - name: 契约校验
         run: |
           npm ci --prefix contracts --no-audit --no-fund

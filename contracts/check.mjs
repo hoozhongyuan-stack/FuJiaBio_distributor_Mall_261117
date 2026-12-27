@@ -15,7 +15,37 @@ import { fileURLToPath } from 'node:url'
 import { dirname, join, resolve } from 'node:path'
 import { parseDocument, isAlias, isMap, isScalar, isSeq } from 'yaml'
 
-// 遍历标准 YAML 解析 AST：任何节点带 anchor/tag，或出现 Alias（含作为映射键）都拒绝。
+// 拒绝文档级 %YAML / %TAG 指令（标准解析器默认 directives 里 `yaml.explicit=false`，
+// `tags` 仅含默认 `!!` 前缀；任何显式 %YAML 或额外/改写 %TAG 都失败）。
+function assertNoYamlDirectives(document, raw) {
+  const directives = document?.directives
+  const problems = []
+  const rawDirective = String(raw ?? '').match(/^%(YAML|TAG)\b[^\n]*$/m)
+  if (rawDirective) {
+    problems.push(rawDirective[0].trim())
+  }
+  const yamlDirective = directives?.yaml
+  if (
+    yamlDirective &&
+    (yamlDirective.explicit === true ||
+      (yamlDirective.version !== undefined && String(yamlDirective.version) !== '1.2'))
+  ) {
+    const detail = `%YAML ${String(yamlDirective.version ?? '')}`
+    if (!problems.includes(detail)) problems.push(detail)
+  }
+  for (const [handle, prefix] of Object.entries(directives?.tags ?? {})) {
+    if (handle !== '!!' || prefix !== 'tag:yaml.org,2002:') {
+      const detail = `%TAG ${handle} ${String(prefix)}`
+      if (!problems.some((item) => item.startsWith(`%TAG ${handle}`))) problems.push(detail)
+    }
+  }
+  if (problems.length > 0) {
+    throw new Error(`禁止 YAML 文档指令（%YAML/%TAG）：${problems.join(', ')}`)
+  }
+}
+
+// 遍历标准 YAML 解析 AST：任何节点带 anchor/tag，或出现 Alias（含作为映射键）都拒绝；
+// 同时约束映射键必须是普通字符串标量，显式拒绝 `<<` 合并键。
 function assertNoYamlExtensions(document) {
   const problems = []
   const seen = new Set()
@@ -35,8 +65,27 @@ function assertNoYamlExtensions(document) {
     if (isMap(node)) {
       for (const pair of node.items) {
         const keyNode = pair && pair.key
+        const keyValue = keyNode && isScalar(keyNode) ? keyNode.value : undefined
+        const keySource = keyNode?.source === undefined ? '' : String(keyNode.source)
+        const keyIsMerge =
+          keyValue === '<<' ||
+          keySource === '<<' ||
+          (typeof keyValue === 'symbol' && String(keyValue).includes('<<'))
+        if (keyIsMerge) {
+          problems.push(`禁止 YAML 合并键 << ${path}.key`)
+        }
+        const keyIsStringScalar =
+          Boolean(keyNode) && isScalar(keyNode) && typeof keyValue === 'string'
+        if (!keyIsStringScalar) {
+          const keyDesc = keyNode
+            ? `${keyNode?.constructor?.name ?? typeof keyNode} value=${String(keyValue)} source=${JSON.stringify(keySource)}`
+            : 'missing'
+          problems.push(`非字符串映射键 ${path}.key（${keyDesc}）`)
+        } else if (keyNode.tag && keyNode.tag !== 'tag:yaml.org,2002:str') {
+          problems.push(`映射键带非 str 标签 ${path}.key: ${String(keyNode.tag)}`)
+        }
         let keyLabel = '?'
-        if (keyNode && isScalar(keyNode)) keyLabel = String(keyNode.value)
+        if (keyNode && isScalar(keyNode)) keyLabel = String(keyValue)
         else if (keyNode && isAlias(keyNode)) keyLabel = `*${String(keyNode.source ?? '')}`
         walk(keyNode, `${path}.key(${keyLabel})`)
         walk(pair && pair.value, `${path}[${JSON.stringify(keyLabel)}]`)
@@ -49,7 +98,7 @@ function assertNoYamlExtensions(document) {
   }
   walk(document?.contents, '$')
   if (problems.length > 0) {
-    throw new Error(`不支持的 YAML 扩展特性（anchor/tag/Alias）：${problems.join('; ')}`)
+    throw new Error(`不支持的 YAML 扩展特性（anchor/tag/Alias/非字符串或 << 键）：${problems.join('; ')}`)
   }
 }
 
@@ -61,8 +110,13 @@ export function validateContract(raw) {
 
 let doc = null
 try {
-  const document = parseDocument(raw, { uniqueKeys: true })
+  const document = parseDocument(raw, { uniqueKeys: true, version: '1.2', schema: 'core' })
   const problems = []
+  try {
+    assertNoYamlDirectives(document, raw)
+  } catch (err) {
+    problems.push(err.message)
+  }
   try {
     assertNoYamlExtensions(document)
   } catch (err) {
@@ -88,46 +142,125 @@ try {
 }
 
 // ---------- 1.0 OpenAPI 200 响应结构键收口 ----------
-// 200 Response 只允许 description/content/headers/links + x-*；
-// 所有 200 Media Type 只允许 schema/example/examples/encoding + x-*；
-// 配送员受审 200 的 content 只允许 application/json。
+// 200 Response 只允许 description/content/headers + x-*；
+// headers 只允许标准标量头（禁止自定义/收件信息头，schema 只允许标量关键字）；
+// 200 Media Type 只允许 schema + x-*；
+// 所有 miniBearer 操作与配送员受审 200 的 content 只允许 application/json；
+// response/content/media 非普通对象一律失败（不得 continue 跳过）。
 {
   const isPlainObject = (value) =>
     value !== null && typeof value === 'object' && !Array.isArray(value)
-  const allowedResponseKeys = new Set(['description', 'content', 'headers', 'links'])
-  const allowedMediaKeys = new Set(['schema', 'example', 'examples', 'encoding'])
+  const allowedResponseKeys = new Set(['description', 'content', 'headers'])
+  const allowedMediaKeys = new Set(['schema'])
+  const standardHeaderNames = new Set([
+    'Cache-Control',
+    'ETag',
+    'Retry-After',
+    'Location',
+    'Content-Type',
+    'Content-Disposition',
+    'Content-Length',
+    'Content-Encoding',
+    'Vary',
+    'Date',
+  ])
+  const allowedHeaderKeys = new Set(['schema', 'description'])
+  const allowedHeaderSchemaKeys = new Set(['type', 'format', 'enum', 'description', 'example'])
+  const scalarHeaderTypes = new Set(['string', 'integer', 'number', 'boolean'])
   const auditedJson200Paths = new Set([
     '/delivery-tasks/{task_no}',
     '/delivery-tasks/{task_no}/pool-detail',
     '/couriers/me/transfer-requests',
     '/delivery-tasks',
   ])
+  const validateHeaders = (headers, context) => {
+    check(isPlainObject(headers), `${context} 200 headers 必须是普通对象`)
+    if (!isPlainObject(headers)) return
+    for (const [name, header] of Object.entries(headers)) {
+      check(
+        standardHeaderNames.has(name),
+        `${context} 200 headers 仅允许标准标量头，禁止自定义/收件信息头，发现 ${name}`,
+      )
+      check(isPlainObject(header), `${context} 200 header ${name} 必须是普通对象`)
+      if (!isPlainObject(header)) continue
+      for (const key of Object.keys(header)) {
+        check(
+          allowedHeaderKeys.has(key) || key.startsWith('x-'),
+          `${context} 200 header ${name} 仅允许 schema/description/x-*，发现 ${key}`,
+        )
+      }
+      if (header.schema === undefined) {
+        check(false, `${context} 200 header ${name} 缺少 schema`)
+        continue
+      }
+      check(isPlainObject(header.schema), `${context} 200 header ${name} schema 必须是普通对象`)
+      if (!isPlainObject(header.schema)) continue
+      for (const key of Object.keys(header.schema)) {
+        check(
+          allowedHeaderSchemaKeys.has(key),
+          `${context} 200 header ${name} schema 仅允许标量关键字 type/format/enum/description/example，发现 ${key}`,
+        )
+      }
+      const type = header.schema.type
+      const isScalarType =
+        typeof type === 'string'
+          ? scalarHeaderTypes.has(type)
+          : Array.isArray(type) &&
+            type.length > 0 &&
+            type.every((item) => scalarHeaderTypes.has(item))
+      check(
+        isScalarType,
+        `${context} 200 header ${name} 只允许标准标量类型（string/integer/number/boolean）`,
+      )
+    }
+  }
   for (const [path, pathItem] of Object.entries(doc?.paths ?? {})) {
     if (!isPlainObject(pathItem)) continue
     for (const [method, operation] of Object.entries(pathItem)) {
       if (method === 'parameters' || !isPlainObject(operation)) continue
-      const response = operation.responses?.['200']
+      const responses = operation.responses
+      if (!isPlainObject(responses) || !Object.prototype.hasOwnProperty.call(responses, '200')) {
+        continue
+      }
+      const context = `${method.toUpperCase()} ${path}`
+      const response = responses['200']
+      check(isPlainObject(response), `${context} 200 Response 必须是普通对象`)
       if (!isPlainObject(response)) continue
       for (const key of Object.keys(response)) {
         check(
           allowedResponseKeys.has(key) || key.startsWith('x-'),
-          `OpenAPI 200 Response 仅允许 description/content/headers/links/x-*（${method.toUpperCase()} ${path}），发现 ${key}`,
+          `OpenAPI 200 Response 仅允许 description/content/headers/x-*（${context}），发现 ${key}`,
         )
       }
-      if (isPlainObject(response.content)) {
-        for (const [mediaType, media] of Object.entries(response.content)) {
-          if (auditedJson200Paths.has(path)) {
-            check(
-              mediaType === 'application/json',
-              `配送员 200 content 仅允许 application/json（${method.toUpperCase()} ${path}），发现 ${mediaType}`,
-            )
-          }
-          if (!isPlainObject(media)) continue
-          for (const key of Object.keys(media)) {
-            check(
-              allowedMediaKeys.has(key) || key.startsWith('x-'),
-              `OpenAPI 200 Media Type 仅允许 schema/example/examples/encoding/x-*（${method.toUpperCase()} ${path} ${mediaType}），发现 ${key}`,
-            )
+      if (response.headers !== undefined) {
+        validateHeaders(response.headers, context)
+      }
+      const isMiniBearer =
+        Array.isArray(operation.security) &&
+        operation.security.some(
+          (requirement) =>
+            isPlainObject(requirement) &&
+            Object.prototype.hasOwnProperty.call(requirement, 'miniBearer'),
+        )
+      const restrictJsonOnly = isMiniBearer || auditedJson200Paths.has(path)
+      if (response.content !== undefined) {
+        check(isPlainObject(response.content), `${context} 200 content 必须是普通对象`)
+        if (isPlainObject(response.content)) {
+          for (const [mediaType, media] of Object.entries(response.content)) {
+            if (restrictJsonOnly) {
+              check(
+                mediaType === 'application/json',
+                `${context} 200 content 仅允许 application/json，发现 ${mediaType}`,
+              )
+            }
+            check(isPlainObject(media), `${context} 200 Media Type ${mediaType} 必须是普通对象`)
+            if (!isPlainObject(media)) continue
+            for (const key of Object.keys(media)) {
+              check(
+                allowedMediaKeys.has(key) || key.startsWith('x-'),
+                `OpenAPI 200 Media Type 仅允许 schema/x-*（${context} ${mediaType}），发现 ${key}`,
+              )
+            }
           }
         }
       }
