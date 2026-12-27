@@ -232,6 +232,14 @@
         <view class="col history-main">
           <view>{{item.text}}</view>
           <view class="muted">{{item.time_text}}</view>
+          <image
+            wx:if="{{item.proof_file_id > 0 && item.proof_image_path}}"
+            class="transfer-proof-image"
+            src="{{item.proof_image_path}}"
+            mode="aspectFill"
+            bindtap="onPreviewTransferProof"
+            data-src="{{item.proof_image_path}}"
+          />
           <view
             wx:if="{{item.can_withdraw}}"
             class="withdraw-transfer {{withdrawingRequestId === item.request_id ? 'withdraw-transfer--disabled' : ''}}"
@@ -275,7 +283,7 @@
     </view>
   </block>
 
-  <view class="bar" wx:if="{{detail && skeletonState === 'done' && !forbidden}}">
+  <view class="bar" wx:if="{{detail && skeletonState === 'done' && !forbidden && (detail.can_start || detail.can_transfer || detail.can_reject || detail.can_sign)}}">
     <view class="row-gap bar-actions">
       <view class="btn btn-plain btn-small" wx:if="{{detail.can_transfer}}" bindtap="goTransfer">转单</view>
       <view class="btn btn-danger btn-small" wx:if="{{detail.can_reject}}" bindtap="goReject">异常/拒收</view>

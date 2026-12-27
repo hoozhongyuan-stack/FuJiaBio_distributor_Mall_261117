@@ -42,6 +42,9 @@ pub struct TransferCreateBody {
     pub reason: String,
     #[serde(default)]
     pub force: bool,
+    /// 转单申请凭证图片公开 file_id（0031）；`null`/缺省 = 无凭证。
+    #[serde(default)]
+    pub proof_file_id: Option<i64>,
 }
 
 /// 大厅 / 我的配送查询（契约 `GET /delivery-tasks`）。
@@ -378,6 +381,7 @@ pub async fn create_transfer(
         to_courier_id: body.to_courier_id,
         reason: body.reason,
         force: body.force,
+        proof_file_id: body.proof_file_id,
         idempotency_key,
         request_id: request_id::current(),
     };

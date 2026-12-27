@@ -38,3 +38,9 @@
   margin-top: var(--space-2);
   word-break: break-all;
 }
+
+/* 0031：can_transfer 门控——不可转单原因 */
+.transfer-blocked-reason {
+  color: var(--color-text-warning, inherit);
+  line-height: 1.6;
+}

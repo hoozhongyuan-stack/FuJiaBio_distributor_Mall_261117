@@ -1,6 +1,6 @@
 // 契约守卫自身的负向回归（标准 YAML 解析器 yaml 见 contracts/package.json）：防 fail-open。
 //
-// 口径：1 正向 + 11 组负向（展开 137 个变异）。
+// 口径：1 正向 + 11 组负向（展开 147 个变异）。
 // 正向：当前 openapi.yaml 必须零失败；
 // 负向：逐组改坏契约文本，守卫必须失败且给出可定位信息：
 //   1) 路径级 200 绑定（18）：pool-detail 5、delivery-tasks items 1、delivery-tasks
@@ -20,7 +20,9 @@
 //   9) OpenAPI 200 结构键收口（11）：Response/Media Type/content 额外键、links、headers 自定义/非标量、example/examples 藏身位、
 //      非普通对象 response/media、非受审清单 miniBearer（grab）非 JSON；
 //   10) 标准解析器文档模型收口（8）：B-1 非字符串键（200 前后顺序/200.0/0xC8）4 + B-2 %YAML/%TAG/合并键 4；
-//   11) 继承 miniBearer 与 responses/200/content 强制（25）：7 个继承端点 text/plain、charset、内联手机号/成本 21 + responses null/[]、缺 200、缺 content 4。
+//   11) 继承 miniBearer 与 responses/200/content 强制（35）：7 个继承端点 text/plain、charset、内联手机号/成本 21 +
+//      responses null/[]、缺 200、缺 content 4 + P-DEL-1 agreements headers example/type 2 +
+//      P-DEL-2 print-jobs confirm/fail、transfer accept/reject 的 headers/content 缺失 8。
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
@@ -224,6 +226,55 @@ function remove200Content(raw, path) {
     const contentIdx = block.indexOf('          content:\n')
     assert.notEqual(contentIdx, -1, `${path} 200 缺少 content`)
     return body.slice(0, idx + marker.length) + block.slice(0, contentIdx) + suffix
+  })
+}
+
+// P-DEL-1：替换 200 headers 里某个标准头的 schema 行（整行替换）。
+function replace200HeaderSchema(raw, path, headerName, newSchemaLine) {
+  return mutatePath(raw, path, (body) => {
+    const marker = "        '200':\n"
+    const idx = body.indexOf(marker)
+    assert.notEqual(idx, -1, `${path} 缺少 200 响应`)
+    const after = body.slice(idx + marker.length)
+    const nextMatch = after.match(/\n {8}'[0-9]{3}':/)
+    const next = nextMatch ? nextMatch.index : -1
+    const block = next < 0 ? after : after.slice(0, next)
+    const suffix = next < 0 ? '' : after.slice(next)
+    const headerLine = `            ${headerName}:\n`
+    const headerIdx = block.indexOf(headerLine)
+    assert.notEqual(headerIdx, -1, `${path} 200 缺少 ${headerName} 头`)
+    const rest = block.slice(headerIdx + headerLine.length)
+    const schemaLineMatch = rest.match(/^              schema: [^\n]*\n/)
+    assert.notEqual(schemaLineMatch, null, `${path} 200 ${headerName} 缺少 schema 行`)
+    const schemaLine = schemaLineMatch[0]
+    return (
+      body.slice(0, idx + marker.length) +
+      block.slice(0, headerIdx + headerLine.length) +
+      rest.replace(schemaLine, newSchemaLine) +
+      suffix
+    )
+  })
+}
+
+// P-DEL-2：改坏 200 headers 里某个标准头（替换头名为自定义收件信息头，触发白名单违规）。
+function break200Header(raw, path, headerName) {
+  return mutatePath(raw, path, (body) => {
+    const marker = "        '200':\n"
+    const idx = body.indexOf(marker)
+    assert.notEqual(idx, -1, `${path} 缺少 200 响应`)
+    const after = body.slice(idx + marker.length)
+    const nextMatch = after.match(/\n {8}'[0-9]{3}':/)
+    const next = nextMatch ? nextMatch.index : -1
+    const block = next < 0 ? after : after.slice(0, next)
+    const suffix = next < 0 ? '' : after.slice(next)
+    const headerLine = `            ${headerName}:\n`
+    const headerIdx = block.indexOf(headerLine)
+    assert.notEqual(headerIdx, -1, `${path} 200 缺少 ${headerName} 头`)
+    return (
+      body.slice(0, idx + marker.length) +
+      block.replace(headerLine, '            X-Receiver-Phone:\n') +
+      suffix
+    )
   })
 }
 
@@ -1135,6 +1186,50 @@ test('负向 11/11：继承 miniBearer 收口与 responses/200/content 强制（
     "GET /couriers/me/cash-collections 200 content 必须是普通对象且精确等于 ['application/json']",
   ])
 
+  // P-DEL-1：header example 与 Content-Type 缺失变异（agreements 200 headers）
+  const etagExampleNull = replace200HeaderSchema(
+    baseline,
+    '/agreements/{code}',
+    'ETag',
+    "              schema: { type: string, example: null }\n",
+  )
+  expectFailure(etagExampleNull, 'agreements 200 ETag example: null', [
+    'GET /agreements/{code}',
+    'schema.example 必须是标量且与 type 匹配',
+  ])
+
+  const cacheControlTypeBroken = replace200HeaderSchema(
+    baseline,
+    '/agreements/{code}',
+    'Cache-Control',
+    "              schema: { type: string, enum: [no-cache], example: 123 }\n",
+  )
+  expectFailure(cacheControlTypeBroken, 'agreements 200 Cache-Control example 与 type 不匹配', [
+    'GET /agreements/{code}',
+    'schema.example 必须是标量且与 type 匹配',
+  ])
+
+  // P-DEL-2：print-jobs confirm/fail、transfer accept/reject 的 200 headers/content 缺失变异
+  for (const path of [
+    '/print-jobs/{job_id}/confirm',
+    '/print-jobs/{job_id}/fail',
+    '/transfer-requests/{request_id}/accept',
+    '/transfer-requests/{request_id}/reject',
+  ]) {
+    const headerRemoved = break200Header(baseline, path, 'Retry-After')
+    expectFailure(headerRemoved, `${path} 200 headers 改自定义收件信息头`, [
+      path,
+      '200 headers 仅允许标准标量头',
+      'X-Receiver-Phone',
+    ])
+
+    const contentRemoved = remove200Content(baseline, path)
+    expectFailure(contentRemoved, `${path} 200 缺 content`, [
+      path,
+      "200 content 必须是普通对象且精确等于 ['application/json']",
+    ])
+  }
+
   // 计数护栏放在 test() 主体内，避免 Node 22 下 after 钩子失败不改变退出码。
-  assert.equal(mutationTotal, 137, '负向回归必须精确展开 137 个变异')
+  assert.equal(mutationTotal, 147, '负向回归必须精确展开 147 个变异')
 })

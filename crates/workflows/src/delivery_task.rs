@@ -1880,6 +1880,7 @@ fn transfer_json(item: &b2b_modules::TransferRequestRecord) -> Value {
         "initiated_by": item.initiated_by,
         "status": item.status,
         "reason": item.reason,
+        "proof_file_id": item.proof_file_id,
         "created_at": item.created_at,
         "decided_at": item.decided_at,
     })

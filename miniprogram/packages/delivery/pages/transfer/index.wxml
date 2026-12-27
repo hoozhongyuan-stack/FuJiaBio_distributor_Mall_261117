@@ -71,6 +71,9 @@
     <view class="card" wx:if="{{taskNo && detailLoaded}}">
       <view class="card-title">申请转单</view>
       <view class="muted incoming-line">任务号 <text class="mono num">{{taskNo}}</text></view>
+      <!-- 0031：can_transfer 门控：不可转单时不展示表单，改为明确原因 -->
+      <view class="muted incoming-line transfer-blocked-reason" wx:if="{{!canTransfer}}">{{transferBlockedReason}}</view>
+      <block wx:else>
       <view class="muted empty-inline" wx:if="{{candidates.length === 0}}">没有可转单的配送员</view>
       <block wx:else>
         <view class="row-line">
@@ -98,6 +101,7 @@
         >
           {{submitting ? '提交中…' : '提交转单申请'}}
         </view>
+      </block>
       </block>
     </view>
   </block>

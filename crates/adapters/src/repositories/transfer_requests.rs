@@ -109,6 +109,7 @@ impl TransferRequestRepository for PgTransferRequests {
         to_courier_id: i64,
         initiated_by: &'a str,
         reason: &'a str,
+        proof_file_id: Option<i64>,
         now: DateTime<Utc>,
     ) -> BoxFuture<'a, Result<Option<TransferRequestRecord>, AppError>> {
         Box::pin(async move {
@@ -116,8 +117,9 @@ impl TransferRequestRepository for PgTransferRequests {
             let inserted: Result<Option<i64>, sqlx::Error> = sqlx::query_scalar(
                 r#"
                 INSERT INTO transfer_requests
-                  (task_id, from_courier_id, to_courier_id, initiated_by, status, reason, created_at)
-                SELECT $1, $2, $3, $4, 'pending', $5, $6
+                  (task_id, from_courier_id, to_courier_id, initiated_by, status, reason,
+                   proof_file_id, created_at)
+                SELECT $1, $2, $3, $4, 'pending', $5, $7, $6
                  WHERE NOT EXISTS (
                    SELECT 1 FROM transfer_requests
                     WHERE task_id = $1 AND status = 'pending')
@@ -130,6 +132,7 @@ impl TransferRequestRepository for PgTransferRequests {
             .bind(initiated_by)
             .bind(reason)
             .bind(now)
+            .bind(proof_file_id)
             .fetch_optional(&mut **tx)
             .await;
 
@@ -265,7 +268,7 @@ impl TransferRequestRepository for PgTransferRequests {
 /// 申请投影（含任务号；不含客户/金额字段）。
 const TRANSFER_SELECT: &str = r#"
 SELECT r.id, r.task_id, t.task_no, r.from_courier_id, r.to_courier_id, r.initiated_by,
-       r.status, r.reason, r.created_at, r.decided_at
+       r.status, r.reason, r.proof_file_id, r.created_at, r.decided_at
   FROM transfer_requests r
   JOIN delivery_tasks t ON t.id = r.task_id
 "#;
@@ -289,6 +292,7 @@ fn transfer_record(row: &sqlx::postgres::PgRow) -> Result<TransferRequestRecord,
         initiated_by: row.try_get("initiated_by").map_err(map_sqlx_error)?,
         status: row.try_get("status").map_err(map_sqlx_error)?,
         reason: row.try_get("reason").map_err(map_sqlx_error)?,
+        proof_file_id: row.try_get("proof_file_id").map_err(map_sqlx_error)?,
         created_at: row.try_get("created_at").map_err(map_sqlx_error)?,
         decided_at: row.try_get("decided_at").map_err(map_sqlx_error)?,
     })

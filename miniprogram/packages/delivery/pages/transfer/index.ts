@@ -68,6 +68,10 @@ interface TransferData {
   decisionKey: string
   decisionKeyRequestId: number
   errorMessage: string
+  /** 0031：是否允许转单（can_transfer 门控）；false 时不展示申请表单入口，改为明确原因。 */
+  canTransfer: boolean
+  /** 0031：不可转单原因（canTransfer=false 时展示）。 */
+  transferBlockedReason: string
 }
 
 Page({
@@ -91,6 +95,8 @@ Page({
     decisionKey: '',
     decisionKeyRequestId: 0,
     errorMessage: '',
+    canTransfer: true,
+    transferBlockedReason: '',
   } as TransferData,
 
   onLoad(query: Record<string, string | undefined>) {
@@ -123,12 +129,27 @@ Page({
           name: item.name,
         }))
         const first = candidates[0]
+        // 0031：按任务 can_transfer 门控：不可转单时不展示申请表单，改为明确原因。
+        const actions = detail.allowed_actions === undefined ? [] : detail.allowed_actions
+        const hasPendingTransfer = detail.transfers.some(
+          (item) => item.status === 'pending' && item.from_courier_id === (detail.courier_id ?? 0),
+        )
+        const canTransfer = actions.indexOf('transfer') >= 0 && !hasPendingTransfer
+        const transferBlockedReason = canTransfer
+          ? ''
+          : hasPendingTransfer
+            ? '你已有一条待确认的转单申请，请先撤回或等待对方处理后再发起新申请'
+            : `当前任务状态「${deliveryTaskStatusText(detail.status)}」不允许转单（可执行：${
+                actions.length > 0 ? actions.map(deliveryTaskActionText).join('、') : '无'
+              }）`
         this.setData({
           loading: false,
           detailLoaded: true,
           candidates,
           candidateIndex: 0,
           candidateLabel: first === undefined ? '' : first.name,
+          canTransfer,
+          transferBlockedReason,
         })
       } catch (error) {
         if (isSessionTerminated(error)) return
@@ -216,6 +237,11 @@ Page({
 
   async onSubmitApply() {
     if (this.data.submitting) return
+    if (!this.data.canTransfer) {
+      // 0031：门控兜底——表单已按 can_transfer 隐藏，理论上不会走到这里。
+      wx.showToast({ title: this.data.transferBlockedReason || '当前任务不允许转单', icon: 'none' })
+      return
+    }
     if (this.data.taskNo === '') {
       wx.showToast({ title: '请从任务详情发起转单', icon: 'none' })
       return

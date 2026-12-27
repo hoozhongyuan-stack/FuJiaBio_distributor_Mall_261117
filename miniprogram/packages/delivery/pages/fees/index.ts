@@ -73,6 +73,14 @@ interface FeesData {
   skeletonState: string
   skeletonSlow: boolean
   timedOut: boolean
+  /** 0031：收入试算器——预计单量输入（单）。 */
+  calculatorOrders: string
+  /** 0031：收入试算器——预计单笔收益输入（元/单，口径沿用现有 courier_fee_cent 均值）。 */
+  calculatorFeePerOrder: string
+  /** 0031：收入试算器——试算结果（元）；空串=未计算。 */
+  calculatorResult: string
+  /** 0031：收入试算器——提示（如均值口径说明）。 */
+  calculatorHint: string
 }
 
 function filterFeeItems(items: FeeItemView[], tab: FeeTabKey): FeeItemView[] {
@@ -123,6 +131,10 @@ Page({
     skeletonState: 'loading',
     skeletonSlow: false,
     timedOut: false,
+    calculatorOrders: '',
+    calculatorFeePerOrder: '',
+    calculatorResult: '',
+    calculatorHint: '',
   } as FeesData,
 
   onLoad() {
@@ -268,11 +280,23 @@ Page({
         visibleItems: filterFeeItems(items, this.data.activeTab),
         pendingItems,
       }
+      // 0031：收入试算器默认值——用本月已签收单笔均值（沿用现有 fee 字段，不新增计费规则）。
+      const avgFeePerOrder =
+        items.length > 0
+          ? (fees.total_cent / Math.max(1, items.length)) / 100
+          : 0
+      const patch2 = {
+        ...patch,
+        calculatorHint:
+          items.length > 0
+            ? `按本月已签收 ${items.length} 单的单笔均值 ¥${avgFeePerOrder.toFixed(2)} 试算（口径=现有 courier_fee_cent）`
+            : '本月还没有已签收单，请先在下方输入预计单量与单笔收益',
+      }
       if (showSkeleton) {
-        this.setData(patch)
+        this.setData(patch2)
         gate.finish()
       } else {
-        this.setData({ ...patch, loading: false, loaded: true })
+        this.setData({ ...patch2, loading: false, loaded: true })
       }
     } catch (error) {
       if (isSessionTerminated(error)) return
@@ -332,5 +356,31 @@ Page({
 
   onSettle() {
     wx.showToast({ title: '结算入口暂未开放', icon: 'none' })
+  },
+
+  /** 0031：收入试算器——输入预计单量。 */
+  onCalculatorOrdersInput(event: WechatMiniprogram.Input) {
+    this.setData({ calculatorOrders: event.detail.value, calculatorResult: '' })
+  },
+
+  /** 0031：收入试算器——输入预计单笔收益（元/单）。 */
+  onCalculatorFeeInput(event: WechatMiniprogram.Input) {
+    this.setData({ calculatorFeePerOrder: event.detail.value, calculatorResult: '' })
+  },
+
+  /** 0031：收入试算器——计算预计收入 = 单量 × 单笔收益（口径沿用现有 fee 字段，不新增计费规则）。 */
+  onCalculatorTap() {
+    const orders = Number(this.data.calculatorOrders)
+    const feePerOrder = Number(this.data.calculatorFeePerOrder)
+    if (!Number.isFinite(orders) || orders <= 0) {
+      wx.showToast({ title: '请输入有效的预计单量', icon: 'none' })
+      return
+    }
+    if (!Number.isFinite(feePerOrder) || feePerOrder <= 0) {
+      wx.showToast({ title: '请输入有效的单笔收益', icon: 'none' })
+      return
+    }
+    const result = orders * feePerOrder
+    this.setData({ calculatorResult: `¥${result.toFixed(2)}` })
   },
 })

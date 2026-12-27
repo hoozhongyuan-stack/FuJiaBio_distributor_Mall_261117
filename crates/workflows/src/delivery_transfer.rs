@@ -47,6 +47,8 @@ pub struct CreateTransferRequest {
     pub to_courier_id: i64,
     pub reason: String,
     pub force: bool,
+    /// 转单申请凭证图片公开 file_id（0031）；`None` = 无凭证。
+    pub proof_file_id: Option<i64>,
     pub idempotency_key: String,
     pub request_id: Option<String>,
 }
@@ -480,6 +482,7 @@ impl DeliveryTransferWorkflow {
                 request.to_courier_id,
                 "courier",
                 &request.reason,
+                request.proof_file_id,
                 now,
             )
             .await?
@@ -577,6 +580,7 @@ impl DeliveryTransferWorkflow {
                 request.to_courier_id,
                 "staff",
                 &request.reason,
+                None,
                 now,
             )
             .await?
@@ -911,6 +915,7 @@ fn transfer_json(request: &TransferRequestRecord) -> Value {
         "to_courier_id": request.to_courier_id,
         "status": request.status,
         "reason": request.reason,
+        "proof_file_id": request.proof_file_id,
     })
 }
 

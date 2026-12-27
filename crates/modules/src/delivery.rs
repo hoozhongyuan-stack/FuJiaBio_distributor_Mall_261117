@@ -146,6 +146,8 @@ pub struct TransferRequestRecord {
     /// `pending` / `accepted` / `rejected` / `withdrawn` / `expired`。
     pub status: String,
     pub reason: String,
+    /// 申请凭证图片公开 file_id（0031 新增列）；`None` = 无凭证。
+    pub proof_file_id: Option<i64>,
     pub created_at: DateTime<Utc>,
     pub decided_at: Option<DateTime<Utc>>,
 }
@@ -624,6 +626,8 @@ pub trait TransferRequestRepository: Send + Sync + std::fmt::Debug {
     ) -> BoxFuture<'a, Result<Option<TransferRequestRecord>, AppError>>;
 
     /// T1：插入 `pending` 申请；同任务已有 pending（含并发触发唯一键）返回 `None`。
+    ///
+    /// `proof_file_id` 为转单申请凭证图片（0031）；`None` = 无凭证。
     #[allow(clippy::too_many_arguments)]
     fn create_pending<'a>(
         &'a self,
@@ -634,6 +638,7 @@ pub trait TransferRequestRepository: Send + Sync + std::fmt::Debug {
         to_courier_id: i64,
         initiated_by: &'a str,
         reason: &'a str,
+        proof_file_id: Option<i64>,
         now: DateTime<Utc>,
     ) -> BoxFuture<'a, Result<Option<TransferRequestRecord>, AppError>>;
 
@@ -1187,6 +1192,8 @@ impl DeliveryFacade {
     }
 
     /// 新建待确认转单申请（同任务已有 pending 返回 `None`）。
+    ///
+    /// `proof_file_id` 为转单申请凭证图片（0031）；`None` = 无凭证。
     #[allow(clippy::too_many_arguments)]
     pub async fn create_pending_transfer(
         &self,
@@ -1197,6 +1204,7 @@ impl DeliveryFacade {
         to_courier_id: i64,
         initiated_by: &str,
         reason: &str,
+        proof_file_id: Option<i64>,
         now: DateTime<Utc>,
     ) -> Result<Option<TransferRequestRecord>, AppError> {
         self.transfers
@@ -1208,6 +1216,7 @@ impl DeliveryFacade {
                 to_courier_id,
                 initiated_by,
                 reason,
+                proof_file_id,
                 now,
             )
             .await

@@ -236,3 +236,17 @@
 .sk-fee-line-bar--short {
   width: 52%;
 }
+
+/* 0031：收入试算器 */
+.calculator-input {
+  flex: 1;
+  padding: var(--space-2);
+  border: 1rpx solid var(--color-border-default);
+  border-radius: var(--radius-tag);
+}
+.calculator-result {
+  margin-top: var(--space-3);
+  padding-top: var(--space-3);
+  border-top: 1rpx solid var(--color-border-default);
+  justify-content: space-between;
+}
