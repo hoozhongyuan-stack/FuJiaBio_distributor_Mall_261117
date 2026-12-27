@@ -371,6 +371,11 @@ Page({
         url: `/packages/delivery/pages/task/detail/index?task_no=${encodeURIComponent(taskNo)}`,
       })
     } catch (error) {
+      // 已卸载（系统返回离开本页）时失败回调不再 toast / 不再刷新 / 不再 setData 错误。
+      if (this.data.unloaded) {
+        this.setData({ grabbing: false, grabKey: '' })
+        return
+      }
       if (isApiError(error) && error.status === 409) {
         const current = error.current_status === undefined ? '' : error.current_status
         const allowed = error.allowed_actions === undefined ? [] : error.allowed_actions

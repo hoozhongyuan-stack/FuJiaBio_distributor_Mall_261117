@@ -2568,7 +2568,10 @@ for (const path of M5_05_PATHS) {
       }
       return
     }
-    assertPropertyKeywordWhitelist(node, path, seen)
+    check(
+      false,
+      `MP-B3 ${path} 闭集节点必须声明 additionalProperties: false（拒绝非闭集回退，防未知关键字漏检）`,
+    )
   }
   const assertPropertyKeywordWhitelist = (node, path, seen = new Set()) => {
     // 受审闭集节点的属性 schema 必须是普通对象；null/布尔/字符串/数组直接失败。
@@ -2576,6 +2579,20 @@ for (const path of M5_05_PATHS) {
       check(
         false,
         `MP-B3 ${path} 属性 schema 必须是普通对象（禁止 null/布尔/字符串/数组），实际 ${JSON.stringify(node)}`,
+      )
+      return
+    }
+    // 与 assertRefsStrictAndClosed 的 $ref 口径一致：纯 $ref 属性（可选 description/title）
+    // 允许，不按标量未知关键字处理；本地纯 schema 名校验仍保留。
+    if (Object.prototype.hasOwnProperty.call(node, '$ref')) {
+      const allowedRefKeys = new Set(['$ref', 'description', 'title'])
+      const extras = Object.keys(node).filter((key) => !allowedRefKeys.has(key))
+      const localRef =
+        typeof node.$ref === 'string' &&
+        /^#\/components\/schemas\/[A-Za-z0-9_]+$/.test(node.$ref)
+      check(
+        localRef && extras.length === 0,
+        `MP-B3 ${path} 纯 $ref 属性仅允许 $ref（可选 description/title）且必须是本地纯 schema 名，发现 ${extras.join(',') || '非法 $ref'}`,
       )
       return
     }

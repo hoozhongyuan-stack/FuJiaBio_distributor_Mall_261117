@@ -1,6 +1,6 @@
 // 契约守卫自身的负向回归（无第三方依赖）：防 fail-open。
 //
-// 口径：1 正向 + 6 组负向（展开 64 个变异）。
+// 口径：1 正向 + 6 组负向（展开 65 个变异）。
 // 正向：当前 openapi.yaml 必须零失败；
 // 负向：逐组改坏契约文本，守卫必须失败且给出可定位信息：
 //   1) 路径级 200 绑定（16）：pool-detail 5、delivery-tasks items 1、delivery-tasks
@@ -8,9 +8,9 @@
 //   2) 路径级 200 绑定 inbox（7）：items 改指 DeliveryTask / anyOf/allOf 替换 /
 //      items 同级 oneOf / wrapper 同级 anyOf/allOf / 缺 401；
 //   3) 鉴权（8）：两个 operation 的 security: [] / 多方案 / 混匿名 / 非空 scope；
-//   4) 闭集关键字白名单与 patternProperties（29）：原有 17 + 非对象属性
+//   4) 闭集关键字白名单与 patternProperties（30）：原有 17 + 非对象属性
 //      null/true/[]/字符串（Pool/Courier 各 4）、标量 {}/缺 type/type 含 object、
-//      Pool 子树 phone_number 变体；
+//      Pool 子树 phone_number 变体、非闭集根缺失 additionalProperties: false；
 //   5) IncomingTransferRequest 组合关键字（2）：根 oneOf、属性级 oneOf 夹带手机号/成本；
 //   6) N1 大厅列表隐藏手机号说明与类型（2）。
 import assert from 'node:assert/strict'
@@ -29,7 +29,7 @@ const INBOX_PATH = '/couriers/me/transfer-requests'
 let mutationTotal = 0
 
 after(() => {
-  assert.equal(mutationTotal, 64, '负向回归必须精确展开 64 个变异')
+  assert.equal(mutationTotal, 65, '负向回归必须精确展开 65 个变异')
 })
 
 function mutatePath(raw, path, mutate) {
@@ -335,7 +335,7 @@ const PATTERN_BLOCK =
 const NESTED_PATTERN_BLOCK =
   "          patternProperties:\n            x_:\n              type: object\n              properties:\n                receiver_phone: { type: string }\n                cost_price: { type: integer }\n"
 
-test('负向 4/6：闭集关键字白名单、属性对象与 patternProperties（29 个变异）', () => {
+test('负向 4/6：闭集关键字白名单、属性对象与 patternProperties（30 个变异）', () => {
   const incomingRoot = mutateSchema(baseline, 'IncomingTransferRequest', (body) => {
     const target = '      type: object\n      additionalProperties: false\n'
     assertMutationIncludes(body, target, 'Incoming root')
@@ -554,6 +554,19 @@ test('负向 4/6：闭集关键字白名单、属性对象与 patternProperties�
   expectFailure(phoneNumberVariant, 'Pool 子树 phone_number 变体', [
     'PoolTaskDetail.properties.items.items.properties.phone_number',
     '含 phone',
+  ])
+
+  const nonClosedFallback = mutateSchema(baseline, 'PoolTaskDetail', (body) => {
+    const target = '      type: object\n      additionalProperties: false\n'
+    assertMutationIncludes(body, target, 'Pool root')
+    return body.replace(
+      target,
+      '      type: object\n      additionalProperties: true\n      if:\n        type: string\n',
+    )
+  })
+  expectFailure(nonClosedFallback, '闭集根缺 additionalProperties:false 且含未知关键字', [
+    'PoolTaskDetail 闭集节点必须声明 additionalProperties: false',
+    '非闭集回退',
   ])
 })
 

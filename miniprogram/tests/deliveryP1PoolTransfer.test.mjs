@@ -363,9 +363,11 @@ test('P1 池详情：展示任务详情字段与备注、隐藏手机号；底�
   page.goBack()
   assert.equal(wxState.navigateBack.at(-1).delta, 1)
 
-  // 抢单成功 → 跳任务详情
+  // 抢单成功 → 跳任务详情（恰好一次）
+  const redirectsBefore = wxState.redirectTo.length
   await page.onGrab()
   await flush()
+  assert.equal(wxState.redirectTo.length, redirectsBefore + 1, '抢单成功只允许一次跳转')
   assert.equal(wxState.redirectTo.at(-1).url, '/packages/delivery/pages/task/detail/index?task_no=SH20261215001')
 })
 
@@ -405,7 +407,8 @@ test('P1 池详情：抢单网络失败保留幂等键重试复用；409 刷新�
   await page.onGrab()
   assert.equal(grabCalls.length, 2)
   assert.equal(grabCalls[1].key, firstKey, '同一次重试必须复用幂等键')
-  assert.equal(wxState.redirectTo.at(-1).url, '/packages/delivery/pages/task/detail/index?task_no=SH20261215001')
+  assert.equal(wxState.redirectTo.length, 1, '失败重试成功后跳转恰好一次')
+  assert.equal(wxState.redirectTo[0].url, '/packages/delivery/pages/task/detail/index?task_no=SH20261215001')
 
   // 另一实例：抢单 409 → 刷新详情拿到 409 → 进入不可抢态，可返回大厅
   mode = 'conflict'
@@ -510,6 +513,7 @@ test('P1 池详情：缺少 task_no 给返回大厅出口；grabbing 期间拦�
   assert.equal(page.data.detail.task_no, 'SH20261215001')
 
   const backBefore = wxState.navigateBack.length
+  const redirectBefore = wxState.redirectTo.length
   const grabPromise = page.onGrab()
   assert.equal(page.data.grabbing, true)
   page.goBack()
@@ -517,7 +521,11 @@ test('P1 池详情：缺少 task_no 给返回大厅出口；grabbing 期间拦�
   pendingGrab.resolve(makeTask({ status: 'pending_delivery' }))
   await grabPromise
   assert.equal(page.data.grabbing, false)
-  assert.equal(wxState.redirectTo.at(-1).url, '/packages/delivery/pages/task/detail/index?task_no=SH20261215001')
+  assert.equal(wxState.redirectTo.length, redirectBefore + 1, '抢单成功跳转恰好一次')
+  assert.equal(
+    wxState.redirectTo.at(-1).url,
+    '/packages/delivery/pages/task/detail/index?task_no=SH20261215001',
+  )
 
   // 非 409 失败：错误保留在底栏内联（data.errorMessage/requestId），重试成功后清空。
   grabMode = 'fail'
@@ -559,6 +567,56 @@ test('P1 池详情：抢单中系统返回（onUnload）后成功回调不再 re
   await grabPromise
   assert.equal(wxState.redirectTo.length, redirectBefore, '已卸载不得跳转替换大厅栈')
   assert.equal(page.data.grabbing, false)
+})
+
+test('P1 池详情：抢单中系统返回后 409/403 失败回调不 toast 不刷新', async (t) => {
+  setupTimers(t)
+  for (const [label, buildError] of [
+    [
+      '409',
+      () => {
+        const error = new Error('conflict')
+        error.status = 409
+        error.current_status = 'pending_delivery'
+        error.allowed_actions = ['start']
+        return error
+      },
+    ],
+    [
+      '403',
+      () => {
+        const error = new Error('forbidden')
+        error.status = 403
+        return error
+      },
+    ],
+  ]) {
+    resetWx()
+    const pendingGrab = deferred()
+    let detailCalls = 0
+    const { api } = makeApi({
+      fetchPoolTaskDetail: async () => {
+        detailCalls += 1
+        return makePoolDetail()
+      },
+      grabTask: async () => pendingGrab.promise,
+    })
+    const page = loadPage('packages/delivery/pages/pool/detail/index.ts', { api })
+    page.onLoad({ task_no: 'SH20261215001' })
+    await flush()
+    await flush()
+    tickSkeletonExit(t)
+    assert.equal(detailCalls, 1)
+    const toastBefore = wxState.toast.length
+    const grabPromise = page.onGrab()
+    page.onUnload()
+    pendingGrab.reject(buildError())
+    await grabPromise
+    await flush()
+    assert.equal(wxState.toast.length, toastBefore, `${label} 已卸载后不得 toast`)
+    assert.equal(detailCalls, 1, `${label} 已卸载后不得 load(true) 刷新`)
+    assert.equal(page.data.grabbing, false)
+  }
 })
 
 test('P1 池详情：409 缺少 current_status 使用「手慢了，该单已被抢走」兜底', async (t) => {
