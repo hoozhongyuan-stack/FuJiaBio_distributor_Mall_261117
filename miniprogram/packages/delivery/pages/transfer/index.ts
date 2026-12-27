@@ -177,11 +177,14 @@ Page({
           } else if (isStalePending) {
             blockType = 'stale'
             transferBlockedReason = '此单已有历史待确认转单申请且任务状态已变更，请先撤回旧申请'
-            exitKind = courierChanged && !hasMyPending ? 'back' : 'withdraw'
+            exitKind = 'back'
           } else if (hasAnyPending) {
             blockType = 'pending'
-            transferBlockedReason = '此单已有待确认的转单申请，请先撤回或等待对方处理后再发起新申请'
+            // 他人 pending（from_courier_id ≠ 当前配送员）：can_withdraw=false，提示等待对方处理或联系调度。
             exitKind = hasMyPending ? 'withdraw' : 'back'
+            transferBlockedReason = hasMyPending
+              ? '此单已有待确认的转单申请，请先撤回或等待对方处理后再发起新申请'
+              : '此单已有他人发起的待确认转单申请，请等待对方处理或联系调度'
           } else {
             blockType = 'state'
             transferBlockedReason = `当前任务状态「${deliveryTaskStatusText(detail.status)}」不允许转单（可执行：${
