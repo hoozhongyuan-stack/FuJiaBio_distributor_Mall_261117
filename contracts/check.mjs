@@ -308,6 +308,8 @@ try {
           `OpenAPI 200 Response 仅允许 description/content/headers/x-*（${context}），发现 ${key}`,
         )
       }
+      // 200 Response 的 headers 全文件统一校验（P-DEL-1）：不限受审端点，
+      // 匿名端点（如 /agreements/{code}）的 Cache-Control/ETag 同样必须遵守标准头白名单与 schema/example 口径。
       if (response.headers !== undefined) {
         validateHeaders(response.headers, context)
       }

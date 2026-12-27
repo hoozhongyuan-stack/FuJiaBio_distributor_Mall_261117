@@ -1,4 +1,4 @@
-<view class="page {{reduceMotion ? 'reduce-motion' : ''}}">
+<view class="page {{reduceMotion ? 'reduce-motion' : ''}} {{!detail || !(detail.can_start || detail.can_transfer || detail.can_reject || detail.can_sign) ? 'page--no-bar' : ''}}">
   <!-- 操作错误（开始配送失败等，保留后端文案与 request_id） -->
   <view class="error-box" wx:if="{{errorMessage}}">
     <view>{{errorMessage}}</view>
@@ -275,7 +275,7 @@
     </view>
   </block>
 
-  <view class="bar" wx:if="{{detail && skeletonState === 'done' && !forbidden}}">
+  <view class="bar" wx:if="{{detail && skeletonState === 'done' && !forbidden && (detail.can_start || detail.can_transfer || detail.can_reject || detail.can_sign)}}">
     <view class="row-gap bar-actions">
       <view class="btn btn-plain btn-small" wx:if="{{detail.can_transfer}}" bindtap="goTransfer">转单</view>
       <view class="btn btn-danger btn-small" wx:if="{{detail.can_reject}}" bindtap="goReject">异常/拒收</view>

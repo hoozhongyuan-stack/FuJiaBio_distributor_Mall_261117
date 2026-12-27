@@ -112,6 +112,37 @@
       <view class="btn btn-plain btn-small btn-disabled" bindtap="onSettle">结算入口（即将开放）</view>
     </view>
 
+    <!-- 配送员收入试算器（口径沿用现有 fee 字段，不新增计费规则） -->
+    <view class="card" wx:if="{{loaded}}">
+      <view class="card-title">收入试算器</view>
+      <view class="muted fee-line">{{calculatorHint}}</view>
+      <view class="row-line">
+        <view class="muted">预计单量（单，≤200）</view>
+        <input
+          class="calculator-input num"
+          type="number"
+          placeholder="如 30"
+          value="{{calculatorOrders}}"
+          bindinput="onCalculatorOrdersInput"
+        />
+      </view>
+      <view class="row-line">
+        <view class="muted">单笔收益（元/单）</view>
+        <input
+          class="calculator-input num"
+          type="digit"
+          placeholder="如 8.5"
+          value="{{calculatorFeePerOrder}}"
+          bindinput="onCalculatorFeeInput"
+        />
+      </view>
+      <view class="row calculator-result" wx:if="{{calculatorResult !== ''}}">
+        <view class="muted">预计收入</view>
+        <view class="price num">{{calculatorResult}}</view>
+      </view>
+      <view class="muted calculator-note">仅试算，不影响结算</view>
+    </view>
+
     <view class="tabs tabs--pill fee-tabs" wx:if="{{items.length > 0 || pendingItems.length > 0}}">
       <view
         class="tab {{item.key === activeTab ? 'tab-active' : ''}}"
