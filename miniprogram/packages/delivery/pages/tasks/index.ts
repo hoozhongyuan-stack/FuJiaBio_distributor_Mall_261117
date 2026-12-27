@@ -1,7 +1,10 @@
 /**
- * 我的配送：待配送 / 配送中 / 异常 / 已签收 4 Tab。
+ * 我的配送：全部 / 待配送 / 配送中 / 异常 / 已签收 5 Tab。
  *
- * 数据来源 `GET /delivery-tasks?scope=mine&status=`（服务端分页 `{items, meta}`）；
+ * 数据来源 `GET /delivery-tasks?scope=mine&status=&abnormal_only=`（服务端分页 `{items, meta}`）；
+ * 「异常」Tab 传 `abnormal_only=true`：后端按「abnormal_reason 非空且状态非 completed/cancelled」
+ * 过滤（已签收/退仓的历史单不再混入），分页与 total 以服务端返回为准，前端不再二次过滤
+ * `abnormal_reason`。
  * 关键词搜索（订单号/任务号/门店/地址）在前端基于当前 Tab 已加载数据完成；默认「待配送」
  * 无数据走 E1，按状态/关键词筛选无结果走 E2（清空筛选条件回到待配送）。
  */
@@ -99,12 +102,12 @@ async function fetchTabPage(
     const data = await fetchDeliveryTasks(base)
     return { tasks: data.items, meta: data.meta }
   }
+  // 异常 Tab：传 abnormal_only=true，由后端过滤「abnormal_reason 非空且状态非 completed/cancelled」
+  // 的任务（已签收/退仓的历史单不再混入）；前端直接渲染后端返回，不再二次过滤 abnormal_reason。
+  // 分页与 total 一律以服务端返回的 meta 为准。
   if (tab === 'abnormal') {
-    const data = await fetchDeliveryTasks(base)
-    return {
-      tasks: data.items.filter((task) => task.abnormal_reason !== null && task.abnormal_reason !== ''),
-      meta: data.meta,
-    }
+    const data = await fetchDeliveryTasks({ ...base, abnormal_only: true })
+    return { tasks: data.items, meta: data.meta }
   }
   if (tab === 'pending_delivery') {
     const data = await fetchDeliveryTasks({ ...base, status: 'pending_delivery' })

@@ -1211,11 +1211,14 @@ export interface DeliveryTaskPage {
 export function fetchDeliveryTasks(query: {
   scope: 'pool' | 'mine'
   status?: DeliveryTaskStatus
+  /** 仅拉异常单：后端按「abnormal_reason 非空且状态非 completed/cancelled」过滤（已签收/退仓历史单不混入）。 */
+  abnormal_only?: boolean
   page?: number
   page_size?: number
 }): Promise<DeliveryTaskPage> {
   const data: Record<string, unknown> = { scope: query.scope }
   if (query.status !== undefined) data.status = query.status
+  if (query.abnormal_only !== undefined) data.abnormal_only = query.abnormal_only
   if (query.page !== undefined) data.page = query.page
   if (query.page_size !== undefined) data.page_size = query.page_size
   return get<DeliveryTaskPage>('/delivery-tasks', data)

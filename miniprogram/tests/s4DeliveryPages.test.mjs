@@ -1041,6 +1041,66 @@ test('tasks：关键词搜索前端过滤；切 Tab 序号守卫防止旧响应�
   assert.equal(page.data.items[0].task_no, 'SH-P')
 })
 
+test('tasks：异常 Tab 请求带 abnormal_only=true，其它 Tab 不带参；前端如实渲染后端返回并按 meta 分页/总数', async (t) => {
+  setupTimers(t)
+  resetWxState()
+  const seenQueries = []
+  // 桩只代表「后端返回了什么」：前端不假定后端已按 abnormal_reason 过滤，
+  // 「已签收异常单不出现」由后端用例保证；前端职责是如实渲染 items 并采用 meta.total。
+  const { api } = makeApi({
+    fetchDeliveryTasks: async (query) => {
+      seenQueries.push({ ...query })
+      if (query.abnormal_only === true) {
+        // 异常 Tab：后端返回 2 条 items，但 meta.total=3（分页总数口径）——
+        // 证明前端 total/hasMore 取自 meta 而非 items.length，且不二次过滤 abnormal_reason。
+        return makePage(
+          [
+            makeTask({ task_no: 'SH-ABN-A', status: 'delivering', abnormal_reason: '客户拒收' }),
+            makeTask({ task_no: 'SH-ABN-B', status: 'delivering', abnormal_reason: '地址有误' }),
+          ],
+          { total: 3 },
+        )
+      }
+      if (query.status === 'completed') {
+        return makePage([makeTask({ task_no: 'SH-DONE', status: 'completed', abnormal_reason: null })])
+      }
+      return makePage([makeTask({ task_no: 'SH-OK', status: 'pending_delivery' })])
+    },
+  })
+  const page = loadPage('packages/delivery/pages/tasks/index.ts', { api })
+
+  // 默认「待配送」：不得携带 abnormal_only
+  page.onShow()
+  await flush()
+  tickSkeletonExit(t)
+  assert.equal(page.data.loaded, true)
+  assert.equal(seenQueries.length, 1)
+  assert.equal(seenQueries[0].abnormal_only, undefined, '待配送 Tab 不得传 abnormal_only')
+  assert.equal(seenQueries[0].status, 'pending_delivery')
+
+  // 切到「异常」：请求必须带 abnormal_only=true，且不得再带 status
+  page.onTab({ currentTarget: { dataset: { tab: 'abnormal' } } })
+  await flush()
+  tickSkeletonExit(t)
+  assert.equal(page.data.activeTab, 'abnormal')
+  assert.equal(seenQueries[seenQueries.length - 1].abnormal_only, true, '异常 Tab 必须传 abnormal_only=true')
+  assert.equal(seenQueries[seenQueries.length - 1].status, undefined, '异常 Tab 不得再带 status')
+  // 前端如实渲染后端返回的全部 items（不按 abnormal_reason 二次过滤）
+  assert.equal(page.data.items.length, 2)
+  assert.deepEqual(page.data.items.map((i) => i.task_no), ['SH-ABN-A', 'SH-ABN-B'])
+  // 分页/总数采用后端 meta：total=3 而非 items.length=2，hasMore 按 meta(page*page_size<total) 计算
+  assert.equal(page.data.total, 3, 'total 应取后端 meta.total')
+  assert.equal(page.data.page, 1)
+  assert.equal(page.data.hasMore, false, '1*20 < 3 为 false，hasMore 由 meta 推导而非 items.length')
+
+  // 切到「已签收」：不带 abnormal_only，由后端按 status=completed 过滤
+  page.onTab({ currentTarget: { dataset: { tab: 'completed' } } })
+  await flush()
+  tickSkeletonExit(t)
+  assert.equal(seenQueries[seenQueries.length - 1].abnormal_only, undefined, '已签收 Tab 不得传 abnormal_only')
+  assert.equal(seenQueries[seenQueries.length - 1].status, 'completed')
+})
+
 test('task/detail：每次 load 重置 forbidden；交接历史骨架条数随真实条数；预估配送费映射', async (t) => {
   setupTimers(t)
   resetWxState()
