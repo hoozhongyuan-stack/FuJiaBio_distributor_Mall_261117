@@ -1225,6 +1225,28 @@ for (const path of M5_05_PATHS) {
   for (const param of ['scope', 'status', 'abnormal_only', 'page', 'page_size']) {
     check(taskParams.has(param), `契约阻塞四项 GET /delivery-tasks 缺少查询参数 ${param}`)
   }
+  const adminTasksGet = doc?.paths?.['/admin/delivery-tasks']?.get
+  const adminTaskParams = new Set(
+    (adminTasksGet?.parameters ?? []).map((item) => item?.name).filter(Boolean),
+  )
+  check(
+    adminTaskParams.has('abnormal_only'),
+    'GET /admin/delivery-tasks 缺少查询参数 abnormal_only',
+  )
+  const abnormalOnlyDesc = String(
+    (tasksGet?.parameters ?? []).find((item) => item?.name === 'abnormal_only')?.description ?? '',
+  )
+  check(
+    abnormalOnlyDesc.includes('completed') && abnormalOnlyDesc.includes('cancelled'),
+    'GET /delivery-tasks abnormal_only 说明必须写明排除终态 completed/cancelled',
+  )
+  const adminAbnormalDesc = String(
+    (adminTasksGet?.parameters ?? []).find((item) => item?.name === 'abnormal_only')?.description ?? '',
+  )
+  check(
+    adminAbnormalDesc.includes('abnormal_reason') && adminAbnormalDesc.includes('不排除'),
+    'GET /admin/delivery-tasks abnormal_only 说明必须保持既有口径（不排除终态）',
+  )
   const tasksOkSchema = tasksGet?.responses?.['200']?.content?.['application/json']?.schema
   check(
     tasksOkSchema?.type === 'object' &&

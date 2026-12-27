@@ -1075,6 +1075,7 @@ impl DeliveryTaskWorkflow {
                 DeliveryTaskFilter {
                     status: Some("pending_grab".to_owned()),
                     abnormal_only: request.abnormal_only,
+                    abnormal_exclude_terminal: request.abnormal_only,
                     page,
                     page_size,
                     ..DeliveryTaskFilter::default()
@@ -1084,6 +1085,7 @@ impl DeliveryTaskWorkflow {
                     status: request.status.clone(),
                     courier_id: Some(courier.courier_id),
                     abnormal_only: request.abnormal_only,
+                    abnormal_exclude_terminal: request.abnormal_only,
                     page,
                     page_size,
                     ..DeliveryTaskFilter::default()
@@ -1439,6 +1441,7 @@ impl DeliveryTaskWorkflow {
             delivery_area_id: request.delivery_area_id,
             cod_only: request.cod_only,
             abnormal_only: request.abnormal_only,
+            abnormal_exclude_terminal: false,
             scope_warehouse_ids,
             scope_owner_salesperson: data
                 .customer_owner_filter(session.session.identity_id)

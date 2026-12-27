@@ -499,6 +499,7 @@ impl DeliveryTaskRepository for PgDeliveryTasks {
             .bind(filter.delivery_area_id)
             .bind(filter.cod_only)
             .bind(filter.abnormal_only)
+            .bind(filter.abnormal_exclude_terminal)
             .bind(filter.scope_warehouse_ids.clone())
             .bind(filter.scope_owner_salesperson)
             .bind(filter.scope_placed_after)
@@ -511,7 +512,7 @@ impl DeliveryTaskRepository for PgDeliveryTasks {
             let offset = b2b_core::pagination::page_offset(filter.page, filter.page_size);
             let rows = sqlx::query(&format!(
                 "{TASK_SELECT} WHERE {TASK_FILTER}
-                 ORDER BY t.id DESC LIMIT $10 OFFSET $11"
+                 ORDER BY t.id DESC LIMIT $11 OFFSET $12"
             ))
             .bind(filter.status.as_deref())
             .bind(filter.courier_id)
@@ -519,6 +520,7 @@ impl DeliveryTaskRepository for PgDeliveryTasks {
             .bind(filter.delivery_area_id)
             .bind(filter.cod_only)
             .bind(filter.abnormal_only)
+            .bind(filter.abnormal_exclude_terminal)
             .bind(filter.scope_warehouse_ids.clone())
             .bind(filter.scope_owner_salesperson)
             .bind(filter.scope_placed_after)
@@ -677,17 +679,17 @@ SELECT 1
   LEFT JOIN couriers cr ON cr.id = t.courier_id
 "#;
 
-/// 列表与计数的统一筛选（绑定参数顺序固定为 $1..$9）。
+/// 列表与计数的统一筛选（绑定参数顺序固定为 $1..$10）。
 const TASK_FILTER: &str = r#"
 ($1::text IS NULL OR t.status = $1)
 AND ($2::bigint IS NULL OR t.courier_id = $2)
 AND ($3::bigint IS NULL OR t.warehouse_id = $3)
 AND ($4::bigint IS NULL OR o.delivery_area_id = $4)
 AND ($5::boolean IS NOT TRUE OR o.payment_method = 'cod')
-AND ($6::boolean IS NOT TRUE OR (t.abnormal_reason IS NOT NULL AND t.status NOT IN ('completed', 'cancelled')))
-AND ($7::bigint[] IS NULL OR o.warehouse_id = ANY($7))
-AND ($8::bigint IS NULL OR c.salesperson_id = $8)
-AND ($9::timestamptz IS NULL OR o.placed_at >= $9)
+AND ($6::boolean IS NOT TRUE OR (t.abnormal_reason IS NOT NULL AND ($7::boolean IS NOT TRUE OR t.status NOT IN ('completed', 'cancelled'))))
+AND ($8::bigint[] IS NULL OR o.warehouse_id = ANY($8))
+AND ($9::bigint IS NULL OR c.salesperson_id = $9)
+AND ($10::timestamptz IS NULL OR o.placed_at >= $10)
 "#;
 
 fn task_record(row: &sqlx::postgres::PgRow) -> Result<DeliveryTaskRecord, AppError> {

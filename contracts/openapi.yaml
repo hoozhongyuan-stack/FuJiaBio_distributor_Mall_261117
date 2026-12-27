@@ -1529,7 +1529,7 @@ paths:
           schema: { type: boolean }
         - name: abnormal_only
           in: query
-          description: 仅异常任务（`abnormal_reason` 非空且未终态 `completed`/`cancelled`；签收/退仓后不再列出）
+          description: 仅异常任务（`abnormal_reason` 非空；保持既有口径，不排除已签收/已取消历史任务）
           schema: { type: boolean }
         - $ref: '#/components/parameters/PageNo'
         - $ref: '#/components/parameters/PageSize'
@@ -2362,8 +2362,8 @@ paths:
       summary: 抢单大厅 / 我的配送（服务端分页）
       description: |
         `scope=pool` 仅返回 `pending_grab`（传其他 `status` 视为空页）；`scope=mine` 仅本人任务。
-        `abnormal_only=true` 仅返回异常任务（`abnormal_reason` 非空且未终态 `completed`/`cancelled`；
-        与后台 `/admin/delivery-tasks` 同口径，签收/退仓后不再永久留在异常 Tab）。
+        `abnormal_only=true` 仅返回配送员异常任务（`abnormal_reason` 非空且非终态 `completed`/`cancelled`；
+        签收/退仓后不再永久留在异常 Tab）；后台 `/admin/delivery-tasks` 保持既有口径（仅 `abnormal_reason` 非空）。
         服务端分页沿用项目风格 `page` / `page_size`，响应 `{items, meta:{page,page_size,total}}`
         （与 `/admin/delivery-tasks` 一致）；`page` 最小 1，`page_size` 默认 20、上限 100。
         **字段级可见性（R12）**：配送员端仅下发独立收益字段 `courier_fee_cent`（任务上的可空业务规则快照，

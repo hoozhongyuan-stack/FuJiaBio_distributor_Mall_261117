@@ -3351,8 +3351,9 @@ async fn mp_b3_payment_acting_header_denied_and_customer_self() {
     assert_eq!(dual_quote["quote_id"], quote_dual);
 }
 
-/// 配送员任务列表 `abnormal_only` 与后台同口径：仅异常且未终态；
-/// 签收（completed）/ 退仓（cancelled）后不再永久留在异常 Tab。
+/// 配送员任务列表 `abnormal_only`：仅 `abnormal_reason` 非空且非 `completed`/`cancelled`；
+/// 签收/退仓后不再永久留在异常 Tab；`meta.total` 与列表一致；缺省行为不变。
+/// 后台 `/admin/delivery-tasks?abnormal_only=true` 保持既有口径（仅 `abnormal_reason` 非空，含终态）。
 #[tokio::test]
 #[ignore]
 async fn courier_abnormal_only_filter_and_terminal_cleanup() {
@@ -3403,6 +3404,40 @@ async fn courier_abnormal_only_filter_and_terminal_cleanup() {
             .filter_map(|item| item["task_no"].as_str().map(str::to_owned))
             .collect()
     };
+    let total_of = |body: &Value| -> i64 {
+        body["meta"]["total"]
+            .as_i64()
+            .unwrap_or_else(|| panic!("缺少 meta.total：{body}"))
+    };
+    let assert_total_matches_items = |body: &Value, label: &str| {
+        assert_eq!(
+            total_of(body),
+            i64::try_from(task_names(body).len()).expect("len"),
+            "{label} meta.total 必须与 items 数量一致：{body}"
+        );
+    };
+
+    // 缺省行为不变：不传 abnormal_only 返回本人全部任务（含正常任务），total 与列表一致。
+    let (status, default_mine) = get(
+        &fx.router,
+        "/api/v1/delivery-tasks?scope=mine",
+        &courier.token,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "默认我的配送失败：{default_mine}");
+    let default_names = task_names(&default_mine);
+    assert!(
+        default_names.contains(&task_sign)
+            && default_names.contains(&task_normal)
+            && default_names.contains(&task_return),
+        "缺省 scope=mine 应返回全部本人任务：{default_mine}"
+    );
+    assert_eq!(
+        total_of(&default_mine),
+        3,
+        "缺省 total 应为 3：{default_mine}"
+    );
+    assert_total_matches_items(&default_mine, "缺省 scope=mine");
 
     // 初始无异常任务。
     let (status, initial) = get(
@@ -3416,6 +3451,12 @@ async fn courier_abnormal_only_filter_and_terminal_cleanup() {
         task_names(&initial).is_empty(),
         "初始 abnormal_only 应为空：{initial}"
     );
+    assert_eq!(
+        total_of(&initial),
+        0,
+        "初始异常列表 total 应为 0：{initial}"
+    );
+    assert_total_matches_items(&initial, "初始 abnormal_only");
 
     // 异常重派：任务回到待配送并写 abnormal_reason。
     let (status, rejected) = post_with_key(
@@ -3430,7 +3471,7 @@ async fn courier_abnormal_only_filter_and_terminal_cleanup() {
     assert_eq!(rejected["task"]["status"], "pending_delivery");
     assert_eq!(rejected["task"]["abnormal_reason"], "破损");
 
-    // 配送员 abnormal_only：只返回异常任务，不混入正常任务。
+    // 配送员 abnormal_only：只返回异常任务，不混入正常任务；total 与列表一致。
     let (status, mine_abnormal) = get(
         &fx.router,
         "/api/v1/delivery-tasks?scope=mine&abnormal_only=true",
@@ -3455,8 +3496,36 @@ async fn courier_abnormal_only_filter_and_terminal_cleanup() {
         !names.contains(&task_return),
         "abnormal_only 不得包含无异常任务：{mine_abnormal}"
     );
+    assert_eq!(
+        total_of(&mine_abnormal),
+        1,
+        "异常列表 total 应为 1：{mine_abnormal}"
+    );
+    assert_total_matches_items(&mine_abnormal, "异常重派后 abnormal_only");
 
-    // 后台同口径（同一条 SQL 过滤）：仅异常任务。
+    // 缺省（不带 abnormal_only）仍返回全部本人任务，过滤不泄漏到默认列表。
+    let (status, default_after_retry) = get(
+        &fx.router,
+        "/api/v1/delivery-tasks?scope=mine",
+        &courier.token,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "缺省列表失败：{default_after_retry}"
+    );
+    let default_after_names = task_names(&default_after_retry);
+    assert!(
+        default_after_names.contains(&task_sign)
+            && default_after_names.contains(&task_normal)
+            && default_after_names.contains(&task_return),
+        "缺省列表应保持返回全部本人任务：{default_after_retry}"
+    );
+    assert_eq!(total_of(&default_after_retry), 3);
+    assert_total_matches_items(&default_after_retry, "异常重派后缺省 scope=mine");
+
+    // 后台 abnormal_only 保持既有口径：仅 abnormal_reason 非空（含后续终态任务）。
     let (status, admin_abnormal) = get(
         &fx.router,
         "/api/v1/admin/delivery-tasks?abnormal_only=true",
@@ -3467,6 +3536,7 @@ async fn courier_abnormal_only_filter_and_terminal_cleanup() {
     let admin_names = task_names(&admin_abnormal);
     assert!(admin_names.contains(&task_sign), "后台应包含异常任务");
     assert!(!admin_names.contains(&task_normal), "后台不得包含正常任务");
+    assert_total_matches_items(&admin_abnormal, "后台 abnormal_only");
 
     // 开始配送 + 签收：任务完成，abnormal_only 不再列出。
     let (status, started) = post_with_key(
@@ -3503,6 +3573,14 @@ async fn courier_abnormal_only_filter_and_terminal_cleanup() {
         !task_names(&after_sign).contains(&task_sign),
         "签收后不得永久留在异常 Tab：{after_sign}"
     );
+    assert_eq!(
+        total_of(&after_sign),
+        0,
+        "签收后异常列表 total 应为 0：{after_sign}"
+    );
+    assert_total_matches_items(&after_sign, "签收后 abnormal_only");
+
+    // 后台既有口径：已签收但 abnormal_reason 非空的终态任务仍保留在后台异常筛选结果中。
     let (status, admin_after_sign) = get(
         &fx.router,
         "/api/v1/admin/delivery-tasks?abnormal_only=true",
@@ -3515,11 +3593,12 @@ async fn courier_abnormal_only_filter_and_terminal_cleanup() {
         "后台签收后列表失败：{admin_after_sign}"
     );
     assert!(
-        !task_names(&admin_after_sign).contains(&task_sign),
-        "后台 abnormal_only 签收后也不得再列出：{admin_after_sign}"
+        task_names(&admin_after_sign).contains(&task_sign),
+        "后台 abnormal_only 保持仅 abnormal_reason 非空口径（已签收仍应列出）：{admin_after_sign}"
     );
+    assert_total_matches_items(&admin_after_sign, "后台签收后 abnormal_only");
 
-    // 退仓：任务 cancelled，abnormal_only 也不再列出（后台与配送员同口径）。
+    // 退仓：任务 cancelled，配送员 abnormal_only 不再列出；后台既有口径仍列出。
     let (status, returned) = post_with_key(
         &fx.router,
         &format!("/api/v1/delivery-tasks/{task_return}/reject"),
@@ -3543,9 +3622,10 @@ async fn courier_abnormal_only_filter_and_terminal_cleanup() {
         "后台退仓后列表失败：{admin_after_return}"
     );
     assert!(
-        !task_names(&admin_after_return).contains(&task_return),
-        "退仓后不得永久留在异常 Tab：{admin_after_return}"
+        task_names(&admin_after_return).contains(&task_return),
+        "后台 abnormal_only 保持仅 abnormal_reason 非空口径（已取消仍应列出）：{admin_after_return}"
     );
+    assert_total_matches_items(&admin_after_return, "后台退仓后 abnormal_only");
     let (status, mine_after_return) = get(
         &fx.router,
         "/api/v1/delivery-tasks?scope=mine&abnormal_only=true",
@@ -3561,4 +3641,6 @@ async fn courier_abnormal_only_filter_and_terminal_cleanup() {
         !task_names(&mine_after_return).contains(&task_return),
         "配送员退仓后不得再列出：{mine_after_return}"
     );
+    assert_eq!(total_of(&mine_after_return), 0);
+    assert_total_matches_items(&mine_after_return, "退仓后配送员 abnormal_only");
 }
