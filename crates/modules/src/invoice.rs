@@ -201,6 +201,14 @@ pub struct FileAuthRecord {
     /// 导出产物所属任务 id / 任务号（下载审计 `export.downloaded` 用）。
     pub export_job_id: Option<i64>,
     pub export_job_no: Option<String>,
+    /// 上传者（`files.created_by`）：拜访打卡照片上传者本人可下载。
+    pub created_by: Option<i64>,
+    /// 拜访打卡主体（`customer_visit_checkins.photo_file_id = files.id`）。
+    pub visit_id: Option<i64>,
+    pub visit_salesperson_id: Option<IdentityId>,
+    /// 拜访客户当前归属业务员（`salesperson_scope=self/assigned` 判定）。
+    pub visit_customer_salesperson_id: Option<IdentityId>,
+    pub visit_checked_in_at: Option<DateTime<Utc>>,
 }
 
 /// 发票仓库端口（发票相关表的唯一写出口）。

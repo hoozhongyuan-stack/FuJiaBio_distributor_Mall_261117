@@ -96,6 +96,8 @@ pub struct TaskListRequest {
     /// `pool`（待抢单）或 `mine`（本人任务）。
     pub scope: String,
     pub status: Option<String>,
+    /// 仅异常任务（`abnormal_reason` 非空且未终态），与后台同口径。
+    pub abnormal_only: bool,
     pub page: i64,
     pub page_size: i64,
 }
@@ -1072,6 +1074,7 @@ impl DeliveryTaskWorkflow {
                 }
                 DeliveryTaskFilter {
                     status: Some("pending_grab".to_owned()),
+                    abnormal_only: request.abnormal_only,
                     page,
                     page_size,
                     ..DeliveryTaskFilter::default()
@@ -1080,6 +1083,7 @@ impl DeliveryTaskWorkflow {
                 DeliveryTaskFilter {
                     status: request.status.clone(),
                     courier_id: Some(courier.courier_id),
+                    abnormal_only: request.abnormal_only,
                     page,
                     page_size,
                     ..DeliveryTaskFilter::default()

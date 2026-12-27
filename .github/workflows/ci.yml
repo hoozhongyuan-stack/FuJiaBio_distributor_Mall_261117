@@ -1318,6 +1318,18 @@ jobs:
           mkdir -p /tmp/b2b-files
           cargo test -p b2b-app -p b2b-adapters --tests -- --nocapture
 
+      # V2 走查 P1-A：拜访打卡照片 `GET /files/{id}` 下载鉴权（真库，fail-closed）：
+      # 上传者本人 200 / 其他业务员 403 / 匿名 401 / 有 sales.edit 员工 200。
+      - name: 拜访照片下载鉴权（真库）
+        if: matrix.suite == 'integration'
+        env:
+          SQLX_OFFLINE: "true"
+          B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
+          FILE_STORAGE_DIR: /tmp/b2b-files
+        run: |
+          mkdir -p /tmp/b2b-files
+          cargo test -p b2b-app --test visit_photo_auth -- --include-ignored --nocapture
+
       # 评审阻断项：M2-04/M2-05 的库写路径必须有真库断言（并发不超卖 / 缺口逐行走 details /
       # 释放流水与账实不符 / 券占用-释放-再占用与自领 422）。单列一步，避免被其他用例的跳过掩盖。
       - name: 适配器真库写路径（预留 / 券）

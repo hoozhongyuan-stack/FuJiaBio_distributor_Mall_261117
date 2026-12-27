@@ -894,7 +894,7 @@ impl InvoiceRepository for PgInvoices {
             let tx = downcast_tx(tx)?;
             let row = sqlx::query(
                 r#"
-                SELECT f.id, f.storage_key, f.mime, f.visibility,
+                SELECT f.id, f.storage_key, f.mime, f.visibility, f.created_by,
                        inv.id AS invoice_id,
                        inv.customer_id AS invoice_customer_id,
                        inv.warehouse_id AS invoice_warehouse_id,
@@ -908,7 +908,11 @@ impl InvoiceRepository for PgInvoices {
                        ao.placed_at AS after_sale_placed_at,
                        ej.created_by AS export_job_created_by,
                        ej.id AS export_job_id,
-                       ej.job_no AS export_job_no
+                       ej.job_no AS export_job_no,
+                       visit.id AS visit_id,
+                       visit.salesperson_id AS visit_salesperson_id,
+                       visit.customer_salesperson_id AS visit_customer_salesperson_id,
+                       visit.checked_in_at AS visit_checked_in_at
                   FROM files f
                   LEFT JOIN LATERAL (
                     SELECT i.id, i.customer_id, o.warehouse_id,
@@ -931,6 +935,15 @@ impl InvoiceRepository for PgInvoices {
                   LEFT JOIN orders ao ON ao.id = a.order_id
                   LEFT JOIN customers acu ON acu.id = a.customer_id
                   LEFT JOIN export_jobs ej ON ej.file_id = f.id AND ej.status = 'succeeded'
+                  LEFT JOIN LATERAL (
+                    SELECT v.id, v.salesperson_id, v.checked_in_at,
+                           cu.salesperson_id AS customer_salesperson_id
+                      FROM customer_visit_checkins v
+                      JOIN customers cu ON cu.id = v.customer_id
+                     WHERE v.photo_file_id = f.id
+                     ORDER BY v.id DESC
+                     LIMIT 1
+                  ) visit ON true
                  WHERE f.id = $1
                 "#,
             )
@@ -984,6 +997,13 @@ impl InvoiceRepository for PgInvoices {
                         .map_err(map_sqlx_error)?,
                     export_job_id: row.try_get("export_job_id").map_err(map_sqlx_error)?,
                     export_job_no: row.try_get("export_job_no").map_err(map_sqlx_error)?,
+                    created_by: row.try_get("created_by").map_err(map_sqlx_error)?,
+                    visit_id: row.try_get("visit_id").map_err(map_sqlx_error)?,
+                    visit_salesperson_id: opt_identity("visit_salesperson_id")?,
+                    visit_customer_salesperson_id: opt_identity("visit_customer_salesperson_id")?,
+                    visit_checked_in_at: row
+                        .try_get("visit_checked_in_at")
+                        .map_err(map_sqlx_error)?,
                 })
             })
             .transpose()

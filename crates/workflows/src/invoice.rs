@@ -13,13 +13,13 @@ use b2b_core::ports::UnitOfWork;
 use b2b_core::quote::quote_version_hash;
 use b2b_core::{AppError, Clock, CustomerId, FieldError, ShopTimeZone};
 use b2b_modules::{
-    AuditEntry, AuditResult, CustomerFacade, FileBasicRecord, IdempotencyOutcome, IdentityKind,
-    InvoiceApplicationRecord, InvoiceFacade, InvoiceListFilter, InvoiceRecord, NewInvoice,
-    NewInvoiceApplication, NewRedFlush, PlatformFacade, SessionView, TradeFacade,
+    AuditEntry, AuditResult, CustomerFacade, FileAuthRecord, FileBasicRecord, IdempotencyOutcome,
+    IdentityKind, InvoiceApplicationRecord, InvoiceFacade, InvoiceListFilter, InvoiceRecord,
+    NewInvoice, NewInvoiceApplication, NewRedFlush, PlatformFacade, SessionView, TradeFacade,
     invoice_application_allowed_actions, invoice_application_json, invoice_json,
     invoice_title_json,
 };
-use chrono::{DateTime, NaiveDate, Utc};
+use chrono::{DateTime, Months, NaiveDate, Utc};
 use serde_json::{Value, json};
 use tracing::warn;
 
@@ -1594,6 +1594,19 @@ impl InvoiceWorkflow {
                 {
                     return Err(AppError::Forbidden);
                 }
+            } else if record.visit_id.is_some() {
+                // 拜访打卡照片：上传者本人可下载；员工须具备 sales.edit 且命中拜访查询范围
+                // （与 `GET /sales/visits` 的 salesperson_scope + months_limit 同口径）；
+                // 其他业务员/客户 fail-closed 403。
+                let uploader = record.created_by == Some(session.session.user_id.get());
+                if !uploader {
+                    let staff_allowed = session.session.identity_kind == IdentityKind::Staff
+                        && session.group.has_permission("sales.edit")
+                        && visit_photo_scope_ok(session, &record, now);
+                    if !staff_allowed {
+                        return Err(AppError::Forbidden);
+                    }
+                }
             } else if record.visibility == "public" {
                 // M5-02：公开营销素材（未绑定单据主体、visibility='public'）——
                 // 任意已认证主体可读（仍要求登录，不匿名）；私有文件未识别主体继续 fail-closed。
@@ -1830,6 +1843,34 @@ fn ensure_invoice_staff(session: &SessionView) -> Result<(), AppError> {
         return Err(AppError::Forbidden);
     }
     Ok(())
+}
+
+/// 员工下载拜访照片的范围判定：与 `sales.rs::record_scope` 同口径
+/// （`salesperson_scope=self/assigned` 同时要求拜访业务员与客户当前归属均为本人；
+/// `all` 不限业务员；`months_limit` 按打卡时间窗口）。
+fn visit_photo_scope_ok(
+    session: &SessionView,
+    record: &FileAuthRecord,
+    now: DateTime<Utc>,
+) -> bool {
+    let data = &session.group.data;
+    if let Some(months) = data.months_limit {
+        let limit = u32::try_from(months).unwrap_or(u32::MAX);
+        let Some(earliest) = now.checked_sub_months(Months::new(limit)) else {
+            return false;
+        };
+        match record.visit_checked_in_at {
+            Some(checked_in_at) if checked_in_at >= earliest => {}
+            _ => return false,
+        }
+    }
+    match data.salesperson_scope {
+        b2b_modules::SalespersonScope::All => true,
+        b2b_modules::SalespersonScope::SelfOnly | b2b_modules::SalespersonScope::Assigned => {
+            let viewer = Some(session.session.identity_id);
+            record.visit_salesperson_id == viewer && record.visit_customer_salesperson_id == viewer
+        }
+    }
 }
 
 /// 会话是否具备任一文件下载相关权限（V2-B-08 下载鉴权的前置能力判定）。

@@ -1222,7 +1222,7 @@ for (const path of M5_05_PATHS) {
   const taskParams = new Set(
     (tasksGet?.parameters ?? []).map((item) => item?.name).filter(Boolean),
   )
-  for (const param of ['scope', 'status', 'page', 'page_size']) {
+  for (const param of ['scope', 'status', 'abnormal_only', 'page', 'page_size']) {
     check(taskParams.has(param), `契约阻塞四项 GET /delivery-tasks 缺少查询参数 ${param}`)
   }
   const tasksOkSchema = tasksGet?.responses?.['200']?.content?.['application/json']?.schema

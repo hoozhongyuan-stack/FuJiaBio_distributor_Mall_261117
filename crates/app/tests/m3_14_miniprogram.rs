@@ -387,6 +387,64 @@ impl Fixture {
         .await
         .expect("种签收明细");
     }
+
+    /// 种一个带权限组的员工会话（仅本文件异常列表测试用）。
+    async fn add_staff(&self, suffix: &str, permissions: &[&str]) -> String {
+        let group_id: i64 = sqlx::query_scalar(
+            "INSERT INTO permission_groups
+               (name, all_warehouses, warehouse_ids, salesperson_scope, customer_scope,
+                months_limit, permissions, can_view_cost)
+             VALUES ($1, true, '{}', 'all', 'all', NULL, $2, false)
+             RETURNING id",
+        )
+        .bind(format!("M14PG-{}-staff-{suffix}", self.tag))
+        .bind(
+            permissions
+                .iter()
+                .map(|item| (*item).to_owned())
+                .collect::<Vec<_>>(),
+        )
+        .fetch_one(&self.pool)
+        .await
+        .expect("种员工权限组");
+        let user_id: i64 =
+            sqlx::query_scalar("INSERT INTO users (openid) VALUES ($1) RETURNING id")
+                .bind(format!("m3_14_staff_{}_{suffix}", self.tag))
+                .fetch_one(&self.pool)
+                .await
+                .expect("种员工用户");
+        let identity_id: i64 = sqlx::query_scalar(
+            "INSERT INTO identities (user_id, kind, code) VALUES ($1, 'staff', $2) RETURNING id",
+        )
+        .bind(user_id)
+        .bind(format!("M14ST{}{suffix}", self.tag))
+        .fetch_one(&self.pool)
+        .await
+        .expect("种员工身份");
+        sqlx::query(
+            "INSERT INTO staff_credentials (identity_id, login_name, password_hash, group_id)
+             VALUES ($1, $2, 'not-used', $3)",
+        )
+        .bind(identity_id)
+        .bind(format!("m3_14_{}_{suffix}", self.tag))
+        .bind(group_id)
+        .execute(&self.pool)
+        .await
+        .expect("种员工凭据");
+        let token = format!("m3-14-{}-staff-{suffix}", self.tag);
+        sqlx::query(
+            "INSERT INTO sessions (user_id, token_hash, channel, active_identity_id,
+                                   auth_version, expires_at)
+             VALUES ($1, $2, 'pc', $3, 1, now() + interval '1 day')",
+        )
+        .bind(user_id)
+        .bind(session_token_hash(&token))
+        .bind(identity_id)
+        .execute(&self.pool)
+        .await
+        .expect("种员工会话");
+        token
+    }
 }
 
 async fn fixture(tag: &str) -> Fixture {
@@ -3291,4 +3349,216 @@ async fn mp_b3_payment_acting_header_denied_and_customer_self() {
         "双身份客户激活客户身份查自己报价应 200：{dual_quote}"
     );
     assert_eq!(dual_quote["quote_id"], quote_dual);
+}
+
+/// 配送员任务列表 `abnormal_only` 与后台同口径：仅异常且未终态；
+/// 签收（completed）/ 退仓（cancelled）后不再永久留在异常 Tab。
+#[tokio::test]
+#[ignore]
+async fn courier_abnormal_only_filter_and_terminal_cleanup() {
+    let tag = format!("14abn{}", run_suffix());
+    let fx = fixture(&tag).await;
+    let courier = &fx.courier1;
+    let staff_token = fx.add_staff("abn", &["delivery.manage"]).await;
+
+    let order_sign = fx.seed_order("abs1", "delivering", "online", 48_000).await;
+    let (task_sign, _) = fx
+        .seed_task(
+            order_sign.order_id,
+            "abs1",
+            "delivering",
+            courier.courier_id,
+            None,
+            3_000,
+        )
+        .await;
+    let order_normal = fx.seed_order("abs2", "delivering", "online", 48_000).await;
+    let (task_normal, _) = fx
+        .seed_task(
+            order_normal.order_id,
+            "abs2",
+            "delivering",
+            courier.courier_id,
+            None,
+            3_000,
+        )
+        .await;
+    let order_return = fx.seed_order("abs3", "delivering", "online", 48_000).await;
+    let (task_return, _) = fx
+        .seed_task(
+            order_return.order_id,
+            "abs3",
+            "delivering",
+            courier.courier_id,
+            None,
+            3_000,
+        )
+        .await;
+
+    let task_names = |body: &Value| -> Vec<String> {
+        body["items"]
+            .as_array()
+            .expect("items 数组")
+            .iter()
+            .filter_map(|item| item["task_no"].as_str().map(str::to_owned))
+            .collect()
+    };
+
+    // 初始无异常任务。
+    let (status, initial) = get(
+        &fx.router,
+        "/api/v1/delivery-tasks?scope=mine&abnormal_only=true",
+        &courier.token,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "异常列表查询失败：{initial}");
+    assert!(
+        task_names(&initial).is_empty(),
+        "初始 abnormal_only 应为空：{initial}"
+    );
+
+    // 异常重派：任务回到待配送并写 abnormal_reason。
+    let (status, rejected) = post_with_key(
+        &fx.router,
+        &format!("/api/v1/delivery-tasks/{task_sign}/reject"),
+        &courier.token,
+        &format!("abn-retry-{tag}"),
+        json!({"reason": "破损", "action": "retry"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "异常重派失败：{rejected}");
+    assert_eq!(rejected["task"]["status"], "pending_delivery");
+    assert_eq!(rejected["task"]["abnormal_reason"], "破损");
+
+    // 配送员 abnormal_only：只返回异常任务，不混入正常任务。
+    let (status, mine_abnormal) = get(
+        &fx.router,
+        "/api/v1/delivery-tasks?scope=mine&abnormal_only=true",
+        &courier.token,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "配送员异常列表失败：{mine_abnormal}"
+    );
+    let names = task_names(&mine_abnormal);
+    assert!(
+        names.contains(&task_sign),
+        "应包含异常任务：{mine_abnormal}"
+    );
+    assert!(
+        !names.contains(&task_normal),
+        "abnormal_only 不得包含正常任务：{mine_abnormal}"
+    );
+    assert!(
+        !names.contains(&task_return),
+        "abnormal_only 不得包含无异常任务：{mine_abnormal}"
+    );
+
+    // 后台同口径（同一条 SQL 过滤）：仅异常任务。
+    let (status, admin_abnormal) = get(
+        &fx.router,
+        "/api/v1/admin/delivery-tasks?abnormal_only=true",
+        &staff_token,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "后台异常列表失败：{admin_abnormal}");
+    let admin_names = task_names(&admin_abnormal);
+    assert!(admin_names.contains(&task_sign), "后台应包含异常任务");
+    assert!(!admin_names.contains(&task_normal), "后台不得包含正常任务");
+
+    // 开始配送 + 签收：任务完成，abnormal_only 不再列出。
+    let (status, started) = post_with_key(
+        &fx.router,
+        &format!("/api/v1/delivery-tasks/{task_sign}/start"),
+        &courier.token,
+        &format!("abn-start-{tag}"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "开始配送失败：{started}");
+    let (status, signed) = post_with_key(
+        &fx.router,
+        &format!("/api/v1/delivery-tasks/{task_sign}/sign"),
+        &courier.token,
+        &format!("abn-sign-{tag}"),
+        json!({
+            "signer_name": "丁老板",
+            "items": [{"order_item_id": order_sign.order_item_id, "qty_received": 10}],
+            "actual_collected_cent": 0,
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "签收失败：{signed}");
+    assert_eq!(signed["order_status"], "completed");
+    let (status, after_sign) = get(
+        &fx.router,
+        "/api/v1/delivery-tasks?scope=mine&abnormal_only=true",
+        &courier.token,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "签收后异常列表失败：{after_sign}");
+    assert!(
+        !task_names(&after_sign).contains(&task_sign),
+        "签收后不得永久留在异常 Tab：{after_sign}"
+    );
+    let (status, admin_after_sign) = get(
+        &fx.router,
+        "/api/v1/admin/delivery-tasks?abnormal_only=true",
+        &staff_token,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "后台签收后列表失败：{admin_after_sign}"
+    );
+    assert!(
+        !task_names(&admin_after_sign).contains(&task_sign),
+        "后台 abnormal_only 签收后也不得再列出：{admin_after_sign}"
+    );
+
+    // 退仓：任务 cancelled，abnormal_only 也不再列出（后台与配送员同口径）。
+    let (status, returned) = post_with_key(
+        &fx.router,
+        &format!("/api/v1/delivery-tasks/{task_return}/reject"),
+        &courier.token,
+        &format!("abn-return-{tag}"),
+        json!({"reason": "客户拒收", "action": "return"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "整单退仓失败：{returned}");
+    assert_eq!(returned["task"]["status"], "cancelled");
+    assert_eq!(returned["task"]["abnormal_reason"], "客户拒收");
+    let (status, admin_after_return) = get(
+        &fx.router,
+        "/api/v1/admin/delivery-tasks?abnormal_only=true",
+        &staff_token,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "后台退仓后列表失败：{admin_after_return}"
+    );
+    assert!(
+        !task_names(&admin_after_return).contains(&task_return),
+        "退仓后不得永久留在异常 Tab：{admin_after_return}"
+    );
+    let (status, mine_after_return) = get(
+        &fx.router,
+        "/api/v1/delivery-tasks?scope=mine&abnormal_only=true",
+        &courier.token,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "配送员退仓后列表失败：{mine_after_return}"
+    );
+    assert!(
+        !task_names(&mine_after_return).contains(&task_return),
+        "配送员退仓后不得再列出：{mine_after_return}"
+    );
 }
