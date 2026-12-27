@@ -1187,7 +1187,7 @@ test('跟进记录：客户切换/历史、空内容与超长校验、保存成�
   resetWx()
   const created = []
   const historyQueries = []
-  const { page } = loadPage('packages/salesman/pages/follow-up/index.ts', {
+  const { page, sessionStub } = loadPage('packages/salesman/pages/follow-up/index.ts', {
     fetchCustomerDetail: async (customerId) =>
       makeCustomerDetail({
         customer_id: customerId,
@@ -1212,12 +1212,10 @@ test('跟进记录：客户切换/历史、空内容与超长校验、保存成�
   assert.equal(page.data.selectedCustomerId, 5)
   assert.equal(page.data.history[0].content, '客户确认下周补货 20 箱')
 
-  wxState.storage.set('b2b_customer_picker_selection', {
-    customer_id: 6,
-    company_name: '乙超市',
-    contact_name: '李四',
-    phone: '13900139000',
+  const pickerHelper = loadTsModule(path.join(ROOT, 'utils/customer.ts'), {
+    'utils/session': sessionStub,
   })
+  pickerHelper.writeCustomerPickerSelection(6, 'follow-up')
   page.onShow()
   await flush()
   assert.equal(page.data.selectedCustomerId, 6)

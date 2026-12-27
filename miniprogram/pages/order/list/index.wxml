@@ -68,17 +68,17 @@
   <view class="empty" wx:elif="{{errorKind === 'forbidden'}}">
     <image class="empty__icon" src="/assets/empty/empty-permission@3x.png" mode="aspectFit" />
     <view class="empty__title">当前账号不能查看订单</view>
-    <view class="empty__desc">该账号没有查看订单的权限，可返回上一页或切换账号后重试</view>
-    <view class="empty__action" bindtap="goBack">返回上一页</view>
+    <view class="empty__desc">该账号没有查看订单的权限，可返回或切换账号后重试</view>
+    <view class="empty__action" bindtap="goBack">{{backLabel}}</view>
     <view class="empty__link" wx:if="{{requestId}}" bindtap="copyRequestId">复制 request_id：{{requestId}}</view>
   </view>
 
-  <!-- 404：订单列表不存在/不可用 -->
+  <!-- 404：订单列表不存在或暂不可用 -->
   <view class="empty" wx:elif="{{errorKind === 'notFound'}}">
     <image class="empty__icon" src="/assets/empty/empty-error@3x.png" mode="aspectFit" />
-    <view class="empty__title">订单列表暂不可用</view>
-    <view class="empty__desc">当前账号下没有可查看的订单，可返回上一页后重试</view>
-    <view class="empty__action" bindtap="goBack">返回上一页</view>
+    <view class="empty__title">订单列表不存在或暂不可用</view>
+    <view class="empty__desc">未找到可查看的订单列表（可能已失效或暂不可用），请返回后重试</view>
+    <view class="empty__action" bindtap="goBack">{{backLabel}}</view>
     <view class="empty__link" wx:if="{{requestId}}" bindtap="copyRequestId">复制 request_id：{{requestId}}</view>
   </view>
 

@@ -88,7 +88,7 @@
   <block wx:else>
     <view class="acting" wx:if="{{actingCompany}}">
       <view class="acting-text">代客下单：{{actingCompany}}</view>
-      <view class="acting-end" bindtap="onEndActing">结束代客</view>
+      <view class="acting-end {{submitting ? 'acting-end--disabled' : ''}}" bindtap="onEndActing">结束代客</view>
     </view>
 
     <view class="card">

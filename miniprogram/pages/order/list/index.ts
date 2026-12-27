@@ -54,6 +54,7 @@ type ListData = {
   loading: boolean
   errorMessage: string
   errorKind: string
+  backLabel: string
   requestId: string
   emptyText: string
   filteredEmpty: boolean
@@ -120,6 +121,7 @@ Page({
     loading: false,
     errorMessage: '',
     errorKind: '',
+    backLabel: '返回',
     requestId: '',
     emptyText: '还没有订单',
     filteredEmpty: false,
@@ -309,10 +311,12 @@ Page({
             ? 'notFound'
             : 'failed'
       const message = errorKind === 'failed' ? view.message : ''
+      const backLabel = this.resolveBackLabel()
       if (showSkeleton) {
         this.setData({
           errorMessage: message,
           errorKind,
+          backLabel,
           requestId: view.request_id,
           items: [],
           finished: false,
@@ -323,6 +327,7 @@ Page({
           loading: false,
           errorMessage: message,
           errorKind,
+          backLabel,
           requestId: view.request_id,
         })
       }
@@ -348,8 +353,18 @@ Page({
     wx.switchTab({ url: '/pages/index/index' })
   },
 
-  /** 403/404 专用态返回：优先回上一页，无页面栈时兜底回首页。 */
+  resolveBackLabel(): string {
+    const pages =
+      typeof getCurrentPages === 'function' ? getCurrentPages() : []
+    return pages.length > 1 ? '返回上一页' : '回到首页'
+  },
+
+  /** 403/404 专用态返回：有页面栈回上一页，无栈兜底回首页（与按钮文案一致）。 */
   goBack() {
+    if (this.resolveBackLabel() === '回到首页') {
+      wx.reLaunch({ url: '/pages/index/index' })
+      return
+    }
     wx.navigateBack({
       delta: 1,
       fail: () => {

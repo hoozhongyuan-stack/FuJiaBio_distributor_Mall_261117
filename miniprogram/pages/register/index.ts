@@ -551,7 +551,10 @@ Page({
         onlyInviteError =
           inviteError !== '' && Object.keys(map).every((field) => field === 'invite_token')
       }
-      if (inviteError !== '') next.inviteError = inviteError
+      if (inviteError !== '') {
+        next.inviteError = inviteError
+        next.inviteConfirmed = false
+      }
       const view = describeError(error)
       next.errorMessage = onlyInviteError ? '' : view.message
       next.requestId = view.request_id

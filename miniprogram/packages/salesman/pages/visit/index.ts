@@ -17,8 +17,8 @@ import {
 } from '../../../../utils/api'
 import { detectImageMime, isUploadSizeAllowed } from '../../../../utils/aftersale'
 import {
-  CustomerPickerSelection,
   fieldLabel,
+  isSafePositiveInt,
   takeCustomerPickerSelection,
 } from '../../../../utils/customer'
 import { DatasetEvent } from '../../../../utils/events'
@@ -147,17 +147,18 @@ Page({
     this.setData({ reduceMotion: getReduceMotion() })
     const raw = query === undefined ? '' : query.customer_id ?? ''
     const preferred = Number(raw)
-    void this.load(preferred > 0 ? preferred : 0)
+    void this.load(isSafePositiveInt(preferred) ? preferred : 0)
   },
 
   onShow() {
     this.setData({ reduceMotion: getReduceMotion() })
-    if (this.data.loading) return
-    const selection = takeCustomerPickerSelection()
+    // 先消费选择结果再处理 loading 守卫：避免水合未完成返回时选择滞留到下一次 onShow。
+    const selection = takeCustomerPickerSelection('visit')
     if (selection !== null) {
-      this.applySelection(selection)
-      void Promise.all([this.loadCustomerAddress(selection.customer_id), this.loadHistory()])
+      void this.load(selection.customer_id)
+      return
     }
+    if (this.data.loading) return
   },
 
   onPullDownRefresh() {
@@ -168,32 +169,11 @@ Page({
     void this.load(preferred).then(() => wx.stopPullDownRefresh())
   },
 
-  applySelection(selection: CustomerPickerSelection) {
-    this.setData({
-      loading: false,
-      preferredCustomerId: selection.customer_id,
-      selectedCustomerId: selection.customer_id,
-      selectedLabel: selection.company_name,
-      selectedContact: `${selection.contact_name} · ${selection.phone}`,
-      selectedAddress: '',
-      customerError: '',
-      loadError: '',
-      errorKind: '',
-      requestId: '',
-      forbidden: false,
-      errorMessage: '',
-      fieldErrors: [],
-      history: [],
-      historyLoaded: false,
-      historyError: '',
-      historyRequestId: '',
-    })
-  },
-
   async load(preferredCustomerId: number) {
+    const targetId = isSafePositiveInt(preferredCustomerId) ? preferredCustomerId : 0
     this.setData({
       loading: true,
-      preferredCustomerId: preferredCustomerId > 0 ? preferredCustomerId : 0,
+      preferredCustomerId: targetId,
       selectedCustomerId: 0,
       selectedLabel: '',
       selectedContact: '',
@@ -206,17 +186,19 @@ Page({
       errorMessage: '',
       fieldErrors: [],
       history: [],
+      historyLoading: false,
       historyLoaded: false,
       historyError: '',
       historyRequestId: '',
     })
-    if (preferredCustomerId <= 0) {
+    if (targetId === 0) {
       this.setData({ loading: false })
       return
     }
+    const requestedId = targetId
     try {
-      const detail = await fetchCustomerDetail(preferredCustomerId)
-      if (this.data.preferredCustomerId !== preferredCustomerId) return
+      const detail = await fetchCustomerDetail(requestedId)
+      if (this.data.preferredCustomerId !== requestedId) return
       const address = addressTextOf(detail)
       this.setData({
         loading: false,
@@ -230,7 +212,7 @@ Page({
       })
       await this.loadHistory()
     } catch (error) {
-      if (this.data.preferredCustomerId !== preferredCustomerId) return
+      if (this.data.preferredCustomerId !== requestedId) return
       if (isApiError(error) && error.status === 403) {
         this.setData({ forbidden: true, loading: false })
         return
@@ -258,20 +240,8 @@ Page({
 
   goCustomerPicker() {
     wx.navigateTo({
-      url: `/packages/salesman/pages/customer-picker/index?selected_id=${this.data.selectedCustomerId}`,
+      url: `/packages/salesman/pages/customer-picker/index?selected_id=${this.data.selectedCustomerId}&source=visit`,
     })
-  },
-
-  async loadCustomerAddress(customerId: number) {
-    try {
-      const detail = await fetchCustomerDetail(customerId)
-      if (customerId !== this.data.selectedCustomerId) return
-      const address = addressTextOf(detail)
-      this.setData({ selectedAddress: address === '' ? '未维护客户地址' : address })
-    } catch {
-      if (customerId !== this.data.selectedCustomerId) return
-      this.setData({ selectedAddress: '未维护客户地址' })
-    }
   },
 
   async loadHistory() {

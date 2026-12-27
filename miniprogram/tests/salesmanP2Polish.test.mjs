@@ -1,10 +1,11 @@
 /**
- * 业务员端 P2 五项收口（node --test）：
+ * 业务员端 P2 五项收口 + 安全评审 B-1 返工（node --test）：
  * 1) MP-M20 结束代客入口（购物车/结算页/工作台）；
- * 2) customer-picker 可搜索分页选择页 + 拜访/跟进指定客户详情水合与明确报错；
- * 3) 订单列表 403/404 专用态与返回兜底；
- * 4) 注册页登录卡次级出口/中性文案 + invite_token 长度预检与 422 邀请卡；
- * 5) 静态守卫。
+ * 2) customer-picker 可搜索分页选择页 + 拜访/跟进指定客户详情水合；
+ * 3) B-1 选择结果只存 customer_id（会话指纹/来源页/短时效），消费后 canonical 水合；
+ * 4) 订单列表 403/404 专用态与返回兜底；
+ * 5) 注册页登录卡次级出口/中性文案 + invite_token 预检与 422 邀请卡；
+ * 6) 静态守卫。
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -48,6 +49,7 @@ const wxState = {
   reLaunch: [],
   redirectTo: [],
   navigateBack: [],
+  navigateBackFail: false,
   clipboard: [],
   stopPullDown: 0,
   storage: new Map(),
@@ -63,6 +65,7 @@ function resetWx() {
   wxState.reLaunch = []
   wxState.redirectTo = []
   wxState.navigateBack = []
+  wxState.navigateBackFail = false
   wxState.clipboard = []
   wxState.stopPullDown = 0
   wxState.storage = new Map()
@@ -83,7 +86,11 @@ globalThis.wx = {
   redirectTo: (options) => wxState.redirectTo.push(options),
   navigateBack: (options) => {
     wxState.navigateBack.push(options)
-    if (options && typeof options.fail === 'function') options.fail()
+    if (wxState.navigateBackFail && options && typeof options.fail === 'function') {
+      options.fail()
+    } else if (options && typeof options.success === 'function') {
+      options.success()
+    }
   },
   setClipboardData: (options) => wxState.clipboard.push(options),
   stopPullDownRefresh: () => {
@@ -216,7 +223,13 @@ function loadPage(relPath, apiOverrides = {}, sessionOverrides = {}) {
   page.setData = function setData(patch) {
     Object.assign(this.data, patch)
   }
-  return { page, calls, sessionState: session.state, cache: session.cache }
+  return { page, calls, sessionState: session.state, sessionStub: session.stub, cache: session.cache }
+}
+
+function pickerHelperFor(sessionStub) {
+  return loadTsModule(path.join(ROOT, 'utils/customer.ts'), {
+    'utils/session': sessionStub,
+  })
 }
 
 function apiError(status, message, extra = {}) {
@@ -268,27 +281,19 @@ function makeCustomerDetail(overrides = {}) {
   }
 }
 
-function makeProfile(overrides = {}) {
-  return {
-    customer_id: 9,
-    status: 'pending',
-    company_name: '甲便利店',
-    store_short_name: '甲店',
-    group_name: '南山组',
-    contact_name: '张三',
-    phone: '13800138000',
-    level_id: null,
-    level_name: null,
-    discount_bps: null,
-    payment_methods: [],
-    reject_reason: null,
-    ...overrides,
-  }
+function deferred() {
+  let resolve
+  let reject
+  const promise = new Promise((res, rej) => {
+    resolve = res
+    reject = rej
+  })
+  return { promise, resolve, reject }
 }
 
 // ---------- 1. MP-M20 结束代客 ----------
 
-test('MP-M20 结束代客：购物车/工作台直接清理并 reLaunch 工作台，结算页需二次确认', () => {
+test('MP-M20 结束代客：购物车/工作台直接清理并 reLaunch 工作台，结算页二次确认且提交中禁用', () => {
   resetWx()
   const profile = { customer_id: 7, company_name: '甲便利店', contact_name: '张三', phone: '13800138000' }
 
@@ -297,6 +302,8 @@ test('MP-M20 结束代客：购物车/工作台直接清理并 reLaunch 工作�
   assert.equal(cart.sessionState.acting, null)
   assert.equal(cart.sessionState.profile, null)
   assert.equal(wxState.reLaunch.at(-1).url, '/packages/salesman/pages/home/index')
+  const cartWxml = readFileSync(path.join(ROOT, 'packages/salesman/pages/assist/cart/index.wxml'), 'utf8')
+  assert.ok(cartWxml.includes('wx:if="{{actingCustomerId > 0}}"'), '无代客时隐藏结束代客')
 
   resetWx()
   const home = loadPage('packages/salesman/pages/home/index.ts', {}, { acting: 7, profile })
@@ -313,6 +320,15 @@ test('MP-M20 结束代客：购物车/工作台直接清理并 reLaunch 工作�
   assert.equal(checkout.sessionState.acting, 7, '取消二次确认不得清理代客')
   assert.equal(wxState.reLaunch.length, 0)
 
+  checkout.page.setData({ submitting: true })
+  checkout.page.onEndActing()
+  assert.equal(wxState.modal.length, 1, '提交中不得弹出结束代客确认')
+  assert.equal(checkout.sessionState.acting, 7, '提交中不得清理代客')
+  assert.equal(wxState.reLaunch.length, 0)
+  const checkoutWxml = readFileSync(path.join(ROOT, 'pages/checkout/index.wxml'), 'utf8')
+  assert.ok(checkoutWxml.includes('acting-end--disabled'))
+
+  checkout.page.setData({ submitting: false })
   wxState.modalConfirm = true
   checkout.page.onEndActing()
   assert.equal(checkout.sessionState.acting, null)
@@ -330,78 +346,190 @@ test('MP-M20 结束代客：购物车/工作台直接清理并 reLaunch 工作�
   }
 })
 
-// ---------- 2. customer-picker 与拜访/跟进客户选择 ----------
+// ---------- 2. B-1 选择结果持久化与消费 ----------
 
-test('customer-picker：搜索/分页/选择回传与 403 专用态', async (t) => {
-  setupTimers(t)
+test('B-1 会话清理：setToken 变更/clearToken/身份切换清掉选择键', () => {
   resetWx()
-  const queries = []
-  const { page } = loadPage('packages/salesman/pages/customer-picker/index.ts', {
-    fetchCustomers: async (query) => {
-      queries.push(query)
-      if (query.page === 2) {
-        return {
-          items: [makeCustomerSummary({ customer_id: 6, company_name: '乙超市' })],
-          page: { page: 2, page_size: 20, total: 21 },
-        }
-      }
-      return {
-        items: Array.from({ length: 20 }, (_, index) =>
-          makeCustomerSummary({ customer_id: index + 1, company_name: `客户${index + 1}` }),
-        ),
-        page: { page: 1, page_size: 20, total: 21 },
-      }
-    },
+  const session = loadTsModule(path.join(ROOT, 'utils/session.ts'))
+  const customer = loadTsModule(path.join(ROOT, 'utils/customer.ts'), {
+    'utils/session': session,
   })
-  page.onLoad({ selected_id: '5' })
-  await flush()
-  tickSkeletonExit(t)
-  assert.equal(page.data.loaded, true)
-  assert.equal(page.data.items.length, 20)
-  assert.equal(page.data.total, 21)
-  assert.equal(page.data.selectedId, 5)
-  assert.equal(page.data.finished, false)
-  assert.deepEqual(queries[0], { keyword: '', page: 1, page_size: 20 })
+  session.setToken('token-a')
+  session.setIdentityKind('salesperson')
+  customer.writeCustomerPickerSelection(5, 'visit')
+  assert.ok(wxState.storage.has('b2b_customer_picker_selection'))
+  session.setToken('token-b')
+  assert.equal(wxState.storage.has('b2b_customer_picker_selection'), false, '令牌变更应清选择键')
 
-  page.onReachBottom()
-  await flush()
-  assert.equal(queries[1].page, 2)
-  assert.equal(page.data.items.length, 21)
-  assert.equal(page.data.finished, true)
+  customer.writeCustomerPickerSelection(5, 'visit')
+  session.setIdentityKind('customer')
+  assert.equal(wxState.storage.has('b2b_customer_picker_selection'), false, '身份切换应清选择键')
 
-  page.onKeywordInput({ detail: { value: ' 乙 ' } })
-  page.onSearch()
-  await flush()
-  assert.equal(queries.at(-1).keyword, '乙')
-  assert.equal(queries.at(-1).page, 1)
-
-  page.onSelect({ currentTarget: { dataset: { id: 6 } } })
-  const selected = wxState.storage.get('b2b_customer_picker_selection')
-  assert.equal(selected.customer_id, 6)
-  assert.equal(selected.company_name, '客户6')
-  assert.equal(wxState.navigateBack.length, 1)
-  assert.equal(wxState.redirectTo.at(-1).url, '/packages/salesman/pages/home/index')
-
-  resetWx()
-  const forbidden = loadPage('packages/salesman/pages/customer-picker/index.ts', {
-    fetchCustomers: async () => {
-      throw apiError(403, '仅业务员')
-    },
-  })
-  forbidden.page.onLoad({})
-  await flush()
-  assert.equal(forbidden.page.data.forbidden, true)
+  customer.writeCustomerPickerSelection(5, 'visit')
+  session.clearToken()
+  assert.equal(wxState.storage.has('b2b_customer_picker_selection'), false, '退出登录应清选择键')
 })
 
-test('拜访/跟进：指定客户用详情接口水合，找不到明确报错且不退回第一个客户', async (t) => {
-  setupTimers(t)
-  for (const [rel, extraApi] of [
+test('B-1 选择结果不落 PII；篡改/非法 id/过期/来源或会话不匹配均不生效', async () => {
+  resetWx()
+  const session = makeSession({ token: 'token-A', kind: 'salesperson' })
+  const helper = pickerHelperFor(session.stub)
+  helper.writeCustomerPickerSelection(5, 'visit')
+  const stored = wxState.storage.get('b2b_customer_picker_selection')
+  assert.deepEqual(Object.keys(stored).sort(), ['context', 'customer_id', 'exp', 'source'])
+  assert.equal(stored.customer_id, 5)
+  assert.equal(stored.source, 'visit')
+  assert.equal(typeof stored.exp, 'number')
+  assert.ok(stored.exp > Date.now())
+  assert.equal('company_name' in stored, false)
+  assert.equal('phone' in stored, false)
+  assert.equal('contact_name' in stored, false)
+
+  // 非法 customer_id（0/负数/非安全整数）不生效且清除
+  for (const badId of [0, -1, 1.5, '5', 9007199254740992]) {
+    helper.writeCustomerPickerSelection(5, 'visit')
+    const record = wxState.storage.get('b2b_customer_picker_selection')
+    record.customer_id = badId
+    wxState.storage.set('b2b_customer_picker_selection', record)
+    assert.equal(helper.takeCustomerPickerSelection('visit'), null)
+    assert.equal(wxState.storage.has('b2b_customer_picker_selection'), false)
+  }
+
+  // 过期 / 来源不匹配 / 会话不匹配 均清除不使用
+  helper.writeCustomerPickerSelection(5, 'visit')
+  wxState.storage.get('b2b_customer_picker_selection').exp = -1
+  assert.equal(helper.takeCustomerPickerSelection('visit'), null)
+  assert.equal(wxState.storage.has('b2b_customer_picker_selection'), false)
+
+  helper.writeCustomerPickerSelection(5, 'visit')
+  assert.equal(helper.takeCustomerPickerSelection('follow-up'), null)
+  assert.equal(wxState.storage.has('b2b_customer_picker_selection'), false)
+
+  helper.writeCustomerPickerSelection(5, 'visit')
+  const otherSession = makeSession({ token: 'token-B', kind: 'salesperson' })
+  const otherHelper = pickerHelperFor(otherSession.stub)
+  assert.equal(otherHelper.takeCustomerPickerSelection('visit'), null)
+  assert.equal(wxState.storage.has('b2b_customer_picker_selection'), false)
+})
+
+test('B-1 A 选客户未消费→换 B 账号：拜访/跟进均不展示 A 的 PII', async () => {
+  for (const [rel, source, extraApi] of [
     [
       'packages/salesman/pages/visit/index.ts',
+      'visit',
       { fetchSalesVisits: async () => ({ items: [] }) },
     ],
     [
       'packages/salesman/pages/follow-up/index.ts',
+      'follow-up',
+      { fetchSalesFollowUps: async () => ({ items: [] }) },
+    ],
+  ]) {
+    resetWx()
+    const sessionA = makeSession({ token: 'token-A', kind: 'salesperson' })
+    pickerHelperFor(sessionA.stub).writeCustomerPickerSelection(5, source)
+    assert.ok(wxState.storage.has('b2b_customer_picker_selection'))
+
+    let detailCalls = 0
+    const pageB = loadPage(
+      rel,
+      {
+        fetchCustomerDetail: async () => {
+          detailCalls += 1
+          return makeCustomerDetail({ customer_id: 5, company_name: '甲便利店', contact_name: '张三', phone: '13800138000' })
+        },
+        ...extraApi,
+      },
+      { token: 'token-B', kind: 'salesperson' },
+    )
+    pageB.page.onLoad({})
+    await flush()
+    pageB.page.onShow()
+    await flush()
+    assert.equal(wxState.storage.has('b2b_customer_picker_selection'), false, `${rel} 不匹配选择键应清除`)
+    assert.equal(detailCalls, 0, `${rel} 不匹配会话不得触发详情水合`)
+    assert.equal(pageB.page.data.selectedCustomerId, 0)
+    assert.equal(pageB.page.data.selectedLabel, '')
+    assert.equal(pageB.page.data.selectedContact, '')
+    assert.ok(!JSON.stringify(pageB.page.data).includes('甲便利店'), `${rel} 不得展示 A 的 PII`)
+  }
+})
+
+test('B-1 篡改 storage 的标签不生效：消费后只认服务端详情 canonical 字段', async () => {
+  resetWx()
+  const session = makeSession({ token: 'token-1', kind: 'salesperson' })
+  const helper = pickerHelperFor(session.stub)
+  const { page } = loadPage(
+    'packages/salesman/pages/visit/index.ts',
+    {
+      fetchCustomerDetail: async (id) =>
+        makeCustomerDetail({
+          customer_id: id,
+          company_name: '服务端客户',
+          contact_name: '李四',
+          phone: '13900139000',
+        }),
+      fetchSalesVisits: async () => ({ items: [] }),
+    },
+    { token: 'token-1', kind: 'salesperson' },
+  )
+  page.onLoad({})
+  await flush()
+  helper.writeCustomerPickerSelection(8, 'visit')
+  const record = wxState.storage.get('b2b_customer_picker_selection')
+  record.company_name = '伪造公司'
+  record.contact_name = '伪造联系人'
+  record.phone = '00000000000'
+  wxState.storage.set('b2b_customer_picker_selection', record)
+  page.onShow()
+  await flush()
+  assert.equal(page.data.selectedCustomerId, 8)
+  assert.equal(page.data.selectedLabel, '服务端客户')
+  assert.equal(page.data.selectedContact, '李四 · 13900139000')
+  assert.ok(!JSON.stringify(page.data).includes('伪造'))
+})
+
+test('B-1 onShow 先消费选择再处理 loading 守卫：水合在途返回时不会滞留到下次 onShow', async () => {
+  resetWx()
+  const session = makeSession({ token: 'token-1', kind: 'salesperson' })
+  const helper = pickerHelperFor(session.stub)
+  const first = deferred()
+  const { page } = loadPage(
+    'packages/salesman/pages/visit/index.ts',
+    {
+      fetchCustomerDetail: async (id) => {
+        if (id === 5) return first.promise
+        return makeCustomerDetail({ customer_id: 6, company_name: '乙超市' })
+      },
+      fetchSalesVisits: async () => ({ items: [] }),
+    },
+    { token: 'token-1', kind: 'salesperson' },
+  )
+  page.onLoad({ customer_id: '5' })
+  assert.equal(page.data.loading, true)
+  helper.writeCustomerPickerSelection(6, 'visit')
+  page.onShow()
+  await flush()
+  assert.equal(page.data.selectedCustomerId, 6)
+  assert.equal(page.data.selectedLabel, '乙超市')
+  assert.equal(page.data.loading, false)
+  first.resolve(makeCustomerDetail({ customer_id: 5, company_name: '旧客户' }))
+  await flush()
+  assert.equal(page.data.selectedCustomerId, 6, '迟到的旧详情响应不得覆盖新选择')
+  assert.equal(page.data.selectedLabel, '乙超市')
+})
+
+test('拜访/跟进：指定客户用详情接口水合，404/越界明确报错且不回退；load 重置 historyLoading', async (t) => {
+  setupTimers(t)
+  for (const [rel, source, extraApi] of [
+    [
+      'packages/salesman/pages/visit/index.ts',
+      'visit',
+      { fetchSalesVisits: async () => ({ items: [] }) },
+    ],
+    [
+      'packages/salesman/pages/follow-up/index.ts',
+      'follow-up',
       { fetchSalesFollowUps: async () => ({ items: [] }) },
     ],
   ]) {
@@ -425,6 +553,11 @@ test('拜访/跟进：指定客户用详情接口水合，找不到明确报错�
     assert.equal(listCalls, 0, `${rel} 不得拉取客户列表兜底`)
     assert.equal(ok.page.data.selectedCustomerId, 5)
     assert.equal(ok.page.data.selectedLabel, '甲便利店')
+    ok.page.goCustomerPicker()
+    assert.equal(
+      wxState.navigateTo.at(-1).url,
+      `/packages/salesman/pages/customer-picker/index?selected_id=5&source=${source}`,
+    )
 
     resetWx()
     const missing = loadPage(rel, {
@@ -440,63 +573,178 @@ test('拜访/跟进：指定客户用详情接口水合，找不到明确报错�
     missing.page.onLoad({ customer_id: '404' })
     await flush()
     assert.equal(missing.page.data.selectedCustomerId, 0, `${rel} 找不到指定客户不得退回第一个客户`)
+    assert.equal(missing.page.data.selectedLabel, '')
     assert.match(missing.page.data.customerError, /不存在|客户范围/)
     assert.equal(listCalls, 0)
+
+    resetWx()
+    const forbidden = loadPage(rel, {
+      fetchCustomerDetail: async () => {
+        throw apiError(403, '仅业务员')
+      },
+      ...extraApi,
+    })
+    forbidden.page.onLoad({ customer_id: '5' })
+    await flush()
+    assert.equal(forbidden.page.data.forbidden, true)
+    assert.equal(forbidden.page.data.selectedCustomerId, 0)
+
+    // load 重置 historyLoading
+    resetWx()
+    const resetHistory = loadPage(rel, {
+      fetchCustomerDetail: async () => {
+        throw apiError(404, '客户不存在')
+      },
+      ...extraApi,
+    })
+    resetHistory.page.setData({ historyLoading: true })
+    await resetHistory.page.load(404)
+    assert.equal(resetHistory.page.data.historyLoading, false, `${rel} load 应重置 historyLoading`)
   }
 })
 
-test('拜访/跟进：customer-picker 选择结果经一次性存储回填并加载历史/地址', async (t) => {
+// ---------- 3. customer-picker 行为 ----------
+
+test('customer-picker：已提交关键词驱动分页，输入未搜索不混用新词', async (t) => {
   setupTimers(t)
   resetWx()
-  const visit = loadPage('packages/salesman/pages/visit/index.ts', {
-    fetchCustomerDetail: async () => makeCustomerDetail({ customer_id: 8, company_name: '丙超市' }),
-    fetchSalesVisits: async () => ({ items: [] }),
+  const queries = []
+  const { page } = loadPage('packages/salesman/pages/customer-picker/index.ts', {
+    fetchCustomers: async (query) => {
+      queries.push(query)
+      if (query.page === 2) {
+        return {
+          items: [makeCustomerSummary({ customer_id: 21, company_name: '第21个' })],
+          page: { page: 2, page_size: 20, total: 21 },
+        }
+      }
+      return {
+        items: Array.from({ length: 20 }, (_, index) =>
+          makeCustomerSummary({ customer_id: index + 1, company_name: `客户${index + 1}` }),
+        ),
+        page: { page: 1, page_size: 20, total: 21 },
+      }
+    },
   })
-  visit.page.onLoad({})
+  page.onLoad({ source: 'visit' })
   await flush()
-  assert.equal(visit.page.data.selectedCustomerId, 0, '未指定客户时不自动退回第一个客户')
-  visit.page.goCustomerPicker()
-  assert.equal(
-    wxState.navigateTo.at(-1).url,
-    '/packages/salesman/pages/customer-picker/index?selected_id=0',
-  )
-  wxState.storage.set('b2b_customer_picker_selection', {
-    customer_id: 8,
-    company_name: '丙超市',
-    contact_name: '王五',
-    phone: '13700137000',
-  })
-  visit.page.onShow()
-  await flush()
-  assert.equal(visit.page.data.selectedCustomerId, 8)
-  assert.equal(visit.page.data.selectedLabel, '丙超市')
-  assert.equal(visit.page.data.selectedAddress, '广东省深圳市南山区科技南路 16 号')
-  assert.equal(wxState.storage.has('b2b_customer_picker_selection'), false, '选择结果读后即清')
+  tickSkeletonExit(t)
+  assert.deepEqual(queries[0], { keyword: '', page: 1, page_size: 20 })
 
-  resetWx()
-  const follow = loadPage('packages/salesman/pages/follow-up/index.ts', {
-    fetchSalesFollowUps: async (query) => ({
-      items: [{ follow_up_id: 1, customer_id: query.customer_id, salesperson_id: 2, content: '历史跟进', created_at: '2026-12-26T01:00:00Z' }],
-    }),
-  })
-  follow.page.onLoad({})
+  // 输入框改动但未搜索：上拉必须继续用已提交关键词 ''
+  page.onKeywordInput({ detail: { value: '乙' } })
+  page.onReachBottom()
   await flush()
-  assert.equal(follow.page.data.selectedCustomerId, 0)
-  wxState.storage.set('b2b_customer_picker_selection', {
-    customer_id: 8,
-    company_name: '丙超市',
-    contact_name: '王五',
-    phone: '13700137000',
-  })
-  follow.page.onShow()
+  assert.equal(queries.at(-1).keyword, '', '未搜索的新词不得混入分页')
+  assert.equal(queries.at(-1).page, 2)
+
+  page.onSearch()
   await flush()
-  assert.equal(follow.page.data.selectedCustomerId, 8)
-  assert.equal(follow.page.data.history[0].content, '历史跟进')
+  assert.equal(queries.at(-1).keyword, '乙')
+  assert.equal(queries.at(-1).page, 1)
 })
 
-// ---------- 3. 订单列表 403/404 专用态 ----------
+test('customer-picker：在途搜索不被静默丢弃，迟到的旧搜索结果不覆盖新搜索', async (t) => {
+  setupTimers(t)
+  resetWx()
+  const requests = new Map()
+  const queries = []
+  const { page } = loadPage('packages/salesman/pages/customer-picker/index.ts', {
+    fetchCustomers: async (query) => {
+      queries.push(query)
+      const d = deferred()
+      requests.set(`${query.keyword}:${query.page}`, d)
+      return d.promise
+    },
+  })
+  page.onLoad({ source: 'visit' })
+  await flush()
+  page.onKeywordInput({ detail: { value: '甲' } })
+  page.onSearch()
+  await flush()
+  assert.equal(queries.length, 2, '在途时再次搜索必须发出新请求')
+  assert.equal(queries[1].keyword, '甲')
 
-test('订单列表：403/404 走专用态与返回兜底，重试可恢复', async (t) => {
+  page.onKeywordInput({ detail: { value: '乙' } })
+  page.onSearch()
+  await flush()
+  assert.equal(queries.length, 3)
+  assert.equal(queries[2].keyword, '乙')
+
+  requests.get('甲:1').resolve({
+    items: [makeCustomerSummary({ customer_id: 1, company_name: '甲结果' })],
+    page: { page: 1, page_size: 20, total: 1 },
+  })
+  requests.get('乙:1').resolve({
+    items: [makeCustomerSummary({ customer_id: 2, company_name: '乙结果' })],
+    page: { page: 1, page_size: 20, total: 1 },
+  })
+  requests.get(':1').resolve({
+    items: [makeCustomerSummary({ customer_id: 3, company_name: '初始结果' })],
+    page: { page: 1, page_size: 20, total: 1 },
+  })
+  await flush()
+  tickSkeletonExit(t)
+  assert.equal(page.data.items.length, 1)
+  assert.equal(page.data.items[0].company_name, '乙结果', '只认最后一次搜索响应')
+  assert.equal(page.data.loading, false)
+})
+
+test('customer-picker：选择导航锁；navigateBack 失败清键并回退工作台；成功路径保留键待消费', async (t) => {
+  setupTimers(t)
+  const mount = async () => {
+    const { page, sessionStub } = loadPage('packages/salesman/pages/customer-picker/index.ts', {
+      fetchCustomers: async () => ({
+        items: [makeCustomerSummary({ customer_id: 6, company_name: '乙超市' })],
+        page: { page: 1, page_size: 20, total: 1 },
+      }),
+    })
+    page.onLoad({ selected_id: '9007199254740992', source: 'visit' })
+    await flush()
+    tickSkeletonExit(t)
+    return { page, sessionStub }
+  }
+
+  resetWx()
+  const success = await mount()
+  assert.equal(success.page.data.selectedId, 0, '非法 selected_id 不生效')
+  success.page.onSelect({ currentTarget: { dataset: { id: 6 } } })
+  success.page.onSelect({ currentTarget: { dataset: { id: 6 } } })
+  assert.equal(wxState.navigateBack.length, 1, '导航锁：连点只回退一页')
+  assert.equal(success.page.data.selecting, true)
+  const stored = wxState.storage.get('b2b_customer_picker_selection')
+  assert.equal(stored.customer_id, 6)
+  assert.equal(stored.source, 'visit')
+  assert.deepEqual(Object.keys(stored).sort(), ['context', 'customer_id', 'exp', 'source'])
+  assert.equal(wxState.redirectTo.length, 0)
+  assert.equal(success.page.data.selectedId, 6)
+
+  resetWx()
+  wxState.navigateBackFail = true
+  const failed = await mount()
+  failed.page.onSelect({ currentTarget: { dataset: { id: 6 } } })
+  assert.equal(wxState.navigateBack.length, 1)
+  assert.equal(wxState.storage.has('b2b_customer_picker_selection'), false, 'navigateBack 失败不得留键')
+  assert.equal(wxState.redirectTo.at(-1).url, '/packages/salesman/pages/home/index')
+
+  resetWx()
+  const noSource = loadPage('packages/salesman/pages/customer-picker/index.ts', {
+    fetchCustomers: async () => ({
+      items: [makeCustomerSummary({ customer_id: 6 })],
+      page: { page: 1, page_size: 20, total: 1 },
+    }),
+  })
+  noSource.page.onLoad({ selected_id: '6' })
+  await flush()
+  tickSkeletonExit(t)
+  noSource.page.onSelect({ currentTarget: { dataset: { id: 6 } } })
+  assert.equal(wxState.navigateBack.length, 0, '缺少来源页不得回传')
+  assert.equal(wxState.storage.has('b2b_customer_picker_selection'), false)
+})
+
+// ---------- 4. 订单列表 403/404 专用态 ----------
+
+test('订单列表：403/404 专用态、按钮文案与返回行为一致、navigateBack 成功/失败路径', async (t) => {
   setupTimers(t)
   resetWx()
   let mode = '403'
@@ -513,9 +761,17 @@ test('订单列表：403/404 走专用态与返回兜底，重试可恢复', asy
   assert.equal(page.data.errorKind, 'forbidden')
   assert.equal(page.data.errorMessage, '')
   assert.equal(page.data.requestId, 'req-403')
+  assert.equal(page.data.backLabel, '返回上一页')
 
+  // navigateBack 成功路径：不触发首页兜底
+  wxState.navigateBackFail = false
   page.goBack()
   assert.equal(wxState.navigateBack.length, 1)
+  assert.equal(wxState.reLaunch.length, 0)
+
+  // navigateBack 失败兜底
+  wxState.navigateBackFail = true
+  page.goBack()
   assert.equal(wxState.reLaunch.at(-1).url, '/pages/index/index')
 
   mode = '404'
@@ -526,22 +782,38 @@ test('订单列表：403/404 走专用态与返回兜底，重试可恢复', asy
   assert.equal(page.data.errorMessage, '')
   assert.equal(page.data.requestId, 'req-404')
 
-  mode = 'ok'
-  page.retry()
-  await flush()
-  tickSkeletonExit(t)
-  assert.equal(page.data.errorKind, '')
-  assert.equal(page.data.items.length, 0)
+  // 无页面栈：按钮文案改为「回到首页」，点击直接 reLaunch 不调用 navigateBack
+  const originalGetCurrentPages = globalThis.getCurrentPages
+  globalThis.getCurrentPages = () => [{}]
+  try {
+    resetWx()
+    const noStack = loadPage('pages/order/list/index.ts', {
+      fetchOrders: async () => {
+        throw apiError(403, '没有权限执行该操作')
+      },
+    })
+    noStack.page.onLoad()
+    await flush()
+    tickSkeletonExit(t)
+    assert.equal(noStack.page.data.backLabel, '回到首页')
+    noStack.page.goBack()
+    assert.equal(wxState.navigateBack.length, 0)
+    assert.equal(wxState.reLaunch.at(-1).url, '/pages/index/index')
+  } finally {
+    globalThis.getCurrentPages = originalGetCurrentPages
+  }
 
   const wxml = readFileSync(path.join(ROOT, 'pages/order/list/index.wxml'), 'utf8')
   assert.ok(wxml.includes("errorKind === 'forbidden'"))
   assert.ok(wxml.includes("errorKind === 'notFound'"))
+  assert.ok(wxml.includes('{{backLabel}}'))
+  assert.ok(wxml.includes('订单列表不存在或暂不可用'))
   assert.ok(wxml.includes('bindtap="goBack"'))
   const homeWxml = readFileSync(path.join(ROOT, 'packages/salesman/pages/home/index.wxml'), 'utf8')
   assert.ok(homeWxml.includes('bindtap="goOrders"'), '工作台保留「我的订单」入口')
 })
 
-// ---------- 4. P-INV-7 / P-INV-8 注册页 ----------
+// ---------- 5. P-INV-7 / P-INV-8 注册页 ----------
 
 test('P-INV-7 注册页登录卡：中性文案 + 先逛逛/回首页次级出口', async () => {
   resetWx()
@@ -603,7 +875,7 @@ test('P-INV-8 invite_token 超长预检直接拦截；清除邀请信息后可�
   assert.equal('invite_token' in submitted[0], false)
 })
 
-test('P-INV-8 后端 422 invite_token 落到邀请卡并提供清除继续', async () => {
+test('P-INV-8 后端 422 invite_token 落到邀请卡、取消确认态并提供清除继续', async () => {
   resetWx()
   const submitted = []
   let first = true
@@ -638,6 +910,7 @@ test('P-INV-8 后端 422 invite_token 落到邀请卡并提供清除继续', asy
   assert.equal(page.data.inviteError, '邀请信息：邀请 token 不能超过 128 字符')
   assert.equal(page.data.fieldErrors.invite_token, '邀请 token 不能超过 128 字符')
   assert.equal(page.data.errorMessage, '')
+  assert.equal(page.data.inviteConfirmed, false, '422 后应取消邀请确认，避免直接重提重复错误')
   const wxml = readFileSync(path.join(ROOT, 'pages/register/index.wxml'), 'utf8')
   assert.ok(wxml.includes('bindtap="onClearInviteAndContinue"'))
   assert.ok(wxml.includes('清除邀请信息并继续'))

@@ -6,7 +6,7 @@
     </view>
     <view class="customer-actions">
       <view class="btn btn-plain btn-small" bindtap="onSwitchCustomer">切换客户</view>
-      <view class="btn btn-plain btn-small" bindtap="onEndActing">结束代客</view>
+      <view class="btn btn-plain btn-small" wx:if="{{actingCustomerId > 0}}" bindtap="onEndActing">结束代客</view>
     </view>
   </view>
 

@@ -26,6 +26,11 @@
   font-weight: var(--font-weight-medium);
 }
 
+.acting-end--disabled {
+  color: var(--color-text-tertiary);
+  pointer-events: none;
+}
+
 /* 骨架与真实首屏同构：地址卡 / 商品明细卡 / 优惠券卡的行高与内边距一致 */
 .sk-line-wrap {
   display: flex;

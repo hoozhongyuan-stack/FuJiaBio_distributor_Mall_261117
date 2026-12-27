@@ -625,8 +625,9 @@ Page({
     wx.setClipboardData({ data: this.data.requestId })
   },
 
-  /** 结束代客：二次确认后清理代客范围并回业务员工作台。 */
+  /** 结束代客：二次确认后清理代客范围并回业务员工作台；提交中禁用避免覆盖成功跳转。 */
   onEndActing() {
+    if (this.data.submitting) return
     wx.showModal({
       title: '结束代客',
       content: '结束后将清空当前代客客户的价格、地址与券缓存',
