@@ -3494,8 +3494,30 @@ async fn settlement_write_scope_fail_closed_and_create_filters_pending() {
     assert_eq!(voided["status"], "voided");
 }
 
+/// 等待其他连接在指定 SQL 上进入锁等待（用于确定性构造写前预检与写后回读之间的并发窗口）。
+async fn wait_for_lock_wait(pool: &PgPool, needle: &str) {
+    let pattern = format!("%{needle}%");
+    for _ in 0..100 {
+        let waiting: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM pg_stat_activity
+              WHERE datname = current_database()
+                AND wait_event_type = 'Lock'
+                AND query ILIKE $1",
+        )
+        .bind(&pattern)
+        .fetch_one(pool)
+        .await
+        .expect("读 pg_stat_activity");
+        if waiting > 0 {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("等待写路径锁阻塞超时：{needle}");
+}
+
 /// B-NEW-1 TOCTOU：写后 scoped 回读的 `items.len() == item_count` 复核不通过时，
-/// confirm/pay 整事务回滚（状态/已付/付款/台账/客户归属均不变）。
+/// confirm/pay 整事务回滚（状态/已付/付款/台账不变，外部并发归属变更保留）。
 #[tokio::test]
 async fn post_write_scope_recheck_rolls_back_on_concurrent_owner_change() {
     let tag = format!("m406tc{}", run_suffix());
@@ -3541,26 +3563,11 @@ async fn post_write_scope_recheck_rolls_back_on_concurrent_owner_change() {
     )
     .await;
     let other_salesperson = seed_extra_identity(&fx, "toctou", "staff").await;
-    let fn_name = format!("m406_toctou_fn_{tag}");
-    let trg_name = format!("m406_toctou_trg_{tag}");
-    let create_trigger_sql = format!(
-        "CREATE OR REPLACE FUNCTION {fn_name}() RETURNS trigger AS $$
-         BEGIN
-           IF (NEW.status = 'confirmed' AND OLD.status = 'draft')
-              OR (NEW.paid_cent > OLD.paid_cent) THEN
-             UPDATE customers SET salesperson_id = {other_salesperson} WHERE id = {};
-           END IF;
-           RETURN NEW;
-         END;
-         $$ LANGUAGE plpgsql",
-        fx.customer_id
-    );
-    let create_trigger = format!(
-        "CREATE TRIGGER {trg_name} BEFORE UPDATE ON delivery_fee_settlements
-         FOR EACH ROW EXECUTE FUNCTION {fn_name}()"
-    );
-    let drop_trigger = format!("DROP TRIGGER IF EXISTS {trg_name} ON delivery_fee_settlements");
-    let drop_fn = format!("DROP FUNCTION IF EXISTS {fn_name}()");
+    let owner_user_id: i64 = sqlx::query_scalar("SELECT user_id FROM identities WHERE id = $1")
+        .bind(fx.salesperson_id)
+        .fetch_one(&fx.pool)
+        .await
+        .expect("读业务员用户");
     let owner_of_customer = || async {
         let owner: Option<i64> =
             sqlx::query_scalar("SELECT salesperson_id FROM customers WHERE id = $1")
@@ -3570,25 +3577,51 @@ async fn post_write_scope_recheck_rolls_back_on_concurrent_owner_change() {
                 .expect("读客户归属");
         owner
     };
+    let reassign_customer = |owner: i64| {
+        let pool = fx.pool.clone();
+        let customer_id = fx.customer_id;
+        async move {
+            sqlx::query("UPDATE customers SET salesperson_id = $1 WHERE id = $2")
+                .bind(owner)
+                .bind(customer_id)
+                .execute(&pool)
+                .await
+                .expect("改客户归属");
+        }
+    };
 
-    // confirm：预检后并发改客户归属 → 写后 scoped 回读 items 变少，404 回滚。
-    sqlx::query(&create_trigger_sql)
-        .execute(&fx.pool)
+    // confirm：锁确认人 users 行，使 confirm 在预检后、写 confirmed_by 的 FK 检查处阻塞；
+    // 阻塞期间并发改客户归属并提交，解除锁后写后 scoped 回读数量不等 → 404 回滚。
+    let mut lock_tx = fx.pool.begin().await.expect("开启 confirm 阻塞事务");
+    sqlx::query("SELECT id FROM users WHERE id = $1 FOR UPDATE")
+        .bind(owner_user_id)
+        .fetch_one(&mut *lock_tx)
         .await
-        .expect("种 TOCTOU confirm 触发器函数");
-    sqlx::query(&create_trigger)
-        .execute(&fx.pool)
+        .expect("锁确认人");
+    let router = fx.router.clone();
+    let token = owner_token.clone();
+    let confirm_path = format!("/api/v1/admin/delivery-fee/settlements/{dfs_no}/confirm");
+    let confirm_key = format!("toctou-confirm-{tag}");
+    let confirm_task = tokio::spawn(async move {
+        call(
+            &router,
+            Method::POST,
+            &confirm_path,
+            &token,
+            Some(&confirm_key),
+            None,
+        )
         .await
-        .expect("种 TOCTOU confirm 触发器");
-    let (status, body) = call(
-        &fx.router,
-        Method::POST,
-        &format!("/api/v1/admin/delivery-fee/settlements/{dfs_no}/confirm"),
-        &owner_token,
-        Some(&format!("toctou-confirm-{tag}")),
-        None,
-    )
-    .await;
+    });
+    wait_for_lock_wait(&fx.pool, "UPDATE delivery_fee_settlements").await;
+    sqlx::query("UPDATE customers SET salesperson_id = $1 WHERE id = $2")
+        .bind(other_salesperson)
+        .bind(fx.customer_id)
+        .execute(&mut *lock_tx)
+        .await
+        .expect("并发改客户归属");
+    lock_tx.commit().await.expect("提交并发客户归属变更");
+    let (status, body) = confirm_task.await.expect("confirm 任务");
     assert_eq!(
         status,
         StatusCode::NOT_FOUND,
@@ -3603,38 +3636,59 @@ async fn post_write_scope_recheck_rolls_back_on_concurrent_owner_change() {
     assert_eq!(count_settlement_ledger(&fx, &dfs_no).await, 0);
     assert_eq!(
         owner_of_customer().await,
-        Some(fx.salesperson_id),
-        "confirm 回滚不得保留触发器改写的客户归属"
+        Some(other_salesperson),
+        "外部并发归属变更应保留"
     );
-    sqlx::query(&drop_trigger)
-        .execute(&fx.pool)
-        .await
-        .expect("移除 TOCTOU confirm 触发器");
-    sqlx::query(&drop_fn)
-        .execute(&fx.pool)
-        .await
-        .expect("移除 TOCTOU confirm 触发器函数");
 
-    // 全范围确认（无触发器）→ confirmed，再对 pay 做同样 TOCTOU 注入。
+    // 恢复归属并由全范围确认，进入 pay 的 TOCTOU 注入。
+    reassign_customer(fx.salesperson_id).await;
     let (status, _) = confirm_settlement(&fx, "delivery-fee", &dfs_no, "toctou-full-confirm").await;
     assert_eq!(status, StatusCode::OK);
-    sqlx::query(&create_trigger_sql)
-        .execute(&fx.pool)
-        .await
-        .expect("种 TOCTOU pay 触发器函数");
-    sqlx::query(&create_trigger)
-        .execute(&fx.pool)
-        .await
-        .expect("种 TOCTOU pay 触发器");
-    let (status, body) = call(
-        &fx.router,
-        Method::POST,
-        &format!("/api/v1/admin/delivery-fee/settlements/{dfs_no}/pay"),
-        &owner_token,
-        Some(&format!("toctou-pay-{tag}")),
-        Some(json!({"amount_cent": 1000, "method": "bank", "account": "6222***0001"})),
+
+    // pay：锁今日 JF 取号行，使 pay 在预检后、取号处阻塞；阻塞期间并发改归属并提交，
+    // 解除锁后写后 scoped 回读数量不等 → 404 回滚付款/台账/状态。
+    sqlx::query(
+        "INSERT INTO document_sequence (prefix, business_date, last_serial)
+         VALUES ('JF', (now() AT TIME ZONE 'Asia/Shanghai')::date, 0)
+         ON CONFLICT DO NOTHING",
     )
-    .await;
+    .execute(&fx.pool)
+    .await
+    .expect("确保 JF 取号行");
+    let mut lock_tx = fx.pool.begin().await.expect("开启 pay 阻塞事务");
+    sqlx::query(
+        "SELECT last_serial FROM document_sequence
+          WHERE prefix = 'JF'
+            AND business_date = (now() AT TIME ZONE 'Asia/Shanghai')::date
+          FOR UPDATE",
+    )
+    .fetch_one(&mut *lock_tx)
+    .await
+    .expect("锁 JF 取号行");
+    let router = fx.router.clone();
+    let token = owner_token.clone();
+    let pay_path = format!("/api/v1/admin/delivery-fee/settlements/{dfs_no}/pay");
+    let pay_key = format!("toctou-pay-{tag}");
+    let pay_task = tokio::spawn(async move {
+        call(
+            &router,
+            Method::POST,
+            &pay_path,
+            &token,
+            Some(&pay_key),
+            Some(json!({"amount_cent": 1000, "method": "bank", "account": "6222***0001"})),
+        )
+        .await
+    });
+    wait_for_lock_wait(&fx.pool, "next_document_no").await;
+    sqlx::query("UPDATE customers SET salesperson_id = $1 WHERE id = $2")
+        .bind(other_salesperson)
+        .bind(fx.customer_id)
+        .execute(&mut *lock_tx)
+        .await
+        .expect("并发改客户归属");
+    lock_tx.commit().await.expect("提交并发客户归属变更");
+    let (status, body) = pay_task.await.expect("pay 任务");
     assert_eq!(
         status,
         StatusCode::NOT_FOUND,
@@ -3649,17 +3703,9 @@ async fn post_write_scope_recheck_rolls_back_on_concurrent_owner_change() {
     assert_eq!(count_settlement_ledger(&fx, &dfs_no).await, 0);
     assert_eq!(
         owner_of_customer().await,
-        Some(fx.salesperson_id),
-        "pay 回滚不得保留触发器改写的客户归属"
+        Some(other_salesperson),
+        "外部并发归属变更应保留"
     );
-    sqlx::query(&drop_trigger)
-        .execute(&fx.pool)
-        .await
-        .expect("移除 TOCTOU pay 触发器");
-    sqlx::query(&drop_fn)
-        .execute(&fx.pool)
-        .await
-        .expect("移除 TOCTOU pay 触发器函数");
 }
 
 /// B3：配送费归属维度（客户当前归属 `customers.salesperson_id`）统一谓词：
