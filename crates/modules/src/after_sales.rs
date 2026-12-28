@@ -431,8 +431,14 @@ pub fn after_sale_allowed_actions(status: &str) -> Vec<String> {
 ///
 /// `cost_visible=false` 时明细的成本/货值字段输出 `null`（R12/U186）：
 /// 客户本人与无 `cost.view`（或 `can_view_cost` 未同时满足）的员工均不得看到成本。
+/// `commission_visible=false` 时明细的 `commission_reversal_cent` 输出 `null`：
+/// 客户侧列表/详情不下发提成冲减额，员工/后台保持原值。
 #[must_use]
-pub fn after_sale_json(record: &AfterSaleRecord, cost_visible: bool) -> Value {
+pub fn after_sale_json(
+    record: &AfterSaleRecord,
+    cost_visible: bool,
+    commission_visible: bool,
+) -> Value {
     json!({
         "after_sale_no": record.after_sale_no,
         "order_no": record.order_no,
@@ -458,7 +464,7 @@ pub fn after_sale_json(record: &AfterSaleRecord, cost_visible: bool) -> Value {
         "items": record
             .items
             .iter()
-            .map(|item| after_sale_item_json(item, cost_visible))
+            .map(|item| after_sale_item_json(item, cost_visible, commission_visible))
             .collect::<Vec<_>>(),
         "created_at": record.created_at,
         "cancelled_at": record.cancelled_at,
@@ -474,8 +480,13 @@ pub fn after_sale_json(record: &AfterSaleRecord, cost_visible: bool) -> Value {
 /// 售后明细响应（契约 `AfterSaleItem`）。
 ///
 /// `cost_visible=false` 时 `restock_unit_cost`/`restock_value` 均为 `null`（R12/U186）。
+/// `commission_visible=false` 时 `commission_reversal_cent` 为 `null`（客户侧不下发提成冲减额）。
 #[must_use]
-pub fn after_sale_item_json(item: &AfterSaleItemRecord, cost_visible: bool) -> Value {
+pub fn after_sale_item_json(
+    item: &AfterSaleItemRecord,
+    cost_visible: bool,
+    commission_visible: bool,
+) -> Value {
     json!({
         "order_item_id": item.order_item_id,
         "product_name": item.product_name,
@@ -487,7 +498,11 @@ pub fn after_sale_item_json(item: &AfterSaleItemRecord, cost_visible: bool) -> V
         "received_qty": item.received_qty,
         "restock_qty": item.restock_qty,
         "damage_qty": item.damage_qty,
-        "commission_reversal_cent": item.commission_reversal_cent,
+        "commission_reversal_cent": if commission_visible {
+            json!(item.commission_reversal_cent)
+        } else {
+            Value::Null
+        },
         "restock_unit_cost": if cost_visible { json!(item.restock_unit_cost) } else { Value::Null },
         "restock_value": if cost_visible { json!(item.restock_value) } else { Value::Null },
     })
@@ -529,15 +544,24 @@ mod tests {
             received_qty: 2,
             restock_qty: 2,
             damage_qty: 0,
-            commission_reversal_cent: 0,
+            commission_reversal_cent: 400,
             restock_unit_cost: Some("3.25000000".to_owned()),
             restock_value: "78.00000000".to_owned(),
         };
-        let hidden = after_sale_item_json(&item, false);
+        let hidden = after_sale_item_json(&item, false, false);
         assert!(hidden["restock_unit_cost"].is_null());
         assert!(hidden["restock_value"].is_null());
-        let visible = after_sale_item_json(&item, true);
+        assert!(
+            hidden["commission_reversal_cent"].is_null(),
+            "客户侧不得下发提成冲减额：{hidden}"
+        );
+        let visible = after_sale_item_json(&item, true, true);
         assert_eq!(visible["restock_unit_cost"], "3.25000000");
         assert_eq!(visible["restock_value"], "78.00000000");
+        assert_eq!(visible["commission_reversal_cent"], 400);
+        // 员工无成本权限时仍保留提成冲减额原值。
+        let staff_no_cost = after_sale_item_json(&item, false, true);
+        assert_eq!(staff_no_cost["commission_reversal_cent"], 400);
+        assert!(staff_no_cost["restock_unit_cost"].is_null());
     }
 }

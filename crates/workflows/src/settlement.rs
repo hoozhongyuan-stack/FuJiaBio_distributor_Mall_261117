@@ -759,13 +759,21 @@ impl SettlementWorkflow {
             return Err(AppError::NotFound);
         }
         let now = self.clock.now();
+        // 四维仓库范围裁剪（安全存量 P0）：详情与列表同口径按允许仓库过滤明细并重算金额合计；
+        // 与允许仓库无交集返回 404（不泄露跨仓结算单存在性），空仓库集合同样无交集 → 404。
+        let scope = finance_scope_of(session, now)?;
+        let warehouse_ids = scope.warehouse_ids;
         let mut tx = self.uow.begin().await?;
         let result = async {
             match kind {
                 Kind::Commission => {
                     let record = self
                         .settlements
-                        .find_commission_by_no(&mut *tx, settlement_no)
+                        .find_commission_by_no_scoped(
+                            &mut *tx,
+                            settlement_no,
+                            warehouse_ids.as_deref(),
+                        )
                         .await?
                         .ok_or(AppError::NotFound)?;
                     self.ensure_subject_scope(
@@ -780,7 +788,11 @@ impl SettlementWorkflow {
                 Kind::DeliveryFee => {
                     let record = self
                         .settlements
-                        .find_delivery_fee_by_no(&mut *tx, settlement_no)
+                        .find_delivery_fee_by_no_scoped(
+                            &mut *tx,
+                            settlement_no,
+                            warehouse_ids.as_deref(),
+                        )
                         .await?
                         .ok_or(AppError::NotFound)?;
                     self.ensure_subject_scope(

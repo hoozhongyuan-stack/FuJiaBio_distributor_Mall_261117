@@ -491,6 +491,35 @@ pub trait SettlementRepository: Send + Sync + std::fmt::Debug {
         })
     }
 
+    /// 按仓库范围裁剪的提成结算详情：`warehouse_ids=Some` 时仅保留允许仓库的明细行并
+    /// 按裁剪后明细重算金额合计；与允许仓库无交集返回 `None`（用例层按 404 处理）。
+    fn find_commission_by_no_scoped<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _settlement_no: &'a str,
+        _warehouse_ids: Option<&'a [i64]>,
+    ) -> BoxFuture<'a, Result<Option<CommissionSettlementRecord>, AppError>> {
+        Box::pin(async {
+            Err(AppError::NotImplemented(
+                "settlement::find_commission_by_no_scoped",
+            ))
+        })
+    }
+
+    /// 按仓库范围裁剪的配送费结算详情（口径同上）。
+    fn find_delivery_fee_by_no_scoped<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _settlement_no: &'a str,
+        _warehouse_ids: Option<&'a [i64]>,
+    ) -> BoxFuture<'a, Result<Option<DeliveryFeeSettlementRecord>, AppError>> {
+        Box::pin(async {
+            Err(AppError::NotImplemented(
+                "settlement::find_delivery_fee_by_no_scoped",
+            ))
+        })
+    }
+
     fn lock_delivery_fee_by_no<'a>(
         &'a self,
         _tx: &'a mut dyn TransactionHandle,
@@ -869,6 +898,28 @@ impl SettlementFacade {
         settlement_no: &str,
     ) -> Result<Option<DeliveryFeeSettlementRecord>, AppError> {
         self.repo.find_delivery_fee_by_no(tx, settlement_no).await
+    }
+
+    pub async fn find_commission_by_no_scoped(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        settlement_no: &str,
+        warehouse_ids: Option<&[i64]>,
+    ) -> Result<Option<CommissionSettlementRecord>, AppError> {
+        self.repo
+            .find_commission_by_no_scoped(tx, settlement_no, warehouse_ids)
+            .await
+    }
+
+    pub async fn find_delivery_fee_by_no_scoped(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        settlement_no: &str,
+        warehouse_ids: Option<&[i64]>,
+    ) -> Result<Option<DeliveryFeeSettlementRecord>, AppError> {
+        self.repo
+            .find_delivery_fee_by_no_scoped(tx, settlement_no, warehouse_ids)
+            .await
     }
 
     pub async fn lock_delivery_fee_by_no(

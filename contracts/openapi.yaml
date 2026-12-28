@@ -7470,6 +7470,9 @@ paths:
     get:
       tags: [aftersale]
       summary: 我的售后列表（M4，客户本人）
+      description: |
+        客户侧售后明细不下发提成冲减额：`items[].commission_reversal_cent` 恒为 null
+        （员工/后台列表保持原值）。
       parameters:
         - name: status
           in: query
@@ -7508,6 +7511,7 @@ paths:
         同时约束客户当前归属与订单快照 `orders.salesperson_id`，NULL 快照拒绝）。
         口径：售后单不存在返回 404；越权（跨客户/越范围/缺权限）返回 403 且不返回摘要，
         并以独立事务写 `access.denied` 审计（`after_data.permission=after_sale.view`）。
+        客户侧明细 `items[].commission_reversal_cent` 恒为 null；员工/后台详情保持原值。
       parameters:
         - name: after_sale_no
           in: path
@@ -8390,6 +8394,11 @@ paths:
     get:
       tags: [finance, admin]
       summary: 提成结算列表（M4，commission.settle）
+      description: |
+        四维数据范围（仓库 / 客户归属 / 近 N 月）：仓库范围受限时仅返回与允许仓库有交集的结算单，
+        且每张结算单 `items` 只保留允许仓库的明细行，`accrual_cent`/`reversal_cent`/`adjustment_cent`
+        与 `closing_unpaid_cent` 按裁剪后明细重算；`paid_cent` 与 `payments` 为结算单级付款，不按仓库拆分。
+        空仓库集合 fail-closed 返回空页。
       parameters:
         - name: subject_id
           in: query
@@ -8453,6 +8462,11 @@ paths:
     get:
       tags: [finance, admin]
       summary: 提成结算详情（M4，commission.settle）
+      description: |
+        四维数据范围（仓库 / 客户归属 / 近 N 月）：与允许仓库无交集（含空仓库集合）返回 404，
+        不泄露跨仓结算单存在性；有交集时 `items` 只保留允许仓库的明细行，
+        `accrual_cent`/`reversal_cent`/`adjustment_cent` 与 `closing_unpaid_cent` 按裁剪后明细重算；
+        `paid_cent` 与 `payments` 为结算单级付款，不按仓库拆分。
       parameters:
         - name: settlement_no
           in: path
@@ -8611,6 +8625,11 @@ paths:
     get:
       tags: [finance, admin]
       summary: 配送费结算列表（M4，delivery_fee.settle）
+      description: |
+        四维数据范围（仓库 / 客户归属 / 近 N 月）：仓库范围受限时仅返回与允许仓库有交集的结算单，
+        且每张结算单 `items` 只保留允许仓库的明细行，`accrual_cent`/`reversal_cent`/`adjustment_cent`
+        与 `closing_unpaid_cent` 按裁剪后明细重算；`paid_cent` 与 `payments` 为结算单级付款，不按仓库拆分。
+        空仓库集合 fail-closed 返回空页。
       parameters:
         - name: subject_id
           in: query
@@ -8674,6 +8693,11 @@ paths:
     get:
       tags: [finance, admin]
       summary: 配送费结算详情（M4，delivery_fee.settle）
+      description: |
+        四维数据范围（仓库 / 客户归属 / 近 N 月）：与允许仓库无交集（含空仓库集合）返回 404，
+        不泄露跨仓结算单存在性；有交集时 `items` 只保留允许仓库的明细行，
+        `accrual_cent`/`reversal_cent`/`adjustment_cent` 与 `closing_unpaid_cent` 按裁剪后明细重算；
+        `paid_cent` 与 `payments` 为结算单级付款，不按仓库拆分。
       parameters:
         - name: settlement_no
           in: path
@@ -10657,6 +10681,8 @@ paths:
       description: |
         按 page/page_size 显式分页导出（缺省 page_size=1000，上限 1000，超限 422），
         不做静默截断；内容受四维数据范围约束（空仓库集合 403），导出写审计。
+        与列表同源按仓库范围裁剪：仓库受限时每行 `items` 仅保留允许仓库明细，
+        `accrual_cent`/`reversal_cent`/`adjustment_cent` 与 `closing_unpaid_cent` 按裁剪后明细重算。
       parameters:
         - name: subject_id
           in: query
@@ -10687,6 +10713,8 @@ paths:
       description: |
         按 page/page_size 显式分页导出（缺省 page_size=1000，上限 1000，超限 422），
         不做静默截断；内容受四维数据范围约束（空仓库集合 403），导出写审计。
+        与列表同源按仓库范围裁剪：仓库受限时每行 `items` 仅保留允许仓库明细，
+        `accrual_cent`/`reversal_cent`/`adjustment_cent` 与 `closing_unpaid_cent` 按裁剪后明细重算。
       parameters:
         - name: subject_id
           in: query
@@ -15053,7 +15081,10 @@ components:
         received_qty: { type: integer, format: int64 }
         restock_qty: { type: integer, format: int64 }
         damage_qty: { type: integer, format: int64 }
-        commission_reversal_cent: { type: integer, format: int64 }
+        commission_reversal_cent:
+          type: [integer, 'null']
+          format: int64
+          description: 提成冲减额（分）；客户侧售后列表与详情不下发（恒为 null），员工/后台返回原值
         restock_unit_cost:
           type: [string, 'null']
           description: 原销售出库成本单价快照（元）；仅同时满足 can_view_cost 与 cost.view 的后台身份返回，客户与无权限员工返回 null（R12/U186）
@@ -15204,6 +15235,10 @@ components:
 
     CommissionSettlement:
       type: object
+      description: |
+        提成结算单。仓库范围受限时（列表/详情/导出）：`items` 仅保留允许仓库的明细行，
+        `accrual_cent`/`reversal_cent`/`adjustment_cent` 与 `closing_unpaid_cent` 按裁剪后明细重算；
+        `paid_cent` 与 `payments` 为结算单级付款，不按仓库拆分。
       required: [settlement_no, salesperson_id, period_start, period_end, status]
       properties:
         settlement_no: { type: string }
@@ -15224,6 +15259,10 @@ components:
 
     DeliveryFeeSettlement:
       type: object
+      description: |
+        配送费结算单。仓库范围受限时（列表/详情/导出）：`items` 仅保留允许仓库的明细行，
+        `accrual_cent`/`reversal_cent`/`adjustment_cent` 与 `closing_unpaid_cent` 按裁剪后明细重算；
+        `paid_cent` 与 `payments` 为结算单级付款，不按仓库拆分。
       required: [settlement_no, courier_id, period_start, period_end, status]
       properties:
         settlement_no: { type: string }

@@ -1441,7 +1441,8 @@ export interface AfterSaleItem {
   received_qty: number
   restock_qty: number
   damage_qty: number
-  commission_reversal_cent: number
+  /** 提成冲减额：客户侧列表/详情恒为 null（员工/后台才返回原值）。 */
+  commission_reversal_cent: number | null
   /** 成本快照：客户身份恒为 null（R12/U186）。 */
   restock_unit_cost: string | null
   restock_value: string | null

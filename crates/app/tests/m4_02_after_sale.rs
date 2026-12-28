@@ -1530,6 +1530,94 @@ async fn p1_1_order_filter_survives_more_than_one_page_of_history() {
     );
 }
 
+/// 安全存量 P1：客户侧售后列表与详情不下发提成冲减额（恒为 null），员工/后台保持原值。
+#[tokio::test]
+#[ignore = "需要真库（B2B_TEST_DATABASE_URL / FILE_STORAGE_DIR）"]
+async fn customer_after_sale_hides_commission_reversal_cent() {
+    let tag = format!("m402cr{}", run_suffix());
+    let fx = fixture(&tag).await;
+    let within = Utc::now() - chrono::Duration::days(1);
+    let order = fx
+        .seed_order("cr", "completed", Some(within), fx.customer_id)
+        .await;
+    let (status, created) = post(
+        &fx.router,
+        &format!("/api/v1/orders/{}/after-sales", order.order_no),
+        &fx.customer_token,
+        &format!("cr-create-{tag}"),
+        json!({
+            "kind": "return_refund",
+            "reason": "破损",
+            "items": [{"order_item_id": order.order_item_id, "qty": 1, "refund_cent": 100}]
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "提交售后失败：{created}");
+    let after_sale_no = created["after_sale_no"].as_str().expect("单号").to_owned();
+    assert!(
+        created["items"][0]["commission_reversal_cent"].is_null(),
+        "客户创建响应也不得下发提成冲减额：{created}"
+    );
+    // 写回非零提成冲减额快照（模拟退款成功后的真实值）。
+    sqlx::query(
+        "UPDATE after_sale_items SET commission_reversal_cent = 400
+          WHERE after_sale_id = (SELECT id FROM after_sales WHERE after_sale_no = $1)",
+    )
+    .bind(&after_sale_no)
+    .execute(&fx.pool)
+    .await
+    .expect("写回提成冲减");
+
+    // 客户侧列表与详情：不下发（null）。
+    let (status, mine) = get(
+        &fx.router,
+        "/api/v1/customers/me/after-sales?page=1&page_size=20",
+        &fx.customer_token,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "客户列表失败：{mine}");
+    assert_eq!(mine["items"][0]["after_sale_no"], after_sale_no.as_str());
+    assert!(
+        mine["items"][0]["items"][0]["commission_reversal_cent"].is_null(),
+        "客户列表不得下发提成冲减额：{mine}"
+    );
+    let (status, detail) = get(
+        &fx.router,
+        &format!("/api/v1/after-sales/{after_sale_no}"),
+        &fx.customer_token,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "客户详情失败：{detail}");
+    assert!(
+        detail["items"][0]["commission_reversal_cent"].is_null(),
+        "客户详情不得下发提成冲减额：{detail}"
+    );
+
+    // 员工/后台列表与详情：保持原值。
+    let (status, admin_list) = get(
+        &fx.router,
+        &format!("/api/v1/admin/after-sales?order_no={}", order.order_no),
+        &fx.staff,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "后台列表失败：{admin_list}");
+    assert_eq!(
+        admin_list["items"][0]["items"][0]["commission_reversal_cent"], 400,
+        "后台列表必须保留提成冲减额：{admin_list}"
+    );
+    let (status, staff_detail) = get(
+        &fx.router,
+        &format!("/api/v1/after-sales/{after_sale_no}"),
+        &fx.staff,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "员工详情失败：{staff_detail}");
+    assert_eq!(
+        staff_detail["items"][0]["commission_reversal_cent"], 400,
+        "员工详情必须保留提成冲减额：{staff_detail}"
+    );
+}
+
 async fn upload_raw(router: &Router, token: &str, bytes: Vec<u8>) -> (StatusCode, Value) {
     let request = Request::builder()
         .method(Method::POST)
