@@ -173,13 +173,23 @@ pub async fn update_permissions(
     Path(group_id): Path<i64>,
     Json(body): Json<UpdatePermissionsBody>,
 ) -> Result<Json<UpdatePermissionsResponse>, ApiError> {
-    require_permission(
-        &state,
-        &view,
-        "admin.permission",
-        &AccessTarget::administrative(),
-    )
-    .await?;
+    // 持有 `settings.credentials.manage` 的 Staff 可进入用例做该码的受控委派；
+    // 用例内部会严格限制只能改这一码（其余改动仍要求 `admin.permission`）。
+    let can_delegate_credentials = view.session.identity_kind == IdentityKind::Staff
+        && view
+            .group
+            .permissions
+            .iter()
+            .any(|code| code == "settings.credentials.manage");
+    if !can_delegate_credentials {
+        require_permission(
+            &state,
+            &view,
+            "admin.permission",
+            &AccessTarget::administrative(),
+        )
+        .await?;
+    }
 
     let actor = actor_of(&view);
     let request_id = request_id::current_or_unknown();

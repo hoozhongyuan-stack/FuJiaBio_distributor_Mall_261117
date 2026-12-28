@@ -16,6 +16,7 @@ name = "b2b-migrate"
 path = "src/bin/migrate.rs"
 
 [dependencies]
+url.workspace = true
 axum.workspace = true
 base64.workspace = true
 b2b-adapters.workspace = true

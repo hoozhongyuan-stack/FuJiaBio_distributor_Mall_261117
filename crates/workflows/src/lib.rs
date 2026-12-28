@@ -55,6 +55,7 @@ pub mod salesman_admin;
 pub mod salesman_commission;
 pub mod session_check;
 pub mod settings_admin;
+pub mod settings_config;
 pub mod settlement;
 pub mod sign;
 pub mod stock_ops;

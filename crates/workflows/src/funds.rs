@@ -1198,7 +1198,7 @@ fn matches_channel(
     record: &PaymentRecord,
     notification: &ChannelNotification,
 ) -> bool {
-    let (mchid, appid) = payment.merchant();
+    let (mchid, appid) = payment.current_merchant();
     let merchant_ok = (mchid.is_empty() && appid.is_empty())
         || (notification.mchid == mchid && notification.appid == appid);
     merchant_ok && notification.amount_cent == record.amount_cent

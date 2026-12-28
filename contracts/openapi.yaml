@@ -11151,7 +11151,7 @@ paths:
       tags: [admin, settings]
       summary: 读取店铺/交易/支付设置分组（B3/S6）
       description: |
-        授权项 `settings.manage`（读写统一；迁移不回填，由同时持有 `admin.identity` +
+        授权项 `settings.manage` 或 `settings.credentials.manage` 任一（只读；迁移不回填，由同时持有 `admin.identity` +
         `admin.permission` 的引导账号经权限组 PUT 向**仅含 Staff 身份**的目标组受控授予，
         普通持有者不得转授；纳入 `BOOTSTRAP_GRANTABLE_PERMISSIONS`）。
         `group` 闭集 `shop` / `trade` / `payment`，一次读一段；支付段额外返回
@@ -11190,26 +11190,31 @@ paths:
         '422': { $ref: '#/components/responses/ValidationFailed' }
     put:
       tags: [admin, settings]
-      summary: 更新店铺/交易/支付设置分组（B3/S6）
+      operationId: putAdminSettingsShopLegacy
+      summary: 旧店铺/交易/支付直写入口（shop/trade 非密保留，支付特征 410 收口）
       description: |
-        授权项 `settings.manage`；`Idempotency-Key` 必填（幂等作用域 `settings.shop.update`），
-        写操作必须显式二次确认 `confirm=true`；支付设置段额外要求 `current_password`
-        （校验当前登录用户 `staff_credentials.password_hash`，错误 422 字段级，口令不落审计/日志）。
-        写审计 `settings.updated`（`before_data/after_data` 只含该分组快照与确认方式
-        `confirmation`；支付段 `notify_url` 只留 host、路径与查询掩掉，`wechat_mch_id` 掩码，
-        不落完整回调地址与完整商户号）；支付密钥写入/清除另写 `secret.updated`（只记字段名与
-        掩码，不记明文）；密码二次确认失败写 `settings.confirm.denied`（只记操作者/目标/原因，
-        绝不记口令）。支付段 `values` 为非密钥字段可选补丁；`clear` 仅支付段支持
-        `wechatpay_api_v3_key`，且 `clear` 非空、没有新密钥时不改非密钥列；
-        `values.wechatpay_api_v3_key` 只写不回显。
-        非法值（负起送额、0 分钟、自动确认天数越界、非法 logo_key/notify_url/app_id/mch_id、
-        U+0000 等）422 字段级；同键异参 409。普通事务不启用 lock_timeout/statement_timeout，
-        连接池超时按 500 呈现，故本端点不声明 503；仅支付段密码限频声明 429。
+        E0-3 方案 A 字段级收口。仅 `body.group` 为 `shop` 或 `trade`、`body.values` 仅含对应非密白名单键
+        且 `body.clear` 不含秘密名时保留现码写入（Staff + `settings.manage`，`confirm=true` 与幂等行为
+        按现码，写审计 `settings.updated`，不改 `orders.pay_deadline_at` 等既有订单快照）。
+        以下任一特征命中即整请求 410 `SETTINGS_LEGACY_WRITE_REMOVED`、不写库：
+        `body.group=payment`、query `group=payment`、`body.group` 与 query `group` 不一致、
+        `body.values` 含支付键或 `wechatpay_` 前缀键、`body.clear` 含秘密名或 `wechatpay_` 前缀串。
+        410 顶层只含标准信封字段，`details` 逐项给出 `values.<键>`/`clear`/`group`/`query.group` 定位，
+        `reason="payment_fields_require_draft_publish_flow"`；仅已认证 Staff 主体写审计
+        `settings.legacy_write.denied`。非合法 JSON 或字段类型不符由 Json 提取器返回 400。
+        支付与凭据写入/清除统一改走 E2-D 草稿 + E2-P 发布（`settings.credentials.manage`，发布写 active
+        秘密时可选双写 `secret.updated`，密码缺失/错误/锁定写 `settings.confirm.denied`）。
+        写栅栏 F1（rolling）下全部写、F2（rollback）下除 E2-V 外全部写优先返回 503
+        `SETTINGS_WRITE_FENCE_ACTIVE`（带 `Retry-After: 30`）。
       security:
         - pcSession: []
       parameters:
         - $ref: '#/components/parameters/CsrfToken'
-        - $ref: '#/components/parameters/IdempotencyKey'
+        - name: Idempotency-Key
+          in: header
+          required: false
+          schema: { type: string, minLength: 8, maxLength: 64, pattern: '^[A-Za-z0-9._:-]+$' }
+          description: shop/trade 非密写入沿用现码幂等行为；命中 410 收口或栅栏 503 时不进入幂等写入
       requestBody:
         required: true
         content:
@@ -11226,16 +11231,17 @@ paths:
                     - $ref: '#/components/schemas/ShopSettingsPaymentInput'
                 confirm:
                   type: boolean
-                  description: 二次确认显式标记；必须为 true，否则 422
+                  description: shop/trade 非密写入须显式为 true
                 current_password:
                   type: string
-                  description: 支付设置段必填；校验当前登录密码，不落审计/日志
+                  description: 旧支付段兼容字段；支付特征在写路径前已被 410 收口，不再触发直写
                 clear:
                   type: array
-                  items: { type: string, enum: [wechatpay_api_v3_key] }
+                  items: { type: string }
+                  description: shop/trade 非密组应为空；含秘密名或 `wechatpay_` 前缀项即命中 410
       responses:
         '200':
-          description: 更新后的分组设置
+          description: shop/trade 非密更新后的分组设置
           content:
             application/json:
               schema:
@@ -11249,6 +11255,18 @@ paths:
                       - $ref: '#/components/schemas/ShopSettingsTrade'
                       - $ref: '#/components/schemas/ShopSettingsPayment'
                   updated_at: { type: string, format: date-time }
+        '400':
+          description: JSON 语法或顶层字段类型不符（Json 提取器拒绝）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: 未登录或会话失效（`AUTH_REQUIRED`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '403':
           description: 缺少 `settings.manage`（`FORBIDDEN`，写 `access.denied`）
           content:
@@ -11261,25 +11279,37 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
-        '422': { $ref: '#/components/responses/ValidationFailed' }
-        '429':
-          description: |
-            支付段当前密码二次确认失败次数超限（`RATE_LIMITED`）：复用登录失败限频口径
-            （60 秒窗口 / 10 次失败上限），响应带 `retry_after_seconds` 与 `Retry-After`，
-            失败与限频命中写脱敏审计 `settings.confirm.denied`（不含口令）。
+        '410':
+          description: 命中支付特征，`SETTINGS_LEGACY_WRITE_REMOVED`，整请求未写入
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
-        # 本端点走普通事务，不启用 lock_timeout/statement_timeout，连接池超时实际按 500 呈现，
-        # 因此不声明 503（仅 429 限频）；不要照抄批量端点的 503。
+        '422':
+          description: shop/trade 字段校验失败（`VALIDATION_FAILED`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: 限频命中（`RATE_LIMITED`），响应带 `retry_after_seconds` 与 `Retry-After`
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: '写栅栏 F1/F2 拦截（`SETTINGS_WRITE_FENCE_ACTIVE`），响应头 `Retry-After: 30`'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
 
   /admin/settings/miniprogram:
     get:
       tags: [admin, settings]
       summary: 读取小程序设置与 AppSecret 掩码（B3/S7）
       description: |
-        授权项 `settings.manage`；返回 `app_id`（明文非密钥）与 `app_secret` 掩码
+        授权项 `settings.manage` 或 `settings.credentials.manage` 任一（只读）；返回 `app_id`（明文非密钥）与 `app_secret` 掩码
         （`****abcd` 或 `null`）+ `updated_at`；**任何后台接口不返回明文凭据**。
         无权限拒绝写 `access.denied`（入口类型 `list`）。
       security:
@@ -11299,58 +11329,37 @@ paths:
                 $ref: '#/components/schemas/Error'
     put:
       tags: [admin, settings]
-      summary: 写入/替换/清除小程序设置与凭据（B3/S7）
+      operationId: putAdminSettingsMiniprogramLegacy
+      summary: 旧小程序设置直写入口已废止（固定 410 收口）
       description: |
-        授权项 `settings.manage`；`Idempotency-Key` 必填（作用域 `settings.miniprogram.update`），
-        `confirm=true` 显式二次确认。`app_id` 写入审计 `settings.updated`；`app_secret` 写入/替换/清除
-        写审计 `secret.updated`（只记字段名、操作与掩码，不记明文）。`clear` 仅支持 `app_secret`；
-        `app_secret` 只写不回显，响应只回掩码/已配置。至少提交一项变更，否则 422。
-      security:
-        - pcSession: []
-      parameters:
-        - $ref: '#/components/parameters/CsrfToken'
-        - $ref: '#/components/parameters/IdempotencyKey'
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [confirm]
-              properties:
-                app_id: { type: string, maxLength: 64 }
-                app_secret: { type: string, minLength: 1, maxLength: 1024, description: 只写；空串非法，清除走 clear }
-                clear:
-                  type: array
-                  items: { type: string, enum: [app_secret] }
-                confirm: { type: boolean, description: 必须为 true }
+        E0-1 方案 A 收口：路由最前置中间件直接返回 410 `SETTINGS_LEGACY_WRITE_REMOVED`
+        （`details=[{field:"*", reason:"moved_to_draft_publish_flow"}]`），不进入会话/权限提取或请求体解析，
+        匿名请求同样返回 410；已认证 Staff 主体写审计 `settings.legacy_write.denied`。
+        小程序设置与凭据修改请走 E2-D 草稿保存与 E2-P 发布（`settings.credentials.manage`，写审计
+        `settings.draft.saved` / `settings.draft.published` / `secret.updated`）。
+        写栅栏 F1（rolling）或 F2（rollback）开启时优先返回 503 `SETTINGS_WRITE_FENCE_ACTIVE`
+        （带 `Retry-After: 30`）；栅栏解除后恢复 410。
+      security: []
       responses:
-        '200':
-          description: 更新后的小程序设置（只回掩码/已配置）
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MiniprogramSettings'
-        '403':
-          description: 缺少 `settings.manage`（`FORBIDDEN`，写 `access.denied`）
+        '410':
+          description: 旧直写入口已废止（`SETTINGS_LEGACY_WRITE_REMOVED`，匿名亦 410）
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
-        '409':
-          description: 同幂等键不同参数（`IDEMPOTENCY_KEY_REUSED`）
+        '503':
+          description: '写栅栏开启优先拦截（`SETTINGS_WRITE_FENCE_ACTIVE`），响应头 `Retry-After: 30`'
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
-        '422': { $ref: '#/components/responses/ValidationFailed' }
 
   /admin/settings/map:
     get:
       tags: [admin, settings]
       summary: 读取高德地图凭据掩码（B3/S7）
       description: |
-        授权项 `settings.manage`；只返回 `amap_key` / `amap_security_code` 的掩码与已配置状态，
+        授权项 `settings.manage` 或 `settings.credentials.manage` 任一（只读）；只返回 `amap_key` / `amap_security_code` 的掩码与已配置状态，
         **永不返回明文**；明文解密只在服务端内部调用路径可用。无权限拒绝写 `access.denied`
         （入口类型 `list`）。
       security:
@@ -11370,40 +11379,478 @@ paths:
                 $ref: '#/components/schemas/Error'
     put:
       tags: [admin, settings]
-      summary: 写入/替换/清除高德地图凭据（B3/S7）
+      operationId: putAdminSettingsMapLegacy
+      summary: 旧高德地图凭据直写入口已废止（固定 410 收口）
       description: |
-        授权项 `settings.manage`；`Idempotency-Key` 必填（作用域 `settings.map.update`），
-        `confirm=true` 显式二次确认。写入/替换/清除分别写审计 `secret.updated`
-        （只记字段名、操作与掩码，不记明文）；`clear` 支持 `amap_key` / `amap_security_code`；
-        同一凭据不能同时写入与清除；至少提交一项变更，否则 422。响应只回掩码/已配置。
+        E0-2 方案 A 收口：路由最前置中间件直接返回 410 `SETTINGS_LEGACY_WRITE_REMOVED`
+        （`details=[{field:"*", reason:"moved_to_draft_publish_flow"}]`），不进入会话/权限提取或请求体解析，
+        匿名请求同样返回 410；已认证 Staff 主体写审计 `settings.legacy_write.denied`。
+        高德凭据（`amap_key` / `amap_security_code`）唯一写入口为 E2-D `group="map"` 草稿保存 + E2-P 发布
+        （`settings.credentials.manage`；发布写 active 秘密可双写 `secret.updated`，清除可写 `secret.cleared`）。
+        写栅栏 F1（rolling）或 F2（rollback）开启时优先返回 503 `SETTINGS_WRITE_FENCE_ACTIVE`
+        （带 `Retry-After: 30`）；栅栏解除后恢复 410。
+      security: []
+      responses:
+        '410':
+          description: 旧直写入口已废止（`SETTINGS_LEGACY_WRITE_REMOVED`，匿名亦 410）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: '写栅栏开启优先拦截（`SETTINGS_WRITE_FENCE_ACTIVE`），响应头 `Retry-After: 30`'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /admin/settings/state:
+    get:
+      tags: [admin, settings]
+      operationId: getAdminSettingsState
+      summary: 聚合读取配置中心状态（E1）
+      description: |
+        Staff 身份 + `settings.manage` 或 `settings.credentials.manage` 任一即可读取。
+        返回全局 `config_version`、`payment_source_mode`、写栅栏模式（`fence_mode`）、四组
+        `payment/miniprogram/sun_code/map` 的 active/draft 版本与脏标记及非密/掩码状态视图。
+        所有秘密仅返回 `*_state` 掩码对象，**永不返回明文**；拒绝时写审计 `access.denied`。
+      security:
+        - pcSession: []
+      responses:
+        '200':
+          description: 聚合设置状态视图
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SettingsStateView'
+        '401':
+          description: 未登录或会话失效（`AUTH_REQUIRED`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 非 Staff 或缺少两项设置权限（`FORBIDDEN`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /admin/settings/drafts/{group}:
+    put:
+      tags: [admin, settings]
+      operationId: saveAdminSettingsDraft
+      summary: 保存配置草稿（E2-D，CAS + 幂等 + 二次确认）
+      description: |
+        `group` 闭集 `payment/miniprogram/sun_code/map`。敏感组（`payment/miniprogram/map` 整组，
+        含仅改非密字段）需 `settings.credentials.manage` + 顶层 `current_password` + `confirm=true`
+        + `Idempotency-Key` + `expected_draft_revision` CAS；`sun_code` 组仅需 `settings.manage`
+        且不要求 `current_password`。请求体为严格闭集 `DraftEnvelope`，多余字段 422
+        `REQUEST_FIELD_UNKNOWN`。内容变化写审计 `settings.draft.saved`，无变化返回 `unchanged=true`。
       security:
         - pcSession: []
       parameters:
+        - name: group
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: [payment, miniprogram, sun_code, map]
         - $ref: '#/components/parameters/CsrfToken'
-        - $ref: '#/components/parameters/IdempotencyKey'
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: { type: string, pattern: '^[A-Za-z0-9_-]{8,128}$' }
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              type: object
-              required: [confirm]
-              properties:
-                amap_key: { type: string, minLength: 1, maxLength: 1024, description: 只写；空串非法，清除走 clear }
-                amap_security_code: { type: string, minLength: 1, maxLength: 1024, description: 只写；空串非法，清除走 clear }
-                clear:
-                  type: array
-                  items: { type: string, enum: [amap_key, amap_security_code] }
-                confirm: { type: boolean, description: 必须为 true }
+              $ref: '#/components/schemas/DraftEnvelope'
       responses:
         '200':
-          description: 更新后的地图凭据掩码
+          description: 保存后的草稿视图（幂等/无变化时 `unchanged=true`）
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/MapSettings'
+                $ref: '#/components/schemas/DraftView'
+        '401':
+          description: 未登录或会话失效（`AUTH_REQUIRED`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '403':
-          description: 缺少 `settings.manage`（`FORBIDDEN`，写 `access.denied`）
+          description: 缺少对应权限码（`FORBIDDEN`，写 `access.denied`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: 草稿 CAS 冲突（`DRAFT_REVISION_CONFLICT`，带 `current_draft_revision`）或同键异参（`IDEMPOTENCY_KEY_REUSED`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: 参数/密码/confirm 校验失败（`VALIDATION_FAILED`）、未知字段（`REQUEST_FIELD_UNKNOWN`）、URL/公钥/attestation 校验失败等
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: 密码确认或接口限频（`RATE_LIMITED`），写 `settings.confirm.denied`（不含口令）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: '写栅栏 F1/F2 拦截（`SETTINGS_WRITE_FENCE_ACTIVE`），响应头 `Retry-After: 30`'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /admin/settings/publish:
+    post:
+      tags: [admin, settings]
+      operationId: publishAdminSettings
+      summary: 发布配置草稿（E2-P，单组或跨组原子发布）
+      description: |
+        敏感组发布需 `settings.credentials.manage` + `current_password` + `confirm=true` +
+        `Idempotency-Key` + `expected_version` + `draft_revisions`；`sun_code` 单组无秘密例外允许
+        `settings.manage` 且免 `current_password`。`group` 与 `groups` 二选一，`groups` 长度 1–2 且唯一。
+        发布成功切换 `source_mode` 为 `db` 并返回新 `config_version`，写审计 `settings.draft.published`
+        （重加密写 active 秘密可同事务双写 `secret.updated` / `secret.cleared`）。
+      security:
+        - pcSession: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: { type: string, pattern: '^[A-Za-z0-9_-]{8,128}$' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PublishRequest'
+      responses:
+        '200':
+          description: 发布结果（含新 `config_version` 与各组 revision）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublishResult'
+        '401':
+          description: 未登录或会话失效（`AUTH_REQUIRED`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 缺少对应权限码（`FORBIDDEN`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: '`CONFIG_VERSION_CONFLICT`（带 `current_version`）、`DRAFT_REVISION_CONFLICT`（带 `current_draft_revision`）、`PAYMENT_MERCHANT_IDENTITY_LOCKED`、`PAYMENT_IDENTITY_BINDING_CONFLICT` 或 `IDEMPOTENCY_KEY_REUSED`'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: '`VALIDATION_FAILED`、`REQUEST_FIELD_UNKNOWN`、`PAYMENT_CONFIG_INCOMPLETE`、`PAYMENT_CAPABILITY_NOT_READY`、`CALLBACK_URL_NOT_CANONICAL`、`ATTESTATION_INVALID`、`PLATFORM_KEY_INVALID`、`PLATFORM_KEY_CONFLICT`、`RETIRE_WINDOW_CONFIRM_REQUIRED`、`RETIRE_WINDOW_OUT_OF_RANGE` 等'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: 密码确认限频（`RATE_LIMITED`），写 `settings.confirm.denied`
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: '写栅栏 F1/F2 拦截（`SETTINGS_WRITE_FENCE_ACTIVE`），响应头 `Retry-After: 30`'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /admin/settings/drafts/{group}/discard:
+    post:
+      tags: [admin, settings]
+      operationId: discardAdminSettingsDraft
+      summary: 丢弃配置草稿未发布改动（E2-X）
+      description: |
+        权限与密码规则同 E2-D（敏感组 `settings.credentials.manage` + `current_password`，`sun_code` 组允许
+        `settings.manage`）。必须带 `confirm=true`、请求头 `Idempotency-Key`、`expected_draft_revision` 与
+        `expected_version` 双 CAS。成功清空草稿改动并返回 `draft_dirty=false`，写审计 `settings.draft.discarded`。
+      security:
+        - pcSession: []
+      parameters:
+        - name: group
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: [payment, miniprogram, sun_code, map]
+        - $ref: '#/components/parameters/CsrfToken'
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: { type: string, pattern: '^[A-Za-z0-9_-]{8,128}$' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DiscardRequest'
+      responses:
+        '200':
+          description: 草稿已丢弃（`draft_dirty=false` 与新 `draft_revision`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DiscardResult'
+        '401':
+          description: 未登录或会话失效（`AUTH_REQUIRED`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 缺少对应权限码（`FORBIDDEN`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: '`DRAFT_REVISION_CONFLICT`（带 `current_draft_revision`）、`CONFIG_VERSION_CONFLICT`（带 `current_version`）或 `IDEMPOTENCY_KEY_REUSED`'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: '`VALIDATION_FAILED`（含密码/confirm/缺幂等键）或 `REQUEST_FIELD_UNKNOWN`'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: 密码确认限频（`RATE_LIMITED`），写 `settings.confirm.denied`
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: '写栅栏 F1/F2 拦截（`SETTINGS_WRITE_FENCE_ACTIVE`），响应头 `Retry-After: 30`'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /admin/settings/drafts/{group}/rollback:
+    post:
+      tags: [admin, settings]
+      operationId: rollbackAdminSettingsDraft
+      summary: 从历史版本生成回滚草稿（E2-R，不直接激活）
+      description: |
+        需 `settings.credentials.manage` + `current_password`（敏感组）+ `confirm=true` +
+        请求头 `Idempotency-Key` + `expected_draft_revision` CAS。`target_revision_no` 与
+        `target_config_version` 二选一指定来源；只生成新草稿并返回 `DraftView` 及
+        `missing_secret_fields`（不直接改 active），写审计 `settings.draft.rollback_generated`。
+      security:
+        - pcSession: []
+      parameters:
+        - name: group
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: [payment, miniprogram, sun_code, map]
+        - $ref: '#/components/parameters/CsrfToken'
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: { type: string, pattern: '^[A-Za-z0-9_-]{8,128}$' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RollbackCreateRequest'
+      responses:
+        '200':
+          description: 回滚草稿视图 + 缺失秘密字段列表 `missing_secret_fields`
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/DraftView'
+                  - type: object
+                    required: [missing_secret_fields]
+                    properties:
+                      missing_secret_fields:
+                        type: array
+                        items: { type: string }
+        '401':
+          description: 未登录或会话失效（`AUTH_REQUIRED`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 缺少 `settings.credentials.manage`（`FORBIDDEN`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: 目标历史版本不存在（`NOT_FOUND`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: '`DRAFT_REVISION_CONFLICT`、`CONFIG_VERSION_CONFLICT` 或 `IDEMPOTENCY_KEY_REUSED`'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: '`VALIDATION_FAILED`、`REQUEST_FIELD_UNKNOWN` 或密码确认失败'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: 密码确认限频（`RATE_LIMITED`），写 `settings.confirm.denied`
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: '写栅栏 F1/F2 拦截（`SETTINGS_WRITE_FENCE_ACTIVE`），响应头 `Retry-After: 30`'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /admin/settings/shop/revert-env:
+    post:
+      tags: [admin, settings]
+      operationId: revertAdminSettingsToEnv
+      summary: 支付配置紧急回切环境变量来源（E2-V，F2 唯一放行写）
+      description: |
+        需 `settings.credentials.manage` + `current_password` + `confirm=true` + 请求头
+        `Idempotency-Key` + `expected_version`。请求体严格闭集四键 `expected_version`、
+        `reason_code`（`rollback_image/drill/emergency`）、`confirm`、`current_password`；
+        幂等键仅经请求头传递。单事务写入新 payment 完整快照 revision（`online_pay_enabled=false`）、
+        将 `payment_source_mode` 切为 `env`、同步草稿并写审计 `settings.config.reverted_env`。
+        写栅栏 F2（rollback）下本端点是唯一放行的配置写；F1（rolling）下返回 503
+        `SETTINGS_WRITE_FENCE_ACTIVE`（带 `Retry-After: 30`）。遇超时/5xx 先读回状态，不盲目重发。
+      security:
+        - pcSession: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: { type: string, pattern: '^[A-Za-z0-9_-]{8,128}$' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RevertEnvRequest'
+      responses:
+        '200':
+          description: env 回切完成（`payment_source_mode="env"`、`online_pay_enabled=false`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RevertEnvResult'
+        '401':
+          description: 未登录或会话失效（`AUTH_REQUIRED`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 缺少 `settings.credentials.manage`（`FORBIDDEN`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: '`CONFIG_VERSION_CONFLICT`（带 `current_version`）或 `IDEMPOTENCY_KEY_REUSED`'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: '`VALIDATION_FAILED`（`details` 精确给出字段与 `required/incorrect/invalid`）或 `REQUEST_FIELD_UNKNOWN`'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: 密码确认限频（`RATE_LIMITED`），写 `settings.confirm.denied`
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: 'F1 写栅栏拦截（`SETTINGS_WRITE_FENCE_ACTIVE`），响应头 `Retry-After: 30`；F2 下本端点放行'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /admin/settings/reload:
+    post:
+      tags: [admin, settings]
+      operationId: reloadAdminSettingsSnapshot
+      summary: 手动重载本实例配置快照（E6）
+      description: |
+        需 `settings.credentials.manage` 与请求头 `Idempotency-Key`（请求体可选）。
+        触发本实例配置快照重建；失败返回 500 `INTERNAL` 且旧持有者继续服务。
+        写栅栏 F1/F2 开启时同样返回 503 `SETTINGS_WRITE_FENCE_ACTIVE`（栅栏期间依赖自动收敛或滚动重启）。
+      security:
+        - pcSession: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: { type: string, pattern: '^[A-Za-z0-9_-]{8,128}$' }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                confirm: { type: boolean }
+      responses:
+        '200':
+          description: 快照重载结果
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReloadResult'
+        '401':
+          description: 未登录或会话失效（`AUTH_REQUIRED`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 缺少 `settings.credentials.manage`（`FORBIDDEN`）
           content:
             application/json:
               schema:
@@ -11414,7 +11861,55 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
-        '422': { $ref: '#/components/responses/ValidationFailed' }
+        '422':
+          description: 参数校验失败或缺少必填幂等键（`VALIDATION_FAILED`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: 限频命中（`RATE_LIMITED`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: '写栅栏拦截（`SETTINGS_WRITE_FENCE_ACTIVE`），响应头 `Retry-After: 30`'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /admin/settings/capabilities:
+    get:
+      tags: [admin, settings]
+      operationId: getAdminSettingsCapabilities
+      summary: 读取配置能力位、回调地址与版本（E7，只读）
+      description: |
+        Staff 身份 + `settings.manage` 或 `settings.credentials.manage` 任一即可读取。
+        返回 `config_version`、`source_mode`、能力位（`wechat_login_v4a_ready`、`sun_code_ready`、
+        `payment_ready`）、固定回调地址 `callback_urls` 与只读常量 `sun_code_ttl_seconds`（2592000）。
+      security:
+        - pcSession: []
+      responses:
+        '200':
+          description: 能力位只读视图
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CapabilityView'
+        '401':
+          description: 未登录或会话失效（`AUTH_REQUIRED`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 非 Staff 或缺少两项设置权限（`FORBIDDEN`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
 
   /agreements/{code}:
     get:
@@ -12562,6 +13057,34 @@ components:
             - DB_LOCK_TIMEOUT
             - DB_STATEMENT_TIMEOUT
             - INTERNAL
+            - AUTH_MINI_CODE_INVALID
+            - PAYMENT_CALLBACK_SIGNATURE_INVALID
+            - CUSTOMER_NOT_APPROVED
+            - CUSTOMER_PAY_DISABLED
+            - AUTH_MINI_PHONE_LOGIN_DISABLED
+            - INVITE_NOT_FOUND
+            - INVITE_SCENE_INVALID
+            - SETTINGS_LEGACY_WRITE_REMOVED
+            - REQUEST_FIELD_UNKNOWN
+            - CUSTOMER_PROFILE_INCOMPLETE
+            - PAYMENT_OPENID_NOT_BOUND
+            - PAYMENT_CONFIG_INCOMPLETE
+            - PAYMENT_CAPABILITY_NOT_READY
+            - CALLBACK_URL_NOT_CANONICAL
+            - ATTESTATION_INVALID
+            - PLATFORM_KEY_INVALID
+            - PLATFORM_KEY_CONFLICT
+            - RETIRE_WINDOW_CONFIRM_REQUIRED
+            - RETIRE_WINDOW_OUT_OF_RANGE
+            - SSRF_BLOCKED
+            - PAYMENT_CALLBACK_PAYLOAD_INVALID
+            - PAYMENT_CALLBACK_IDENTITY_MISMATCH
+            - CONFIG_VERSION_CONFLICT
+            - DRAFT_REVISION_CONFLICT
+            - PAYMENT_MERCHANT_IDENTITY_LOCKED
+            - PAYMENT_IDENTITY_BINDING_CONFLICT
+            - SUN_CODE_UNAVAILABLE
+            - SETTINGS_WRITE_FENCE_ACTIVE
         message:
           type: string
           description: 面向用户的中文提示；不得包含凭据或内部堆栈
@@ -12620,6 +13143,14 @@ components:
             数据库瞬时超时统一 503 且不带 `current_status`/`allowed_actions`：批量端点遇到
             DB_LOCK_TIMEOUT / DB_STATEMENT_TIMEOUT 时整批中止、释放幂等占位并原样返回该错误
             （已成功项不写 failed[]，也不缓存失败响应）；同键重试由客户端按 Retry-After 进行。
+        current_version:
+          type: integer
+          format: int64
+          description: 可选；全局 `expected_version` CAS 冲突（409 `CONFIG_VERSION_CONFLICT`）时返回库内当前 config version
+        current_draft_revision:
+          type: integer
+          format: int64
+          description: 可选；草稿 `expected_draft_revision` CAS 冲突（409 `DRAFT_REVISION_CONFLICT`）时返回库内当前草稿 revision
 
     StaffLoginResponse:
       type: object
@@ -16054,6 +16585,7 @@ components:
         after_sale_days: { type: integer, minimum: 0, maximum: 365 }
         auto_confirm_days: { type: integer, minimum: 0, maximum: 365 }
         cod_reminder_days: { type: integer, minimum: 1, maximum: 365 }
+        cod_enabled: { type: boolean }
 
     ShopSettingsPayment:
       type: object
@@ -16125,6 +16657,364 @@ components:
           example: '****abcd'
           description: 凭据掩码（末 4 位）；`configured=true` 且 `masked=null` 表示密文存在但当前密钥环无法解密
         amap_security_code_updated_at: { type: [string, 'null'], format: date-time }
+
+    DraftEnvelope:
+      type: object
+      description: E2-D 草稿保存请求严格闭集（多余键 422 `REQUEST_FIELD_UNKNOWN`；`values`/`secrets`/`clears` 按键闭集校验）
+      additionalProperties: false
+      required: [expected_draft_revision, confirm]
+      properties:
+        expected_draft_revision: { type: integer, format: int64 }
+        expected_version:
+          type: integer
+          format: int64
+          description: 可选提示版本（草稿保存不据此阻塞）
+        confirm:
+          type: boolean
+          enum: [true]
+          description: 必须显式为 true
+        current_password:
+          type: [string, 'null']
+          description: 敏感组必填；`sun_code` 组无需提供；口令不落审计/日志
+        values:
+          type: object
+          description: 按目标组非密键闭集补丁
+        secrets:
+          type: object
+          additionalProperties: { type: string }
+          description: 秘密短名到明文值的写入映射（仅写；短名闭集 api_v3_key/mch_private_key/app_secret/amap_key/amap_security_code）
+        clears:
+          type: array
+          items: { type: string }
+          description: 待清除秘密短名对应的清除标记闭集（`*_clear`）
+        attestations:
+          type: array
+          items: { type: string }
+          description: 可省略；保存时仅校验格式与未知键，必选条件在发布时裁决
+        change_summary:
+          type: string
+          maxLength: 500
+
+    DraftSecretState:
+      type: object
+      description: 草稿秘密状态（只回状态/掩码/指纹/密钥版本，永不回明文与密文）
+      required: [field, configured]
+      properties:
+        field:
+          type: string
+          enum: [api_v3_key, mch_private_key, app_secret, amap_key, amap_security_code]
+        configured: { type: boolean }
+        masked_tail:
+          type: string
+          pattern: '^\*{4}[A-Za-z0-9]{4}$'
+          example: '****aB3x'
+          description: 末 4 位掩码；未配置或不可展示时省略
+        fingerprint_sha256:
+          type: string
+          pattern: '^[0-9a-f]{64}$'
+          description: 小写 hex 64 位指纹；未配置时省略
+        key_version:
+          type: integer
+          format: int64
+
+    DraftView:
+      type: object
+      description: 草稿视图（E2-D/E2-R 响应；回滚响应另必带 `missing_secret_fields`）
+      required: [group, draft_revision, draft_dirty, values, secrets_state, clears_pending, updated_at]
+      properties:
+        group: { type: string, enum: [payment, miniprogram, sun_code, map] }
+        draft_revision: { type: integer, format: int64 }
+        draft_dirty: { type: boolean }
+        expected_version_hint: { type: integer, format: int64 }
+        values: { type: object }
+        secrets_state:
+          type: array
+          items:
+            $ref: '#/components/schemas/DraftSecretState'
+        clears_pending:
+          type: array
+          items: { type: string }
+        updated_at: { type: string, format: date-time }
+        unchanged: { type: boolean }
+        missing_secret_fields:
+          type: array
+          items: { type: string }
+
+    PublishRequest:
+      type: object
+      description: E2-P 发布请求严格闭集；`group` 与 `groups` 二选一（`groups` 长度 1–2 且元素唯一）
+      additionalProperties: false
+      required: [expected_version, draft_revisions, confirm]
+      properties:
+        group: { type: string, enum: [payment, miniprogram, sun_code, map] }
+        groups:
+          type: array
+          minItems: 1
+          maxItems: 2
+          uniqueItems: true
+          items: { type: string, enum: [payment, miniprogram, sun_code, map] }
+        expected_version: { type: integer, format: int64 }
+        draft_revisions:
+          type: object
+          additionalProperties: { type: integer, format: int64 }
+          description: 组名到期望草稿 revision 的 CAS 映射（必填）
+        confirm:
+          type: boolean
+          enum: [true]
+        current_password:
+          type: [string, 'null']
+          description: 敏感组必填；`sun_code` 单组发布免密码
+        attestations:
+          type: array
+          items:
+            type: string
+            enum:
+              - appid_namespace_warning_confirmed
+              - appsecret_corotation_confirmed
+              - external_checklist_confirmed
+              - merchant_identity_initial_bind_confirmed
+              - trial_warning_confirmed
+        retire_window_hours: { type: integer, minimum: 1, maximum: 72, default: 24 }
+        extended_retire: { type: boolean, default: false }
+        previous_window_hours: { type: integer, minimum: 1, maximum: 24, default: 24 }
+        emergency_retire_key_ids:
+          type: array
+          items: { type: string }
+        change_summary: { type: string, maxLength: 500 }
+
+    PublishResult:
+      type: object
+      description: E2-P 发布结果（`source_mode` 为发布后实际值：含 payment 组发布为 db，纯非支付组发布回显未变模式）
+      required: [config_version, source_mode, unchanged, groups, attestations_recorded]
+      properties:
+        config_version: { type: integer, format: int64 }
+        source_mode: { type: string, enum: [db, env] }
+        unchanged: { type: boolean }
+        groups:
+          type: array
+          items:
+            type: object
+            required: [group, active_revision, draft_revision, unchanged]
+            properties:
+              group: { type: string, enum: [payment, miniprogram, sun_code, map] }
+              active_revision: { type: integer, format: int64 }
+              draft_revision: { type: integer, format: int64 }
+              unchanged: { type: boolean }
+        attestations_recorded:
+          type: array
+          items: { type: string }
+        apiv3_previous_expires_at:
+          type: [string, 'null']
+          format: date-time
+
+    DiscardRequest:
+      type: object
+      description: E2-X 丢弃草稿请求严格闭集（恰四键）
+      additionalProperties: false
+      required: [expected_draft_revision, expected_version, confirm]
+      properties:
+        expected_draft_revision: { type: integer, format: int64 }
+        expected_version: { type: integer, format: int64 }
+        confirm:
+          type: boolean
+          enum: [true]
+        current_password:
+          type: [string, 'null']
+
+    DiscardResult:
+      type: object
+      description: E2-X 丢弃草稿结果
+      required: [draft_revision, draft_dirty]
+      properties:
+        draft_revision: { type: integer, format: int64 }
+        draft_dirty: { type: boolean, enum: [false] }
+
+    RollbackCreateRequest:
+      type: object
+      description: E2-R 回滚生成草稿请求严格闭集；`target_revision_no` 与 `target_config_version` 二选一
+      additionalProperties: false
+      required: [reason, expected_draft_revision, confirm]
+      properties:
+        target_revision_no:
+          type: integer
+          format: int64
+          description: 目标组内 revision_no；与 target_config_version 二选一
+        target_config_version:
+          type: integer
+          format: int64
+          description: 目标全局 config_version；与 target_revision_no 二选一
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 500
+          description: 人工填写的回滚说明自由文本（仅入草稿/变更说明，不进审计机器码载荷）
+        expected_draft_revision: { type: integer, format: int64 }
+        expected_version: { type: integer, format: int64 }
+        confirm:
+          type: boolean
+          enum: [true]
+        current_password:
+          type: [string, 'null']
+          description: 敏感组必填；schema 层可选以兼容无秘密组
+
+    RevertEnvRequest:
+      type: object
+      description: E2-V env 回切请求严格闭集（恰四键；幂等键仅经请求头传递）
+      additionalProperties: false
+      required: [expected_version, reason_code, confirm, current_password]
+      properties:
+        expected_version: { type: integer, format: int64 }
+        reason_code:
+          type: string
+          enum: [rollback_image, drill, emergency]
+        confirm:
+          type: boolean
+          enum: [true]
+        current_password:
+          type: string
+          minLength: 1
+
+    RevertEnvResult:
+      type: object
+      description: E2-V env 回切结果
+      required: [config_version, payment_source_mode, online_pay_enabled, active_revision]
+      properties:
+        config_version: { type: integer, format: int64 }
+        payment_source_mode: { type: string, enum: [env] }
+        online_pay_enabled: { type: boolean, enum: [false] }
+        active_revision: { type: integer, format: int64 }
+
+    ReloadResult:
+      type: object
+      description: E6 快照重载结果
+      required: [config_version, reloaded]
+      properties:
+        config_version: { type: integer, format: int64 }
+        reloaded: { type: boolean }
+
+    CredentialStateView:
+      type: object
+      description: 凭据掩码状态对象（仅状态/掩码/指纹/版本，不含明文或密文）
+      required: [configured]
+      properties:
+        field: { type: string }
+        configured: { type: boolean }
+        masked_tail:
+          type: [string, 'null']
+          pattern: '^\*{4}[A-Za-z0-9]{4}$'
+        fingerprint_sha256:
+          type: [string, 'null']
+          pattern: '^[0-9a-f]{64}$'
+        key_version: { type: [integer, 'null'], format: int64 }
+        decrypt_error: { type: boolean }
+
+    SettingsStateView:
+      type: object
+      description: E1 聚合状态读模型（秘密仅 `*_state` 掩码对象，永不回明文）
+      required: [config_version, payment_source_mode, fence_mode, groups, shop, trade, miniprogram, map, payment]
+      properties:
+        config_version: { type: integer, format: int64 }
+        payment_source_mode: { type: string, enum: [db, env] }
+        fence_mode: { type: string, enum: ['off', 'rolling', 'rollback'] }
+        groups:
+          type: array
+          items:
+            type: object
+            required: [group, active_revision, draft_revision, draft_dirty, last_published_config_version]
+            properties:
+              group: { type: string, enum: [payment, miniprogram, sun_code, map] }
+              active_revision: { type: integer, format: int64 }
+              draft_revision: { type: integer, format: int64 }
+              draft_dirty: { type: boolean }
+              last_published_config_version: { type: [integer, 'null'], format: int64 }
+        shop:
+          $ref: '#/components/schemas/ShopSettingsShop'
+        trade:
+          $ref: '#/components/schemas/ShopSettingsTrade'
+        miniprogram:
+          type: object
+          required: [app_id, app_secret_state]
+          properties:
+            app_id: { type: string }
+            app_secret_state:
+              $ref: '#/components/schemas/CredentialStateView'
+        map:
+          type: object
+          required: [amap_key_state, amap_security_code_state]
+          properties:
+            amap_key_state:
+              $ref: '#/components/schemas/CredentialStateView'
+            amap_security_code_state:
+              $ref: '#/components/schemas/CredentialStateView'
+        payment:
+          type: object
+          required:
+            - wechat_mch_id
+            - wechat_pay_app_id
+            - effective_appid
+            - wechat_mch_serial_no
+            - notify_url
+            - refund_notify_url
+            - online_pay_enabled
+            - identity_locked
+            - locked_mch_id
+            - locked_effective_appid
+            - key_states
+            - platform_keys
+          properties:
+            wechat_mch_id: { type: string }
+            wechat_pay_app_id: { type: string }
+            effective_appid: { type: string }
+            wechat_mch_serial_no: { type: string }
+            notify_url: { type: string }
+            refund_notify_url: { type: string }
+            online_pay_enabled: { type: boolean }
+            identity_locked: { type: boolean }
+            locked_mch_id: { type: [string, 'null'] }
+            locked_effective_appid: { type: [string, 'null'] }
+            key_states:
+              type: array
+              items:
+                $ref: '#/components/schemas/CredentialStateView'
+            platform_keys:
+              type: array
+              items:
+                type: object
+                required: [key_id, status, not_before, retired_after, fingerprint]
+                properties:
+                  key_id: { type: string }
+                  status: { type: string }
+                  not_before: { type: string, format: date-time }
+                  retired_after: { type: [string, 'null'], format: date-time }
+                  fingerprint: { type: string }
+            apiv3_previous_expires_at:
+              type: [string, 'null']
+              format: date-time
+
+    CapabilityView:
+      type: object
+      description: E7 能力位/版本/回调地址只读视图
+      required: [config_version, source_mode, capabilities, callback_urls, sun_code_ttl_seconds]
+      properties:
+        config_version: { type: integer, format: int64 }
+        source_mode: { type: string, enum: [db, env] }
+        capabilities:
+          type: object
+          required: [wechat_login_v4a_ready, sun_code_ready, payment_ready]
+          properties:
+            wechat_login_v4a_ready: { type: boolean }
+            sun_code_ready: { type: boolean }
+            payment_ready: { type: boolean }
+        callback_urls:
+          type: object
+          required: [order, refund]
+          properties:
+            order: { type: string }
+            refund: { type: string }
+        sun_code_ttl_seconds:
+          type: integer
+          example: 2592000
+          description: 只读常量回显（2592000 秒，30 天），无修改入口
 
     AgreementVersion:
       type: object

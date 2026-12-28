@@ -55,6 +55,8 @@ pub struct NewPayment {
     pub amount_cent: i64,
     /// 渠道商户单号，带 `B2B` 业务前缀（ADR-004 K5）。
     pub out_trade_no: String,
+    /// 下单时捕获的全局配置快照版本（诊断列，非身份/密钥列）。
+    pub config_version: Option<i64>,
 }
 
 /// 渠道通知落库入参（`notification_key` 唯一，先插再处理）。
@@ -217,6 +219,12 @@ impl PaymentFacade {
         self.gateway.merchant()
     }
 
+    /// 当前生效的商户号与 AppID（快照网关取当前租约值，非快照网关回退 `merchant`）。
+    #[must_use]
+    pub fn current_merchant(&self) -> (String, String) {
+        self.gateway.current_merchant()
+    }
+
     /// 渠道下单（外部 IO，必须在资金事务之前完成）。
     ///
     /// 回调地址由门面用配置补齐：调用点只描述「这一单多少钱」，不关心部署域名。
@@ -229,6 +237,22 @@ impl PaymentFacade {
             ..request.clone()
         };
         self.gateway.prepay(&request).await
+    }
+
+    /// 用锁内捕获的支付租约发起下单（事务外调用，避免换用新提交的商户身份）。
+    pub async fn prepay_with_lease(
+        &self,
+        request: &PrepayRequest,
+        lease: Option<&b2b_core::settings_config::PaymentLease>,
+    ) -> Result<PrepayParams, AppError> {
+        let request = PrepayRequest {
+            notify_url: request
+                .notify_url
+                .clone()
+                .or_else(|| self.notify_url.clone()),
+            ..request.clone()
+        };
+        self.gateway.prepay_with_lease(&request, lease).await
     }
 
     /// 主动查单（外部 IO）。

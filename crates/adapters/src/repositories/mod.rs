@@ -88,3 +88,5 @@ pub use settlements::PgSettlements;
 pub use sign_records::PgSigns;
 pub use stock_ops::PgStockOps;
 pub use transfer_requests::PgTransferRequests;
+pub mod settings_config;
+pub use settings_config::PgSettingsConfig;

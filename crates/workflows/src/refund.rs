@@ -112,6 +112,7 @@ pub struct RefundWorkflow {
     invoices: Arc<InvoiceFacade>,
     /// M4-09 G3：退款成功同事务追加台账。
     ledger: Arc<CashLedgerFacade>,
+    snapshot_sync: Option<Arc<dyn b2b_core::settings_config::SnapshotSync>>,
 }
 
 impl RefundWorkflow {
@@ -152,7 +153,30 @@ impl RefundWorkflow {
             delivery,
             invoices,
             ledger,
+            snapshot_sync: None,
         }
+    }
+
+    /// 注入配置快照源：开启后在线退款（发起/重试）在写事务前检查出站熔断。
+    #[must_use]
+    pub fn with_snapshot_sync(
+        mut self,
+        sync: Arc<dyn b2b_core::settings_config::SnapshotSync>,
+    ) -> Self {
+        self.snapshot_sync = Some(sync);
+        self
+    }
+
+    async fn ensure_refund_breaker_allowed(&self) -> Result<(), AppError> {
+        if let Some(sync) = self.snapshot_sync.as_ref() {
+            let snap = sync.sync_throttled().await?;
+            if snap.gateway_disabled {
+                return Err(AppError::PaymentCapabilityNotReady {
+                    details: vec![FieldError::new("gateway", "breaker_on")],
+                });
+            }
+        }
+        Ok(())
     }
 
     fn funds_deps(&self) -> crate::funds::RefundFundsDeps<'_> {
@@ -222,6 +246,39 @@ impl RefundWorkflow {
         let session = session.ok_or(AppError::AuthRequired)?;
         validate_create(request)?;
         ensure_refund_permission(session)?;
+        // 出站熔断只拦在线退款且必须在写事务/幂等占位之前；纯线下退款不检查。
+        if self.snapshot_sync.is_some() {
+            let is_online = match request.channel.as_deref() {
+                Some("offline") => false,
+                Some("wechat") => true,
+                _ => {
+                    let mut probe = self.uow.begin().await?;
+                    let payment_method = async {
+                        let Some(after_sale) = self
+                            .after_sales
+                            .find_by_no(&mut *probe, &request.after_sale_no)
+                            .await?
+                        else {
+                            return Ok::<_, AppError>(None);
+                        };
+                        Ok(self
+                            .trade
+                            .find_order_detail(&mut *probe, &after_sale.order_no)
+                            .await?
+                            .map(|detail| detail.payment_method))
+                    }
+                    .await;
+                    if let Err(err) = probe.rollback().await {
+                        warn!(error = %err, "退款熔断渠道探测回滚失败");
+                    }
+                    payment_method?
+                        .is_some_and(|method| resolve_channel(None, &method).ok() == Some("wechat"))
+                }
+            };
+            if is_online {
+                self.ensure_refund_breaker_allowed().await?;
+            }
+        }
         let now = self.clock.now();
         let request_hash = quote_version_hash(&json!({
             "after_sale_no": request.after_sale_no,
@@ -907,6 +964,20 @@ impl RefundWorkflow {
         ensure_refund_permission(session)?;
         validate_refund_no(refund_no)?;
         validate_idem(idempotency_key, "重试退款")?;
+        // 重试仅限线上渠道（old.channel == wechat），在写事务/幂等占位前拦熔断。
+        if self.snapshot_sync.is_some() {
+            let is_wechat = {
+                let mut probe = self.uow.begin().await?;
+                let found = self.refunds.find_by_no(&mut *probe, refund_no).await;
+                if let Err(err) = probe.rollback().await {
+                    warn!(error = %err, "退款重试熔断探测回滚失败");
+                }
+                found?.is_some_and(|record| record.channel == "wechat")
+            };
+            if is_wechat {
+                self.ensure_refund_breaker_allowed().await?;
+            }
+        }
         let now = self.clock.now();
         let hash = quote_version_hash(&json!({ "refund_no": refund_no }));
 

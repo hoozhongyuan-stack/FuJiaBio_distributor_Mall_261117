@@ -51,6 +51,7 @@ uuid = { version = "1", features = ["v4"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json", "fmt"] }
 url = "2"
+zeroize = "1"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

@@ -59,6 +59,10 @@ pub enum AppError {
     #[error("资源正被占用，请稍后重试")]
     DbLockTimeout,
 
+    /// 配置中心支付身份咨询锁等待超时（R3.3.1）：对外同为 `DB_LOCK_TIMEOUT` 503，`Retry-After` 为 2s。
+    #[error("资源正被占用，请稍后重试")]
+    PaymentIdentityLockTimeout,
+
     /// PostgreSQL `57014 query_canceled`（语句执行超时）：503 + 可重试提示。
     #[error("数据查询超时，请稍后重试")]
     DbStatementTimeout,
@@ -323,6 +327,64 @@ pub enum AppError {
     #[error("对账金额与账本明细不一致")]
     ReconAmountMismatch { details: Vec<FieldError> },
 
+    // ---- 配置中心 v4.0（R4.0.2 新增码闭集）----
+    #[error("小程序登录凭证无效，请重新登录")]
+    MiniCodeInvalid,
+    #[error("回调验签失败")]
+    CallbackSignatureInvalid,
+    #[error("客户尚未通过审核")]
+    CustomerNotApproved,
+    #[error("当前客户未开通在线支付")]
+    CustomerPayDisabled,
+    #[error("手机号一键登录未开放，请使用账号密码或微信授权登录")]
+    MiniPhoneLoginDisabled,
+    #[error("邀请不存在或已失效")]
+    InviteNotFound,
+    #[error("邀请场景无效或不存在")]
+    InviteSceneInvalid,
+    #[error("该直写入口已废止，请使用草稿/发布接口")]
+    SettingsLegacyWriteRemoved { details: Vec<FieldError> },
+    #[error("请求包含未知或不兼容字段")]
+    RequestFieldUnknown { details: Vec<FieldError> },
+    #[error("客户资料尚未完善")]
+    CustomerProfileIncomplete,
+    #[error("当前支付身份未绑定 openid")]
+    PaymentOpenidNotBound,
+    #[error("支付配置不完整或不可解密")]
+    PaymentConfigIncomplete { details: Vec<FieldError> },
+    #[error("当前支付能力未就绪")]
+    PaymentCapabilityNotReady { details: Vec<FieldError> },
+    #[error("回调地址不符合 canonical 规则")]
+    CallbackUrlNotCanonical { details: Vec<FieldError> },
+    #[error("发布确认项不合法或缺失")]
+    AttestationInvalid { details: Vec<FieldError> },
+    #[error("平台公钥格式无效")]
+    PlatformKeyInvalid { details: Vec<FieldError> },
+    #[error("相同 key_id 的公钥内容不可变")]
+    PlatformKeyConflict { details: Vec<FieldError> },
+    #[error("延长平台公钥退役窗口需确认 extended_retire")]
+    RetireWindowConfirmRequired,
+    #[error("公钥退役窗口超出允许范围")]
+    RetireWindowOutOfRange,
+    #[error("探测目标地址不被允许")]
+    SsrfBlocked,
+    #[error("回调报文解密或结构无效")]
+    CallbackPayloadInvalid,
+    #[error("回调商户或应用身份不匹配")]
+    CallbackIdentityMismatch,
+    #[error("全局配置版本与预期不符")]
+    ConfigVersionConflict { current_version: i64 },
+    #[error("草稿版本与预期不符")]
+    DraftRevisionConflict { current_draft_revision: i64 },
+    #[error("支付商户身份已锁定，不可变更")]
+    PaymentMerchantIdentityLocked { details: Vec<FieldError> },
+    #[error("支付身份首次绑定冲突")]
+    PaymentIdentityBindingConflict,
+    #[error("太阳码当前不可用，请稍后重试")]
+    SunCodeUnavailable,
+    #[error("配置写维护栅栏已开启，请稍后重试")]
+    SettingsWriteFenceActive,
+
     /// M0 骨架占位：该门面尚未实现业务规则。**只用于内部**，对外一律 500 `INTERNAL`。
     #[error("未实现：{0}")]
     NotImplemented(&'static str),
@@ -387,7 +449,34 @@ impl AppError {
             | Self::TransferVarianceAlreadyClosed { .. }
             | Self::InvoiceAlreadyIssued { .. }
             | Self::SettlementPeriodOverlap { .. } => 409,
-            Self::DbLockTimeout | Self::DbStatementTimeout => 503,
+            Self::MiniCodeInvalid | Self::CallbackSignatureInvalid => 401,
+            Self::CustomerNotApproved
+            | Self::CustomerPayDisabled
+            | Self::MiniPhoneLoginDisabled => 403,
+            Self::InviteNotFound | Self::InviteSceneInvalid => 404,
+            Self::SettingsLegacyWriteRemoved { .. } => 410,
+            Self::CallbackPayloadInvalid | Self::CallbackIdentityMismatch => 400,
+            Self::RequestFieldUnknown { .. }
+            | Self::CustomerProfileIncomplete
+            | Self::PaymentOpenidNotBound
+            | Self::PaymentConfigIncomplete { .. }
+            | Self::PaymentCapabilityNotReady { .. }
+            | Self::CallbackUrlNotCanonical { .. }
+            | Self::AttestationInvalid { .. }
+            | Self::PlatformKeyInvalid { .. }
+            | Self::PlatformKeyConflict { .. }
+            | Self::RetireWindowConfirmRequired
+            | Self::RetireWindowOutOfRange
+            | Self::SsrfBlocked => 422,
+            Self::ConfigVersionConflict { .. }
+            | Self::DraftRevisionConflict { .. }
+            | Self::PaymentMerchantIdentityLocked { .. }
+            | Self::PaymentIdentityBindingConflict
+            | Self::SunCodeUnavailable => 409,
+            Self::SettingsWriteFenceActive
+            | Self::DbLockTimeout
+            | Self::PaymentIdentityLockTimeout
+            | Self::DbStatementTimeout => 503,
             // 未实现是「服务端还没做好」，不是「功能不存在」，对外按内部错误处理。
             Self::NotImplemented(_) | Self::Internal(_) => 500,
         }
@@ -399,7 +488,35 @@ impl AppError {
             Self::AuthRequired => "AUTH_REQUIRED",
             Self::InvalidCredentials => "INVALID_CREDENTIALS",
             Self::RateLimited { .. } => "RATE_LIMITED",
-            Self::DbLockTimeout => "DB_LOCK_TIMEOUT",
+            Self::MiniCodeInvalid => "AUTH_MINI_CODE_INVALID",
+            Self::CallbackSignatureInvalid => "PAYMENT_CALLBACK_SIGNATURE_INVALID",
+            Self::CustomerNotApproved => "CUSTOMER_NOT_APPROVED",
+            Self::CustomerPayDisabled => "CUSTOMER_PAY_DISABLED",
+            Self::MiniPhoneLoginDisabled => "AUTH_MINI_PHONE_LOGIN_DISABLED",
+            Self::InviteNotFound => "INVITE_NOT_FOUND",
+            Self::InviteSceneInvalid => "INVITE_SCENE_INVALID",
+            Self::SettingsLegacyWriteRemoved { .. } => "SETTINGS_LEGACY_WRITE_REMOVED",
+            Self::RequestFieldUnknown { .. } => "REQUEST_FIELD_UNKNOWN",
+            Self::CustomerProfileIncomplete => "CUSTOMER_PROFILE_INCOMPLETE",
+            Self::PaymentOpenidNotBound => "PAYMENT_OPENID_NOT_BOUND",
+            Self::PaymentConfigIncomplete { .. } => "PAYMENT_CONFIG_INCOMPLETE",
+            Self::PaymentCapabilityNotReady { .. } => "PAYMENT_CAPABILITY_NOT_READY",
+            Self::CallbackUrlNotCanonical { .. } => "CALLBACK_URL_NOT_CANONICAL",
+            Self::AttestationInvalid { .. } => "ATTESTATION_INVALID",
+            Self::PlatformKeyInvalid { .. } => "PLATFORM_KEY_INVALID",
+            Self::PlatformKeyConflict { .. } => "PLATFORM_KEY_CONFLICT",
+            Self::RetireWindowConfirmRequired => "RETIRE_WINDOW_CONFIRM_REQUIRED",
+            Self::RetireWindowOutOfRange => "RETIRE_WINDOW_OUT_OF_RANGE",
+            Self::SsrfBlocked => "SSRF_BLOCKED",
+            Self::CallbackPayloadInvalid => "PAYMENT_CALLBACK_PAYLOAD_INVALID",
+            Self::CallbackIdentityMismatch => "PAYMENT_CALLBACK_IDENTITY_MISMATCH",
+            Self::ConfigVersionConflict { .. } => "CONFIG_VERSION_CONFLICT",
+            Self::DraftRevisionConflict { .. } => "DRAFT_REVISION_CONFLICT",
+            Self::PaymentMerchantIdentityLocked { .. } => "PAYMENT_MERCHANT_IDENTITY_LOCKED",
+            Self::PaymentIdentityBindingConflict => "PAYMENT_IDENTITY_BINDING_CONFLICT",
+            Self::SunCodeUnavailable => "SUN_CODE_UNAVAILABLE",
+            Self::SettingsWriteFenceActive => "SETTINGS_WRITE_FENCE_ACTIVE",
+            Self::DbLockTimeout | Self::PaymentIdentityLockTimeout => "DB_LOCK_TIMEOUT",
             Self::DbStatementTimeout => "DB_STATEMENT_TIMEOUT",
             Self::Forbidden => "FORBIDDEN",
             Self::IdentityDisabled => "IDENTITY_DISABLED",
@@ -551,6 +668,58 @@ impl AppError {
                 "to_warehouse_id",
                 "调出仓与调入仓不能相同",
             )]),
+            Self::SettingsLegacyWriteRemoved { details }
+            | Self::PaymentMerchantIdentityLocked { details }
+            | Self::RequestFieldUnknown { details }
+            | Self::PaymentConfigIncomplete { details }
+            | Self::PaymentCapabilityNotReady { details }
+            | Self::CallbackUrlNotCanonical { details }
+            | Self::AttestationInvalid { details }
+            | Self::PlatformKeyInvalid { details }
+            | Self::PlatformKeyConflict { details } => {
+                if details.is_empty() {
+                    None
+                } else {
+                    Some(details.clone())
+                }
+            }
+            Self::ConfigVersionConflict { .. } => {
+                Some(vec![FieldError::new("expected_version", "stale")])
+            }
+            Self::DraftRevisionConflict { .. } => {
+                Some(vec![FieldError::new("expected_draft_revision", "stale")])
+            }
+            Self::CustomerPayDisabled => Some(vec![FieldError::new(
+                "customers.online_pay_enabled",
+                "disabled",
+            )]),
+            Self::CustomerDisabled => Some(vec![FieldError::new("customers.status", "disabled")]),
+            Self::RetireWindowConfirmRequired => {
+                Some(vec![FieldError::new("extended_retire", "required")])
+            }
+            Self::RetireWindowOutOfRange => {
+                Some(vec![FieldError::new("retire_window_hours", "out_of_range")])
+            }
+            _ => None,
+        }
+    }
+
+    /// 配置中心全局版本 CAS 冲突时放在信封顶层的 `current_version`。
+    #[must_use]
+    pub fn current_version(&self) -> Option<i64> {
+        match self {
+            Self::ConfigVersionConflict { current_version } => Some(*current_version),
+            _ => None,
+        }
+    }
+
+    /// 配置中心草稿版本 CAS 冲突时放在信封顶层的 `current_draft_revision`。
+    #[must_use]
+    pub fn current_draft_revision(&self) -> Option<i64> {
+        match self {
+            Self::DraftRevisionConflict {
+                current_draft_revision,
+            } => Some(*current_draft_revision),
             _ => None,
         }
     }
@@ -658,7 +827,10 @@ impl AppError {
             Self::RateLimited {
                 retry_after_seconds,
             } => Some(*retry_after_seconds),
-            Self::DbLockTimeout | Self::DbStatementTimeout => Some(1),
+            Self::DbLockTimeout => Some(1),
+            Self::PaymentIdentityLockTimeout => Some(2),
+            Self::DbStatementTimeout => Some(1),
+            Self::SettingsWriteFenceActive => Some(30),
             _ => None,
         }
     }
@@ -720,6 +892,15 @@ mod tests {
         assert_eq!(AppError::DbLockTimeout.http_status(), 503);
         assert_eq!(AppError::DbLockTimeout.code(), "DB_LOCK_TIMEOUT");
         assert_eq!(AppError::DbLockTimeout.retry_after_seconds(), Some(1));
+        assert_eq!(AppError::PaymentIdentityLockTimeout.http_status(), 503);
+        assert_eq!(
+            AppError::PaymentIdentityLockTimeout.code(),
+            "DB_LOCK_TIMEOUT"
+        );
+        assert_eq!(
+            AppError::PaymentIdentityLockTimeout.retry_after_seconds(),
+            Some(2)
+        );
         assert_eq!(AppError::DbStatementTimeout.http_status(), 503);
         assert_eq!(AppError::DbStatementTimeout.code(), "DB_STATEMENT_TIMEOUT");
         assert_eq!(AppError::DbStatementTimeout.retry_after_seconds(), Some(1));

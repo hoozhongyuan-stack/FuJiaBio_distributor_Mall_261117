@@ -290,6 +290,8 @@ pub const PERMISSION_CODES: &[&str] = &[
     // B3/S9：素材与素材分组写授权项（迁移不回填，引导账号受控授予）；
     // marketing.decorate 保留为装修引用侧权限。
     "material.manage",
+    // 配置中心：凭据读写专用授权项；不得加入引导授予集，只能带外或已持码者委派。
+    "settings.credentials.manage",
 ];
 
 /// 权限组（角色）。

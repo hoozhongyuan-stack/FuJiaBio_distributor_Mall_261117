@@ -197,12 +197,24 @@ SELECT pg_temp.expect_true(
   AND NOT has_column_privilege('b2b_login', 'app_secrets', 'name', 'UPDATE'),
   '0025 b2b_login 继承凭据读写删且 UPDATE 仅列级'
 );
+-- 终态（DB 34，0031 已执行）：b2b_ro 对 app_secrets 基表零特权，仅可读三列元数据视图 app_secrets_meta。
 SELECT pg_temp.expect_true(
-  has_table_privilege('b2b_ro', 'app_secrets', 'SELECT')
+  NOT has_table_privilege('b2b_ro', 'app_secrets', 'SELECT')
   AND NOT has_table_privilege('b2b_ro', 'app_secrets', 'INSERT')
   AND NOT has_table_privilege('b2b_ro', 'app_secrets', 'UPDATE')
   AND NOT has_table_privilege('b2b_ro', 'app_secrets', 'DELETE'),
-  '0025 b2b_ro 只读凭据密文'
+  '0025(终态) b2b_ro 对 app_secrets 基表 SELECT/INSERT/UPDATE/DELETE 全 false'
+);
+SELECT pg_temp.expect_true(
+  to_regclass('public.app_secrets_meta') IS NOT NULL
+  AND (SELECT count(*) FROM information_schema.columns
+        WHERE table_schema = 'public' AND table_name = 'app_secrets_meta') = 3
+  AND (SELECT count(*) FROM information_schema.columns
+        WHERE table_schema = 'public' AND table_name = 'app_secrets_meta'
+          AND column_name IN ('name', 'key_version', 'updated_at')) = 3
+  AND has_table_privilege('b2b_ro', 'app_secrets_meta', 'SELECT')
+  AND has_table_privilege('b2b_app', 'app_secrets_meta', 'SELECT'),
+  '0025(终态) app_secrets_meta 视图存在、仅三列且 b2b_ro/b2b_app 可读'
 );
 SELECT pg_temp.expect_true(
   has_table_privilege('b2b_app', 'shop_settings', 'SELECT')

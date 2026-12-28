@@ -22,10 +22,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use b2b_core::ports::{BoxFuture, PaymentGateway};
+use b2b_core::settings_config::PlatformKeyRuntime;
 use b2b_core::{
     AppError, ChannelNotification, ChannelNotificationHeaders, ChannelPaymentState,
     ChannelQueryResult, ChannelRefundNotification, ChannelRefundResult, ChannelRefundState, Clock,
-    PrepayParams, PrepayRequest, RefundRequest,
+    FieldError, PrepayParams, PrepayRequest, RefundRequest,
 };
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
@@ -36,6 +37,7 @@ use rsa::pkcs1::{DecodeRsaPrivateKey, DecodeRsaPublicKey};
 use rsa::pkcs1v15::{Signature, SigningKey, VerifyingKey};
 use rsa::pkcs8::{DecodePrivateKey, DecodePublicKey};
 use rsa::signature::{SignatureEncoding, Signer, Verifier};
+use rsa::traits::PublicKeyParts;
 use rsa::{RsaPrivateKey, RsaPublicKey};
 use serde_json::{Value, json};
 use sha2::Sha256;
@@ -76,7 +78,7 @@ impl std::fmt::Debug for WechatpayConfig {
             .field("mchid", &self.mchid)
             .field("appid", &self.appid)
             .field("serial_no", &self.serial_no)
-            .field("private_key_path", &self.private_key_path)
+            .field("private_key_path", &"<redacted>")
             .field("apiv3_key", &"<redacted>")
             .field("platform_public_key_id", &self.platform_public_key_id)
             .field("platform_public_key_path", &self.platform_public_key_path)
@@ -202,9 +204,24 @@ impl WechatHttpTransport for ReqwestTransport {
 pub struct WechatGateway {
     config: Arc<WechatpayConfig>,
     private_key: RsaPrivateKey,
-    platform_public_key: RsaPublicKey,
+    platform_public_key: Option<RsaPublicKey>,
     transport: Arc<dyn WechatHttpTransport>,
     clock: Arc<dyn Clock>,
+    /// 配置中心快照 lease 模式运行时（`Some` 时回调走双时间窗选 key、previous APIv3 双解与新错误码）。
+    lease_runtime: Option<Arc<LeaseRuntime>>,
+}
+
+struct LeaseRuntime {
+    platform_keys: Vec<LeasePlatformKey>,
+    apiv3_previous_key: Option<String>,
+}
+
+struct LeasePlatformKey {
+    key_id: String,
+    public_key: RsaPublicKey,
+    not_before: DateTime<Utc>,
+    retired_after: DateTime<Utc>,
+    status: String,
 }
 
 impl std::fmt::Debug for WechatGateway {
@@ -230,9 +247,288 @@ impl WechatGateway {
         Ok(Self {
             config: Arc::new(config),
             private_key,
+            platform_public_key: Some(platform_public_key),
+            transport,
+            clock,
+            lease_runtime: None,
+        })
+    }
+
+    /// 以内存 PEM 与配置快照 lease 平台公钥集合构造网关（不落盘、不读文件路径）。
+    ///
+    /// `config` 中 `mchid = lease.mch_id`、`appid = lease.effective_appid`、
+    /// `serial_no = lease.mch_serial_no`（商户证书序列号，只用于请求 `Authorization`，
+    /// 与回调头 `Wechatpay-Serial` 的平台公钥 `key_id` 不同）、`apiv3_key` 为 32 字节当前 APIv3 密钥。
+    /// 回调头 `Wechatpay-Serial` 按平台公钥 `key_id` 在 `platform_keys` 内做双时间窗选 key。
+    pub fn from_lease_pem(
+        mut config: WechatpayConfig,
+        private_key_pem: &str,
+        platform_keys: &[PlatformKeyRuntime],
+        apiv3_previous_key: Option<String>,
+        transport: Arc<dyn WechatHttpTransport>,
+        clock: Arc<dyn Clock>,
+    ) -> Result<Self, AppError> {
+        let mut missing = Vec::new();
+        for (field, value) in [
+            ("mch_id", config.mchid.as_str()),
+            ("effective_appid", config.appid.as_str()),
+            ("mch_serial_no", config.serial_no.as_str()),
+            ("api_base", config.api_base.as_str()),
+        ] {
+            if value.trim().is_empty() {
+                missing.push(FieldError::new(field, "missing"));
+            }
+        }
+        if !missing.is_empty() {
+            return Err(AppError::PaymentConfigIncomplete { details: missing });
+        }
+        if config.apiv3_key.len() != 32 {
+            return Err(AppError::PaymentConfigIncomplete {
+                details: vec![FieldError::new("apiv3_key", "undecryptable")],
+            });
+        }
+        if let Some(prev) = apiv3_previous_key.as_deref() {
+            if prev.len() != 32 {
+                return Err(AppError::PaymentConfigIncomplete {
+                    details: vec![FieldError::new("apiv3_previous_key", "undecryptable")],
+                });
+            }
+        }
+
+        let private_key = load_private_key_from_pem(private_key_pem)?;
+        let mut parsed_keys = Vec::with_capacity(platform_keys.len());
+        for pk in platform_keys {
+            // R3.4.2：平台公钥仅允许 SPKI（BEGIN PUBLIC KEY）且 RSA >= 2048。
+            let public_key =
+                RsaPublicKey::from_public_key_pem(&pk.public_key_pem).map_err(|_| {
+                    AppError::PlatformKeyInvalid {
+                        details: vec![FieldError::new("public_key_pem", "invalid_pem")],
+                    }
+                })?;
+            if public_key.size() < 256 {
+                return Err(AppError::PlatformKeyInvalid {
+                    details: vec![FieldError::new("public_key_pem", "key_too_short")],
+                });
+            }
+            parsed_keys.push(LeasePlatformKey {
+                key_id: pk.key_id.clone(),
+                public_key,
+                not_before: pk.not_before,
+                retired_after: pk.retired_after,
+                status: pk.status.clone(),
+            });
+        }
+
+        let platform_public_key = parsed_keys
+            .iter()
+            .find(|k| k.status == "active")
+            .or_else(|| parsed_keys.first())
+            .map(|k| k.public_key.clone());
+        if config.callback_time_window_secs <= 0 {
+            config.callback_time_window_secs = CALLBACK_TIME_WINDOW_SECS;
+        }
+
+        Ok(Self {
+            config: Arc::new(config),
+            private_key,
             platform_public_key,
             transport,
             clock,
+            lease_runtime: Some(Arc::new(LeaseRuntime {
+                platform_keys: parsed_keys,
+                apiv3_previous_key,
+            })),
+        })
+    }
+
+    /// lease 模式 AES-256-GCM 解密：先当前 APIv3，认证失败且存在 previous 时再试一次；都失败 → 400。
+    fn decrypt_lease(
+        &self,
+        ciphertext: &[u8],
+        nonce: &[u8],
+        aad: &[u8],
+    ) -> Result<Vec<u8>, AppError> {
+        if nonce.len() != 12 {
+            return Err(AppError::CallbackPayloadInvalid);
+        }
+        let try_key = |key_bytes: &[u8]| -> Option<Vec<u8>> {
+            let unbound = aead::UnboundKey::new(&aead::AES_256_GCM, key_bytes).ok()?;
+            let key = aead::LessSafeKey::new(unbound);
+            let nonce = aead::Nonce::try_assume_unique_for_key(nonce).ok()?;
+            let mut in_out = ciphertext.to_vec();
+            key.open_in_place(nonce, aead::Aad::from(aad), &mut in_out)
+                .ok()
+                .map(|plain| plain.to_vec())
+        };
+
+        if let Some(plain) = try_key(self.config.apiv3_key.as_bytes()) {
+            return Ok(plain);
+        }
+        if let Some(prev) = self
+            .lease_runtime
+            .as_ref()
+            .and_then(|lease| lease.apiv3_previous_key.as_deref())
+        {
+            if let Some(plain) = try_key(prev.as_bytes()) {
+                return Ok(plain);
+            }
+        }
+        warn!("微信回调解密失败：当前与 previous APIv3 密钥均无法解密");
+        Err(AppError::CallbackPayloadInvalid)
+    }
+
+    /// lease 模式公共回调链路：双时间窗选 key 验签 → 解密（含 previous 回退）→ 身份一致性。
+    ///
+    /// 返回 `(notification_key, event_type, decrypted_resource_json)`。
+    fn verify_lease_envelope(
+        &self,
+        headers: &ChannelNotificationHeaders,
+        raw_body: &[u8],
+    ) -> Result<(String, String, Value), AppError> {
+        let lease = self
+            .lease_runtime
+            .as_ref()
+            .ok_or(AppError::CallbackSignatureInvalid)?;
+
+        let (Some(serial), Some(signature), Some(timestamp), Some(nonce)) = (
+            headers.serial.as_deref(),
+            headers.signature.as_deref(),
+            headers.timestamp.as_deref(),
+            headers.nonce.as_deref(),
+        ) else {
+            return Err(AppError::CallbackSignatureInvalid);
+        };
+        if serial.is_empty() || signature.is_empty() || timestamp.is_empty() || nonce.is_empty() {
+            return Err(AppError::CallbackSignatureInvalid);
+        }
+
+        let Ok(sent_at) = timestamp.parse::<i64>() else {
+            return Err(AppError::CallbackSignatureInvalid);
+        };
+        let now_ts = self.clock.now().timestamp();
+        if sent_at.abs_diff(now_ts) > CALLBACK_TIME_WINDOW_SECS as u64 {
+            warn!(sent_at, "lease 回调时间戳超出 300s 容差");
+            return Err(AppError::CallbackSignatureInvalid);
+        }
+
+        // R3.4.3 双条件：仅匹配回调头 Wechatpay-Serial 的 key_id，绝不回退尝试其它 key 的公钥。
+        let Some(candidate) = lease.platform_keys.iter().find(|k| {
+            k.key_id == serial
+                && k.status == "active"
+                && k.not_before.timestamp() <= sent_at
+                && sent_at < k.retired_after.timestamp()
+        }) else {
+            warn!(serial, "lease 回调平台公钥 key_id 未命中或不在有效窗口");
+            return Err(AppError::CallbackSignatureInvalid);
+        };
+
+        let body = std::str::from_utf8(raw_body).map_err(|_| AppError::CallbackSignatureInvalid)?;
+        let message = format!("{timestamp}\n{nonce}\n{body}\n");
+        let raw_signature = BASE64
+            .decode(signature)
+            .map_err(|_| AppError::CallbackSignatureInvalid)?;
+        let signature = Signature::try_from(raw_signature.as_slice())
+            .map_err(|_| AppError::CallbackSignatureInvalid)?;
+        let verifying_key = VerifyingKey::<Sha256>::new(candidate.public_key.clone());
+        verifying_key
+            .verify(message.as_bytes(), &signature)
+            .map_err(|_| AppError::CallbackSignatureInvalid)?;
+
+        let envelope: Value =
+            serde_json::from_str(body).map_err(|_| AppError::CallbackPayloadInvalid)?;
+        let resource = &envelope["resource"];
+        if resource["algorithm"].as_str() != Some("AEAD_AES_256_GCM") {
+            return Err(AppError::CallbackPayloadInvalid);
+        }
+        let ciphertext = BASE64
+            .decode(resource["ciphertext"].as_str().unwrap_or_default())
+            .map_err(|_| AppError::CallbackPayloadInvalid)?;
+        let resource_nonce = resource["nonce"].as_str().unwrap_or_default();
+        let associated_data = resource["associated_data"].as_str().unwrap_or_default();
+        let plain = self.decrypt_lease(
+            &ciphertext,
+            resource_nonce.as_bytes(),
+            associated_data.as_bytes(),
+        )?;
+        let transaction: Value =
+            serde_json::from_slice(&plain).map_err(|_| AppError::CallbackPayloadInvalid)?;
+
+        // R3.3.4 步骤 3：mchid / effective_appid 必须与当前 lease 一致。
+        let mchid = transaction["mchid"].as_str().unwrap_or_default();
+        let appid = transaction["appid"].as_str().unwrap_or_default();
+        if mchid != self.config.mchid || appid != self.config.appid {
+            warn!("微信回调 mchid/appid 与当前 lease 不一致");
+            return Err(AppError::CallbackIdentityMismatch);
+        }
+
+        let notification_key = envelope["id"]
+            .as_str()
+            .filter(|value| !value.is_empty())
+            .ok_or(AppError::CallbackPayloadInvalid)?;
+        let event_type = envelope["event_type"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
+        Ok((notification_key.to_owned(), event_type, transaction))
+    }
+
+    fn verify_lease_payment(
+        &self,
+        headers: &ChannelNotificationHeaders,
+        raw_body: &[u8],
+    ) -> Result<ChannelNotification, AppError> {
+        let (notification_key, event_type, transaction) =
+            self.verify_lease_envelope(headers, raw_body)?;
+        let out_trade_no = transaction["out_trade_no"]
+            .as_str()
+            .filter(|value| !value.is_empty())
+            .ok_or(AppError::CallbackPayloadInvalid)?;
+        let amount_cent = transaction["amount"]["total"]
+            .as_i64()
+            .ok_or(AppError::CallbackPayloadInvalid)?;
+
+        Ok(ChannelNotification {
+            notification_key,
+            out_trade_no: out_trade_no.to_owned(),
+            transaction_id: transaction["transaction_id"].as_str().map(str::to_owned),
+            amount_cent,
+            mchid: transaction["mchid"].as_str().unwrap_or_default().to_owned(),
+            appid: transaction["appid"].as_str().unwrap_or_default().to_owned(),
+            success: event_type == "TRANSACTION.SUCCESS"
+                && transaction["trade_state"].as_str() == Some("SUCCESS"),
+            paid_at: parse_rfc3339(transaction["success_time"].as_str()),
+        })
+    }
+
+    fn verify_lease_refund(
+        &self,
+        headers: &ChannelNotificationHeaders,
+        raw_body: &[u8],
+    ) -> Result<ChannelRefundNotification, AppError> {
+        let (notification_key, _event_type, transaction) =
+            self.verify_lease_envelope(headers, raw_body)?;
+        let out_refund_no = transaction["out_refund_no"]
+            .as_str()
+            .filter(|value| !value.is_empty())
+            .ok_or(AppError::CallbackPayloadInvalid)?;
+        let refund_status = transaction["refund_status"].as_str().unwrap_or_default();
+        Ok(ChannelRefundNotification {
+            notification_key,
+            out_refund_no: out_refund_no.to_owned(),
+            channel_refund_id: transaction["refund_id"].as_str().map(str::to_owned),
+            amount_cent: transaction["amount"]["refund"]
+                .as_i64()
+                .or_else(|| transaction["amount_cent"].as_i64()),
+            mchid: transaction["mchid"].as_str().unwrap_or_default().to_owned(),
+            appid: transaction["appid"].as_str().unwrap_or_default().to_owned(),
+            success: refund_status == "SUCCESS",
+            failed: matches!(refund_status, "CLOSED" | "ABNORMAL"),
+            finished_at: parse_rfc3339(transaction["success_time"].as_str()),
+            fail_reason: if matches!(refund_status, "CLOSED" | "ABNORMAL") {
+                Some(refund_status.to_owned())
+            } else {
+                None
+            },
         })
     }
 
@@ -621,6 +917,9 @@ impl PaymentGateway for WechatGateway {
         raw_body: &'a [u8],
     ) -> BoxFuture<'a, Result<ChannelRefundNotification, AppError>> {
         Box::pin(async move {
+            if self.lease_runtime.is_some() {
+                return self.verify_lease_refund(headers, raw_body);
+            }
             let (Some(serial), Some(signature), Some(timestamp), Some(nonce)) = (
                 headers.serial.as_deref(),
                 headers.signature.as_deref(),
@@ -650,7 +949,11 @@ impl PaymentGateway for WechatGateway {
                 .map_err(|_| AppError::AuthRequired)?;
             let signature = Signature::try_from(raw_signature.as_slice())
                 .map_err(|_| AppError::AuthRequired)?;
-            let key = VerifyingKey::<Sha256>::new(self.platform_public_key.clone());
+            let key = VerifyingKey::<Sha256>::new(
+                self.platform_public_key
+                    .clone()
+                    .ok_or(AppError::AuthRequired)?,
+            );
             key.verify(message.as_bytes(), &signature)
                 .map_err(|_| AppError::AuthRequired)?;
             let envelope: Value = serde_json::from_str(body)
@@ -713,6 +1016,9 @@ impl PaymentGateway for WechatGateway {
         raw_body: &'a [u8],
     ) -> BoxFuture<'a, Result<ChannelNotification, AppError>> {
         Box::pin(async move {
+            if self.lease_runtime.is_some() {
+                return self.verify_lease_payment(headers, raw_body);
+            }
             // 1. 四头齐全且非空。
             let (Some(serial), Some(signature), Some(timestamp), Some(nonce)) = (
                 headers.serial.as_deref(),
@@ -751,7 +1057,11 @@ impl PaymentGateway for WechatGateway {
                 .map_err(|_| AppError::AuthRequired)?;
             let signature = Signature::try_from(raw_signature.as_slice())
                 .map_err(|_| AppError::AuthRequired)?;
-            let key = VerifyingKey::<Sha256>::new(self.platform_public_key.clone());
+            let key = VerifyingKey::<Sha256>::new(
+                self.platform_public_key
+                    .clone()
+                    .ok_or(AppError::AuthRequired)?,
+            );
             key.verify(message.as_bytes(), &signature).map_err(|_| {
                 warn!("微信回调验签失败");
                 AppError::AuthRequired
@@ -777,6 +1087,15 @@ fn load_private_key(path: &std::path::Path) -> Result<RsaPrivateKey, AppError> {
                 "商户私钥 {} 不是可用的 RSA PEM（PKCS#8/PKCS#1）",
                 path.display()
             ))
+        })
+}
+
+/// 从内存 PEM 字符串加载商户私钥：兼容 PKCS#8（`BEGIN PRIVATE KEY`）与 PKCS#1。
+pub fn load_private_key_from_pem(pem: &str) -> Result<RsaPrivateKey, AppError> {
+    RsaPrivateKey::from_pkcs8_pem(pem)
+        .or_else(|_| RsaPrivateKey::from_pkcs1_pem(pem))
+        .map_err(|_| AppError::PaymentConfigIncomplete {
+            details: vec![FieldError::new("mch_private_key", "undecryptable")],
         })
 }
 

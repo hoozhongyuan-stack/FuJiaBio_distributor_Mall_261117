@@ -19,9 +19,10 @@ pub mod ports;
 pub mod pricing;
 pub mod quote;
 pub mod secrets;
+pub mod settings_config;
 pub mod state_machine;
 
-pub use clock::{Clock, ShopTimeZone, SystemClock};
+pub use clock::{Clock, MockClock, ShopTimeZone, SystemClock};
 pub use coupon::{
     AppliedCoupon, CouponCandidate, CouponLine, CouponRefundPlan, DiscountPlan, OrderCouponRow,
     RejectedCoupon, plan_coupon_refund, plan_discount,

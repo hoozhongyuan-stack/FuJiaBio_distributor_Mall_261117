@@ -60,6 +60,63 @@ fn payment_gateway(config: &PaymentConfig) -> Result<Arc<dyn b2b_core::PaymentGa
     Ok(gateway)
 }
 
+fn env_lease_defaults(config: &PaymentConfig) -> b2b_modules::settings_config::EnvLeaseDefaults {
+    let non_empty = |v: &str| {
+        if v.trim().is_empty() {
+            None
+        } else {
+            Some(v.to_owned())
+        }
+    };
+    let refund_notify_url = std::env::var("PAYMENT_REFUND_NOTIFY_URL")
+        .ok()
+        .and_then(|s| non_empty(&s))
+        .unwrap_or_else(|| {
+            config
+                .notify_url
+                .strip_suffix("/order")
+                .map_or_else(String::new, |base| format!("{base}/refund"))
+        });
+    let now = chrono::Utc::now();
+    let platform_keys = match (
+        non_empty(&config.platform_public_key_id),
+        non_empty(&config.platform_public_key_path),
+    ) {
+        (Some(key_id), Some(path)) => std::fs::read_to_string(path)
+            .ok()
+            .map(|pem| {
+                vec![b2b_core::settings_config::PlatformKeyRuntime {
+                    key_id,
+                    public_key_pem: pem,
+                    not_before: now - chrono::Duration::days(1),
+                    retired_after: b2b_core::settings_config::far_future_retired_after(),
+                    status: "active".to_owned(),
+                }]
+            })
+            .unwrap_or_default(),
+        _ => Vec::new(),
+    };
+    let private_key_pem =
+        non_empty(&config.private_key_path).and_then(|path| std::fs::read_to_string(path).ok());
+    b2b_modules::settings_config::EnvLeaseDefaults {
+        miniprogram_app_id: std::env::var("MINIPROGRAM_APP_ID")
+            .ok()
+            .and_then(|s| non_empty(&s))
+            .unwrap_or_default(),
+        miniprogram_app_secret: std::env::var("MINIPROGRAM_APP_SECRET")
+            .ok()
+            .and_then(|s| non_empty(&s)),
+        mch_id: config.mchid.clone(),
+        effective_appid: config.appid.clone(),
+        mch_serial_no: config.mch_serial_no.clone(),
+        notify_url: config.notify_url.clone(),
+        refund_notify_url,
+        mch_private_key_pem: private_key_pem,
+        apiv3_key: non_empty(&config.apiv3_key),
+        platform_keys,
+    }
+}
+
 /// 启动 HTTP 服务，直到收到 Ctrl-C / SIGTERM。
 pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     // 不用 connect() 阻断启动：数据库未起时进程仍可提供 liveness，readiness 如实报 down。
@@ -77,6 +134,13 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         );
     }
 
+    let env_gateway = payment_gateway(&config.payment)?;
+    let env_kind = match config.payment.gateway {
+        PaymentGatewayKind::Local => b2b_adapters::payment::DynamicEnvGatewayKind::Local,
+        PaymentGatewayKind::Disabled => b2b_adapters::payment::DynamicEnvGatewayKind::Disabled,
+        PaymentGatewayKind::Wechat => b2b_adapters::payment::DynamicEnvGatewayKind::Wechat,
+    };
+    let env_defaults = env_lease_defaults(&config.payment);
     let state = AppState::new(
         Some(Arc::new(pg)),
         config.db_health_timeout,
@@ -91,8 +155,38 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     .with_payment_notify_url(
         Some(config.payment.notify_url.clone()).filter(|url| !url.trim().is_empty()),
     )
-    // M2-08 / V4-B：按配置装配渠道；未接入渠道时发起支付 422，不谎称成功。
-    .with_payment_gateway(payment_gateway(&config.payment)?);
+    .with_config_center_settings(
+        env_defaults,
+        config.public_base_url.clone(),
+        config.write_fence,
+        config.outbound_breaker_on,
+        config.idempotency_hmac_keys.clone(),
+    );
+    // R3.2.2 / R3.4.5：动态网关按 holder 快照 source_mode 路由 DB lease 与 env 网关，只读内存快照。
+    let dynamic_gateway = b2b_adapters::payment::DynamicPaymentGateway::from_env_defaults(
+        state.settings_snapshot_holder(),
+        env_gateway,
+        env_kind,
+        config.payment.api_base.clone(),
+    );
+    let state = state.with_payment_gateway(std::sync::Arc::new(dynamic_gateway));
+    // 启动先尝试一次快照装载，随后后台每 5 秒收敛一次（多副本最终收敛，不阻塞 liveness）。
+    let _snapshot_sync_task = state.snapshot_sync_port().map(|sync| {
+        let initial_sync = sync.clone();
+        tokio::spawn(async move {
+            if let Err(err) = initial_sync.sync_now().await {
+                tracing::warn!(error = %err, "启动首次配置快照同步失败，后台循环继续重试");
+            }
+            let mut interval = tokio::time::interval(std::time::Duration::from_secs(5));
+            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            loop {
+                interval.tick().await;
+                if let Err(err) = sync.sync_now().await {
+                    tracing::warn!(error = %err, "后台配置快照收敛同步失败");
+                }
+            }
+        })
+    });
     // outbox 消费循环：认领与处理分离，事务内不发外部 IO。
     let _outbox = crate::worker::spawn(&state);
     // M2-10：超时关单循环（每 30 秒一批）。

@@ -21,6 +21,46 @@ impl Clock for SystemClock {
     }
 }
 
+/// 可注入测试时钟（`advance` 推进，无需真实 sleep）。
+#[derive(Debug)]
+pub struct MockClock {
+    current: std::sync::Mutex<DateTime<Utc>>,
+}
+
+impl MockClock {
+    #[must_use]
+    pub fn new(start: DateTime<Utc>) -> Self {
+        Self {
+            current: std::sync::Mutex::new(start),
+        }
+    }
+
+    pub fn advance(&self, delta: chrono::Duration) {
+        let mut guard = self
+            .current
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *guard += delta;
+    }
+
+    pub fn set(&self, ts: DateTime<Utc>) {
+        let mut guard = self
+            .current
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *guard = ts;
+    }
+}
+
+impl Clock for MockClock {
+    fn now(&self) -> DateTime<Utc> {
+        *self
+            .current
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
 /// 店铺时区（业务日期口径）。
 ///
 /// 单商户部署固定一个时区；中国区无夏令时，用固定偏移表达即可，

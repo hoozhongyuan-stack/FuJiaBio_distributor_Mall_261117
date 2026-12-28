@@ -16,14 +16,17 @@ use std::sync::Arc;
 use b2b_core::auth::request_digest;
 use b2b_core::ports::UnitOfWork;
 use b2b_core::quote::quote_version_hash;
+use b2b_core::settings_config::{ConfigSnapshot, PaymentLease, SnapshotSync, SourceMode};
 use b2b_core::{
-    AppError, ChannelNotificationHeaders, ChannelPaymentState, Clock, CustomerId, IdentityId,
-    PaymentId, PrepayRequest, ShopTimeZone, TransactionHandle,
+    AppError, ChannelNotificationHeaders, ChannelPaymentState, Clock, CustomerId, FieldError,
+    IdentityId, PaymentId, PrepayRequest, ShopTimeZone, TransactionHandle,
 };
 use b2b_modules::payment::{NotificationResult, PaymentRecord};
+use b2b_modules::settings_audit::{ConfigAuditDTO, GateBlockReasonCode};
 use b2b_modules::{
-    CashLedgerFacade, CouponFacade, CustomerFacade, IdempotencyOutcome, IdentityKind,
-    PaymentFacade, PlatformFacade, SessionView, TradeFacade,
+    AuditEntry, AuditResult, CashLedgerFacade, CouponFacade, CustomerFacade, CustomerStatus,
+    IdempotencyOutcome, IdentityKind, PaymentFacade, PlatformFacade, SessionView,
+    SettingsConfigFacade, TradeFacade,
 };
 use serde_json::{Value, json};
 use tracing::warn;
@@ -51,6 +54,53 @@ pub struct PaymentWorkflow {
     customer: Arc<CustomerFacade>,
     /// M4-09 G3：在线收款同事务追加台账。
     ledger: Arc<CashLedgerFacade>,
+    snapshot_sync: Option<Arc<dyn SnapshotSync>>,
+    settings_config: Option<Arc<SettingsConfigFacade>>,
+    cipher: Option<Arc<b2b_core::SecretCipher>>,
+    production: bool,
+    env_defaults: b2b_modules::settings_config::EnvLeaseDefaults,
+}
+
+fn payment_incomplete_details(
+    snap: &ConfigSnapshot,
+    existing_names: Option<&std::collections::BTreeSet<String>>,
+) -> Vec<FieldError> {
+    let secret_reason = |active_name: &str| {
+        if existing_names.is_some_and(|set| set.contains(active_name)) {
+            "undecryptable"
+        } else {
+            "missing"
+        }
+    };
+    let mut details = Vec::new();
+    if snap.payment.mch_id.is_empty() {
+        details.push(FieldError::new("mch_id", "missing"));
+    }
+    if snap.payment.effective_appid.is_empty() {
+        details.push(FieldError::new("effective_appid", "missing"));
+    }
+    if snap.payment.mch_serial_no.is_empty() {
+        details.push(FieldError::new("mch_serial_no", "missing"));
+    }
+    if snap.payment.notify_url.is_empty() {
+        details.push(FieldError::new("notify_url", "missing"));
+    }
+    if snap.payment.mch_private_key_pem.is_none() {
+        details.push(FieldError::new(
+            "mch_private_key",
+            secret_reason("wechatpay_mch_private_key"),
+        ));
+    }
+    if snap.payment.apiv3_key.is_none() {
+        details.push(FieldError::new(
+            "api_v3_key",
+            secret_reason("wechatpay_api_v3_key"),
+        ));
+    }
+    if !snap.payment.has_active_platform_key_now(snap.built_at) {
+        details.push(FieldError::new("platform_keys", "missing"));
+    }
+    details
 }
 
 impl PaymentWorkflow {
@@ -77,6 +127,272 @@ impl PaymentWorkflow {
             coupons,
             customer,
             ledger,
+            snapshot_sync: None,
+            settings_config: None,
+            cipher: None,
+            production: false,
+            env_defaults: b2b_modules::settings_config::EnvLeaseDefaults::default(),
+        }
+    }
+
+    /// 注入配置中心快照运行时（发起支付的运行时门禁与共享身份锁前置）。
+    #[must_use]
+    pub fn with_snapshot_runtime(
+        mut self,
+        sync: Arc<dyn SnapshotSync>,
+        settings_config: Arc<SettingsConfigFacade>,
+        cipher: Option<Arc<b2b_core::SecretCipher>>,
+    ) -> Self {
+        self.snapshot_sync = Some(sync);
+        self.settings_config = Some(settings_config);
+        self.cipher = cipher;
+        self
+    }
+
+    /// 注入运行环境是否生产（由装配层显式传入，禁止业务代码直读环境变量比较）。
+    #[must_use]
+    pub fn with_production(mut self, production: bool) -> Self {
+        self.production = production;
+        self
+    }
+
+    /// 注入 env 模式租约默认值（锁内事务重建快照时使用同一 env 来源）。
+    #[must_use]
+    pub fn with_env_lease_defaults(
+        mut self,
+        env_defaults: b2b_modules::settings_config::EnvLeaseDefaults,
+    ) -> Self {
+        self.env_defaults = env_defaults;
+        self
+    }
+
+    /// 发起支付前的快照门禁预检（不持有写事务；最终在支付事务内再经共享锁复核开关）。
+    async fn ensure_prepay_gates(&self, session: &SessionView) -> Result<(), AppError> {
+        let Some(sync) = self.snapshot_sync.as_ref() else {
+            return Ok(());
+        };
+        let snap = sync.sync_throttled().await?;
+
+        if snap.gateway_disabled {
+            self.audit_gate_blocked(
+                GateBlockReasonCode::CapabilityNotReady,
+                Some(snap.config_version),
+            )
+            .await;
+            return Err(AppError::PaymentCapabilityNotReady {
+                details: vec![FieldError::new("gateway", "breaker_on")],
+            });
+        }
+
+        if session.session.identity_kind != IdentityKind::Customer {
+            return Err(AppError::Forbidden);
+        }
+
+        let profile = {
+            let mut probe = self.uow.begin().await?;
+            let found = self
+                .customer
+                .find_by_identity(&mut *probe, session.session.identity_id)
+                .await;
+            if let Err(err) = probe.rollback().await {
+                warn!(error = %err, "支付客户资格探测回滚失败");
+            }
+            found?
+        };
+        let Some(profile) = profile else {
+            return Err(AppError::CustomerProfileIncomplete);
+        };
+        if profile.status == CustomerStatus::Disabled {
+            self.audit_gate_blocked(
+                GateBlockReasonCode::CustomerDisabled,
+                Some(snap.config_version),
+            )
+            .await;
+            return Err(AppError::CustomerDisabled);
+        }
+        if !profile.status.can_purchase() {
+            self.audit_gate_blocked(
+                GateBlockReasonCode::CustomerNotApproved,
+                Some(snap.config_version),
+            )
+            .await;
+            return Err(AppError::CustomerNotApproved);
+        }
+        if !profile.payment.online {
+            self.audit_gate_blocked(
+                GateBlockReasonCode::CustomerSwitchOff,
+                Some(snap.config_version),
+            )
+            .await;
+            return Err(AppError::CustomerPayDisabled);
+        }
+
+        // `disabled` 网关保留基线 `ensure_ready()` 短路口（422 PAYMENT_CHANNEL_DISABLED）。
+        if self.payment.adapter() == "disabled" {
+            return Ok(());
+        }
+
+        if !snap.payment.online_pay_enabled {
+            self.audit_gate_blocked(
+                GateBlockReasonCode::ShopSwitchOff,
+                Some(snap.config_version),
+            )
+            .await;
+            return Err(AppError::PaymentCapabilityNotReady {
+                details: vec![FieldError::new("online_pay_enabled", "shop_switch_off")],
+            });
+        }
+
+        if let Some(settings_config) = self.settings_config.as_ref() {
+            if self.payment.adapter() == "wechat" || snap.source_mode == SourceMode::Db {
+                let openid = {
+                    let mut probe = self.uow.begin().await?;
+                    let found = settings_config
+                        .find_wechat_openid_for_identity(
+                            &mut *probe,
+                            session.session.identity_id.get(),
+                            &snap.payment.effective_appid,
+                        )
+                        .await;
+                    if let Err(err) = probe.rollback().await {
+                        warn!(error = %err, "支付 openid 绑定探测回滚失败");
+                    }
+                    found?
+                };
+                if openid
+                    .as_deref()
+                    .map(str::trim)
+                    .unwrap_or_default()
+                    .is_empty()
+                {
+                    self.audit_gate_blocked(
+                        GateBlockReasonCode::OpenidNotBound,
+                        Some(snap.config_version),
+                    )
+                    .await;
+                    return Err(AppError::PaymentOpenidNotBound);
+                }
+            }
+        }
+
+        if snap.source_mode == SourceMode::Db {
+            if self.production && !snap.payment.identity_locked {
+                self.audit_gate_blocked(
+                    GateBlockReasonCode::IdentityLocked,
+                    Some(snap.config_version),
+                )
+                .await;
+                return Err(AppError::PaymentCapabilityNotReady {
+                    details: vec![FieldError::new(
+                        "payment.identity_locked",
+                        "identity_locked",
+                    )],
+                });
+            }
+
+            if !snap.capabilities.payment_ready {
+                let mut names: Option<std::collections::BTreeSet<String>> = None;
+                if let Some(sc) = self.settings_config.as_ref() {
+                    let mut probe = self.uow.begin().await?;
+                    let rows = sc.list_active_secret_versions(&mut *probe).await;
+                    let _ = probe.rollback().await;
+                    if let Ok(rows) = rows {
+                        names = Some(rows.into_iter().map(|(n, _)| n).collect());
+                    }
+                }
+                let mut details = payment_incomplete_details(&snap, names.as_ref());
+                if details.is_empty() {
+                    details.push(FieldError::new("payment", "not_ready"));
+                }
+                self.audit_gate_blocked(
+                    GateBlockReasonCode::ConfigIncomplete,
+                    Some(snap.config_version),
+                )
+                .await;
+                return Err(AppError::PaymentConfigIncomplete { details });
+            }
+        }
+
+        Ok(())
+    }
+
+    /// 支付事务内第一把锁：支付身份共享咨询锁，锁内确认并返回本次捕获的快照租约。
+    async fn lock_and_capture_lease(
+        &self,
+        tx: &mut dyn TransactionHandle,
+    ) -> Result<Option<Arc<ConfigSnapshot>>, AppError> {
+        let (Some(settings_config), Some(sync)) =
+            (self.settings_config.as_ref(), self.snapshot_sync.as_ref())
+        else {
+            return Ok(None);
+        };
+        settings_config.lock_payment_identity_shared(tx).await?;
+        let shop = settings_config.load_shop_config(&mut *tx, false).await?;
+        let current = sync.holder().current();
+        let lease = if shop.version == current.config_version {
+            current
+        } else {
+            let bundle = settings_config.load_snapshot_bundle(&mut *tx).await?;
+            let assembled = b2b_modules::settings_config::assemble_snapshot_from_bundle(
+                &bundle,
+                self.cipher.as_deref(),
+                &self.env_defaults,
+                current.gateway_disabled,
+                self.clock.now(),
+            );
+            if assembled.config_version != shop.version {
+                return Err(AppError::ConfigVersionConflict {
+                    current_version: shop.version,
+                });
+            }
+            Arc::new(assembled)
+        };
+        if lease.config_version != shop.version {
+            return Err(AppError::ConfigVersionConflict {
+                current_version: shop.version,
+            });
+        }
+        Ok(Some(lease))
+    }
+
+    async fn audit_gate_blocked(
+        &self,
+        reason_code: GateBlockReasonCode,
+        config_version: Option<i64>,
+    ) {
+        let dto = ConfigAuditDTO::SettingsConfigGateBlocked {
+            reason_code,
+            config_version,
+        };
+        let after_data = match dto.to_audit_json("failed") {
+            Ok(value) => value,
+            Err(err) => {
+                warn!(
+                    error = err,
+                    "构造 settings.config.gate_blocked 审计载荷失败"
+                );
+                return;
+            }
+        };
+        let mut tx = match self.uow.begin().await {
+            Ok(tx) => tx,
+            Err(err) => {
+                warn!(error = %err, "gate_blocked 审计开启事务失败");
+                return;
+            }
+        };
+        let mut entry = AuditEntry::ok("settings.config.gate_blocked", "shop_settings", Some(1));
+        entry.result = AuditResult::Failed;
+        entry.after_data = Some(after_data);
+        if let Err(err) = self.platform.append_audit(&mut *tx, &entry).await {
+            warn!(error = %err, "gate_blocked 审计写入失败");
+            if let Err(rollback_err) = tx.rollback().await {
+                warn!(error = %rollback_err, "gate_blocked 审计回滚失败");
+            }
+            return;
+        }
+        if let Err(err) = tx.commit().await {
+            warn!(error = %err, "gate_blocked 审计提交失败");
         }
     }
 
@@ -125,10 +441,13 @@ impl PaymentWorkflow {
         idempotency_key: &str,
     ) -> Result<PaymentPrepayResult, AppError> {
         let session = session.ok_or(AppError::AuthRequired)?;
+        self.ensure_prepay_gates(session).await?;
 
         // --- 第一段：锁订单 → 授权 → 幂等 → 复用或新建支付单 ---
         let mut tx = self.uow.begin().await?;
+        let mut captured_lease: Option<PaymentLease> = None;
         let opened = async {
+            let lock_lease = self.lock_and_capture_lease(&mut *tx).await?;
             let customer_id = self.own_customer_id(&mut *tx, session).await?;
 
             // COD 与券后 0 元没有在线支付：返回 `prepay=null`，不建支付单（契约 `PaymentPrepay`）。
@@ -163,9 +482,33 @@ impl PaymentWorkflow {
             if order.payment_method == "cod" || order.payable_cent == 0 {
                 return Ok(Opened::NoPrepay);
             }
+            // 锁内复核店铺在线开关：关闭则整事务回滚。
+            if lock_lease
+                .as_ref()
+                .is_some_and(|s| !s.payment.online_pay_enabled)
+            {
+                return Err(AppError::PaymentCapabilityNotReady {
+                    details: vec![FieldError::new("online_pay_enabled", "shop_switch_off")],
+                });
+            }
             // V4-B 短路口：渠道未接入/凭据缺失时不建支付单、不占幂等，直接 422。
             // 必须在落支付单之前判断，否则会留下一条永远调不起来的在途支付单。
             self.payment.ensure_ready()?;
+            if self.payment.adapter() != "disabled"
+                && lock_lease.as_ref().is_some_and(|s| {
+                    s.source_mode == SourceMode::Db && !s.capabilities.payment_ready
+                })
+            {
+                if let (Some(snap), Some(sc)) = (lock_lease.as_ref(), self.settings_config.as_ref())
+                {
+                    let rows = sc.list_active_secret_versions(&mut *tx).await?;
+                    let names: std::collections::BTreeSet<String> =
+                        rows.into_iter().map(|(n, _)| n).collect();
+                    return Err(AppError::PaymentConfigIncomplete {
+                        details: payment_incomplete_details(snap, Some(&names)),
+                    });
+                }
+            }
             if order.status != "pending_payment" {
                 return Err(AppError::StateConflict {
                     current_status: order.status.clone(),
@@ -173,6 +516,7 @@ impl PaymentWorkflow {
                 });
             }
 
+            captured_lease = lock_lease.as_ref().map(|s| s.payment.clone());
             let payment = match self.payment.find_inflight(&mut *tx, order.order_id).await? {
                 Some(existing) => existing,
                 None => {
@@ -195,6 +539,7 @@ impl PaymentWorkflow {
                                 channel: self.payment.channel().to_owned(),
                                 amount_cent: order.payable_cent,
                                 out_trade_no,
+                                config_version: lock_lease.as_ref().map(|s| s.config_version),
                             },
                         )
                         .await?
@@ -212,6 +557,21 @@ impl PaymentWorkflow {
             Err(err) => {
                 if let Err(rollback_err) = tx.rollback().await {
                     warn!(error = %rollback_err, "发起支付失败后回滚也失败");
+                }
+                if self.snapshot_sync.is_some()
+                    && matches!(
+                        &err,
+                        AppError::PaymentCapabilityNotReady { details }
+                            if details.iter().any(|item| item.reason == "shop_switch_off")
+                    )
+                {
+                    self.audit_gate_blocked(
+                        GateBlockReasonCode::ShopSwitchOff,
+                        self.snapshot_sync
+                            .as_ref()
+                            .map(|sync| sync.holder().current().config_version),
+                    )
+                    .await;
                 }
                 return Err(err);
             }
@@ -258,7 +618,11 @@ impl PaymentWorkflow {
             // 回调地址由 `PaymentFacade` 用配置补齐（用例层不关心部署域名）。
             notify_url: None,
         };
-        let prepay = match self.payment.prepay(&prepay_request).await {
+        let prepay = match self
+            .payment
+            .prepay_with_lease(&prepay_request, captured_lease.as_ref())
+            .await
+        {
             // V4-B：渠道**明确拒绝**（4xx：参数/商户号/AppID/证书类）或渠道未接入，
             // 都是「确定未支付」：支付单置 `failed`、释放幂等占位，再上抛 422。
             // 不释放占位的话，同一 `Idempotency-Key` 重试会在 `claim` 读到空响应 → 500（P1）。

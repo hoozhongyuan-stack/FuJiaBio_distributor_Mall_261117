@@ -9,7 +9,7 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
-use b2b_core::health::{Check, CheckStatus, Readiness};
+use b2b_core::health::{Check, Readiness};
 use serde::Serialize;
 
 use crate::state::AppState;
@@ -38,38 +38,47 @@ pub async fn live() -> impl IntoResponse {
 /// 生产环境（`APP_ENV=production`）不回显数据库错误细节，只回「不可用」，细节进日志。
 pub async fn ready(State(state): State<AppState>) -> impl IntoResponse {
     let expose_detail = !state.environment.is_production();
-    let checks = match state.database() {
-        Some(pg) => vec![
+    let (database_check, schema_check) = match state.database() {
+        Some(pg) => (
             pg.health_check(state.db_health_timeout, expose_detail)
                 .await,
             pg.schema_check(state.db_health_timeout, expose_detail)
                 .await,
-        ],
-        None => vec![Check::down(
-            "database",
-            if expose_detail {
-                "未注入数据库适配器"
-            } else {
-                "不可用"
-            },
-        )],
+        ),
+        None => (
+            Check::down(
+                "database",
+                if expose_detail {
+                    "未注入数据库适配器"
+                } else {
+                    "不可用"
+                },
+            ),
+            Check::down(
+                "schema",
+                if expose_detail {
+                    "未注入数据库适配器"
+                } else {
+                    "不可用"
+                },
+            ),
+        ),
     };
 
-    let mut checks = checks;
-    // 凭据主密钥环完备性检查（B3/S7；B3-3 返工回退）：只查 app_secrets 的 key_version
-    // 是否都在密钥环内，不解密；任何现存行版本缺失即判 down（每行都是当前生效凭据）。
-    // 数据库/schema 已 up 且注入了主密钥时执行。
-    if state.secret_key_versions().is_some()
-        && checks.iter().all(|check| check.status == CheckStatus::Up)
-    {
-        checks.push(
-            state
-                .secrets_keyring_check(state.db_health_timeout, expose_detail)
-                .await,
-        );
-    }
+    // R3.9-2：检查项固定恰 4 项（database/schema/secrets/fence）。secrets 只比版本号集合、
+    // 不解密；fence 恒 up 且 detail 仅回显 mode，绝不参与 503 聚合。
+    let secrets_check = state
+        .secrets_keyring_check(state.db_health_timeout, expose_detail)
+        .await;
+    let fence_check =
+        Check::up("fence").with_detail(format!("mode={}", state.write_fence_mode.as_str()));
 
-    let readiness = Readiness::from_checks(checks);
+    let readiness = Readiness::from_checks(vec![
+        database_check,
+        schema_check,
+        secrets_check,
+        fence_check,
+    ]);
     let status = if readiness.is_ready() {
         StatusCode::OK
     } else {

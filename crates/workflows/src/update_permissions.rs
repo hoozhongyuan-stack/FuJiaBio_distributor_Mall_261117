@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 use b2b_core::ports::UnitOfWork;
 use b2b_core::{AppError, FieldError};
+use b2b_modules::settings_audit::{ConfigAuditDTO, PermissionChangeKind};
 use b2b_modules::{
     AuditEntry, AuditResult, IdentityFacade, NewOutboxEvent, PERMISSION_CODES, PermissionGroupView,
     PlatformFacade,
@@ -24,6 +25,9 @@ pub const SALESMAN_MANAGE_PERMISSION: &str = "salesman.manage";
 
 /// 后台设置与凭据授权项（B3/S6、S7：仅 Staff 管理组，受控引导授予，限制转授）。
 pub const SETTINGS_MANAGE_PERMISSION: &str = "settings.manage";
+
+/// 配置中心凭据读写授权项（敏感码；不入引导授予集，仅带外授权或已持码者委派）。
+pub const SETTINGS_CREDENTIALS_MANAGE_PERMISSION: &str = "settings.credentials.manage";
 
 /// 协议管理授权项（B3/S10：仅 Staff 管理组，受控引导授予，限制转授）。
 pub const AGREEMENT_MANAGE_PERMISSION: &str = "agreement.manage";
@@ -53,6 +57,7 @@ pub const SENSITIVE_PERMISSIONS: &[&str] = &[
     "audit.view",
     "salesman.manage",
     "settings.manage",
+    "settings.credentials.manage",
     "agreement.manage",
     "material.manage",
     "cost.view",
@@ -155,6 +160,59 @@ impl UpdatePermissionsWorkflow {
         request_id: Option<&str>,
     ) -> Result<UpdatePermissionsOutcome, AppError> {
         let permissions = normalize_permissions(permissions)?;
+
+        let actor_has_admin_permission = actor_permissions
+            .iter()
+            .any(|code| code == "admin.permission");
+
+        // 只读短事务探测目标组当前授权与成员构成，立即回滚不占写锁。
+        let (before_group, has_non_staff) = {
+            let mut probe = self.uow.begin().await?;
+            let probed = async {
+                let group = self.identity.group_by_id(&mut *probe, group_id).await?;
+                let has_non_staff = if group.is_some() {
+                    self.identity
+                        .group_has_non_staff_identity(&mut *probe, group_id)
+                        .await?
+                } else {
+                    false
+                };
+                Ok::<_, AppError>((group, has_non_staff))
+            }
+            .await;
+            if let Err(rollback_err) = probe.rollback().await {
+                tracing::warn!(error = %rollback_err, "授权变更前置探测回滚也失败");
+            }
+            probed?
+        };
+        let before_permissions: Vec<String> = before_group
+            .as_ref()
+            .map(|group| group.permissions.clone())
+            .unwrap_or_default();
+        let had_credentials = before_permissions
+            .iter()
+            .any(|code| code == SETTINGS_CREDENTIALS_MANAGE_PERMISSION);
+        let wants_credentials = permissions
+            .iter()
+            .any(|code| code == SETTINGS_CREDENTIALS_MANAGE_PERMISSION);
+
+        // 凭据码成员关系变化（授予/撤销，含全量提交省略导致的撤销）或仅持码者进入时走委派分支；
+        // 其余请求严格走基线流程不变。
+        if had_credentials != wants_credentials || !actor_has_admin_permission {
+            return self
+                .execute_credentials_delegation(
+                    group_id,
+                    permissions,
+                    before_permissions,
+                    before_group.is_some(),
+                    has_non_staff,
+                    actor_permissions,
+                    actor_group_id,
+                    actor,
+                    request_id,
+                )
+                .await;
+        }
 
         // H1：先做委派校验；拒绝也要留审计（提权尝试必须可追溯）。
         if let Err(denied) =
@@ -275,6 +333,245 @@ impl UpdatePermissionsWorkflow {
                 Err(err)
             }
         }
+    }
+
+    /// `settings.credentials.manage` 委派变更分支（授予/撤销或仅持码者进入时）。
+    ///
+    /// 前置：不能改本人所在组；操作者必须持有 `settings.credentials.manage`；目标组必须纯 Staff；
+    /// 非 `admin.permission` 持码者不得改动除 `settings.credentials.manage` 外的任何授权项。
+    #[allow(clippy::too_many_arguments)]
+    async fn execute_credentials_delegation(
+        &self,
+        group_id: i64,
+        permissions: Vec<String>,
+        before_permissions: Vec<String>,
+        target_exists: bool,
+        has_non_staff: bool,
+        actor_permissions: &[String],
+        actor_group_id: Option<i64>,
+        actor: &AuditActor,
+        request_id: Option<&str>,
+    ) -> Result<UpdatePermissionsOutcome, AppError> {
+        if !target_exists {
+            return Err(AppError::NotFound);
+        }
+        let is_grant = permissions
+            .iter()
+            .any(|code| code == SETTINGS_CREDENTIALS_MANAGE_PERMISSION);
+        let actor_has_admin_permission = actor_permissions
+            .iter()
+            .any(|code| code == "admin.permission");
+        let actor_has_credentials = actor_permissions
+            .iter()
+            .any(|code| code == SETTINGS_CREDENTIALS_MANAGE_PERMISSION);
+
+        let other_permissions_unchanged = {
+            let mut others: Vec<&str> = permissions
+                .iter()
+                .map(String::as_str)
+                .filter(|code| *code != SETTINGS_CREDENTIALS_MANAGE_PERMISSION)
+                .collect();
+            others.sort_unstable();
+            others.dedup();
+            let mut before_others: Vec<&str> = before_permissions
+                .iter()
+                .map(String::as_str)
+                .filter(|code| *code != SETTINGS_CREDENTIALS_MANAGE_PERMISSION)
+                .collect();
+            before_others.sort_unstable();
+            before_others.dedup();
+            others == before_others
+        };
+
+        let reason_code = if actor_group_id == Some(group_id) {
+            Some("own_group".to_owned())
+        } else if !actor_has_credentials {
+            Some("delegator_missing_permission".to_owned())
+        } else if !actor_has_admin_permission && !other_permissions_unchanged {
+            Some("permission_outside_delegation_scope".to_owned())
+        } else if has_non_staff {
+            Some("non_staff_target".to_owned())
+        } else {
+            None
+        };
+
+        if let Some(reason_code) = reason_code {
+            self.audit_credentials_delegation_denied(
+                group_id,
+                &before_permissions,
+                is_grant,
+                reason_code,
+                actor,
+                request_id,
+            )
+            .await?;
+            tracing::warn!(
+                target_group = group_id,
+                "拒绝 settings.credentials.manage 委派"
+            );
+            return Err(AppError::Forbidden);
+        }
+
+        let mut tx = self.uow.begin().await?;
+        let result = self
+            .run_credentials_delegation(
+                &mut *tx,
+                group_id,
+                permissions,
+                is_grant,
+                actor,
+                request_id,
+            )
+            .await;
+        match result {
+            Ok(outcome) => {
+                tx.commit().await?;
+                Ok(outcome)
+            }
+            Err(err) => {
+                if let Err(rollback_err) = tx.rollback().await {
+                    tracing::warn!(error = %rollback_err, "凭据授权委派失败后回滚也失败");
+                }
+                Err(err)
+            }
+        }
+    }
+
+    async fn audit_credentials_delegation_denied(
+        &self,
+        group_id: i64,
+        before_permissions: &[String],
+        is_grant: bool,
+        reason_code: String,
+        actor: &AuditActor,
+        request_id: Option<&str>,
+    ) -> Result<(), AppError> {
+        let dto = ConfigAuditDTO::PermissionChange {
+            change: if is_grant {
+                PermissionChangeKind::GrantDelegationDenied
+            } else {
+                PermissionChangeKind::RevokeDelegationDenied
+            },
+            group_id,
+            permission_code: SETTINGS_CREDENTIALS_MANAGE_PERMISSION.to_owned(),
+            before_permissions: before_permissions.to_vec(),
+            after_permissions: before_permissions.to_vec(),
+            change_ticket: None,
+            target_identity_ids: None,
+            customer_owner_group_id: None,
+            reason_code: Some(reason_code),
+            expires_at: None,
+            revoked_by: None,
+        };
+        let payload = dto
+            .to_audit_json("failed")
+            .map_err(|err| AppError::Internal(format!("permission audit dto invalid: {err}")))?;
+
+        let mut tx = self.uow.begin().await?;
+        let mut audit = AuditEntry::ok("permission.change", "permission_group", Some(group_id));
+        audit.result = AuditResult::Failed;
+        audit.actor_user_id = actor.user_id;
+        audit.actor_identity = actor.identity.clone();
+        audit.after_data = Some(payload);
+        audit.request_id = request_id.map(str::to_owned);
+        let result = self.platform.append_audit(&mut *tx, &audit).await;
+        match result {
+            Ok(()) => {
+                tx.commit().await?;
+                Ok(())
+            }
+            Err(err) => {
+                if let Err(rollback_err) = tx.rollback().await {
+                    tracing::warn!(error = %rollback_err, "凭据委派拒绝审计回滚也失败");
+                }
+                Err(err)
+            }
+        }
+    }
+
+    async fn run_credentials_delegation(
+        &self,
+        tx: &mut dyn b2b_core::TransactionHandle,
+        group_id: i64,
+        permissions: Vec<String>,
+        is_grant: bool,
+        actor: &AuditActor,
+        request_id: Option<&str>,
+    ) -> Result<UpdatePermissionsOutcome, AppError> {
+        let before = self
+            .identity
+            .group_by_id(tx, group_id)
+            .await?
+            .ok_or(AppError::NotFound)?;
+
+        let affected = self
+            .identity
+            .replace_group_permissions(tx, group_id, &permissions)
+            .await?;
+        if affected == 0 {
+            return Err(AppError::NotFound);
+        }
+
+        let members = self.identity.identities_in_group(tx, group_id).await?;
+        for member in &members {
+            self.identity.bump_auth_version(tx, *member).await?;
+        }
+
+        let dto = ConfigAuditDTO::PermissionChange {
+            change: if is_grant {
+                PermissionChangeKind::GrantTemporary
+            } else {
+                PermissionChangeKind::RevokeTemporary
+            },
+            group_id,
+            permission_code: SETTINGS_CREDENTIALS_MANAGE_PERMISSION.to_owned(),
+            before_permissions: before.permissions.clone(),
+            after_permissions: permissions.clone(),
+            change_ticket: None,
+            target_identity_ids: Some(members.iter().map(|member| member.get()).collect()),
+            customer_owner_group_id: None,
+            reason_code: None,
+            expires_at: None,
+            revoked_by: None,
+        };
+        let payload = dto
+            .to_audit_json("ok")
+            .map_err(|err| AppError::Internal(format!("permission audit dto invalid: {err}")))?;
+
+        let mut audit = AuditEntry::ok("permission.change", "permission_group", Some(group_id));
+        audit.actor_user_id = actor.user_id;
+        audit.actor_identity = actor.identity.clone();
+        audit.before_data = Some(group_snapshot(&before));
+        audit.after_data = Some(payload);
+        audit.request_id = request_id.map(str::to_owned);
+        self.platform.append_audit(tx, &audit).await?;
+
+        let digest = b2b_core::auth::request_digest(
+            &permissions.iter().map(String::as_str).collect::<Vec<_>>(),
+        );
+        let dedupe_key = format!("permission.changed:{group_id}:{digest}");
+        self.platform
+            .enqueue_event(
+                tx,
+                NewOutboxEvent {
+                    event_type: "permission.changed",
+                    aggregate_type: "permission_group",
+                    aggregate_id: group_id,
+                    payload: json!({
+                        "group_id": group_id,
+                        "permissions": permissions,
+                        "affected_identities": members.len(),
+                    }),
+                    dedupe_key: Some(&dedupe_key),
+                },
+            )
+            .await?;
+
+        Ok(UpdatePermissionsOutcome {
+            group_id,
+            permissions,
+            affected_identities: members.len(),
+        })
     }
 
     async fn run(

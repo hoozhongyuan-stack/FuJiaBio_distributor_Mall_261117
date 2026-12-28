@@ -126,70 +126,6 @@ async fn load_profile(
 }
 
 impl CustomerRepository for PgCustomers {
-    fn shop_payment_methods<'a>(
-        &'a self,
-        tx: &'a mut dyn TransactionHandle,
-    ) -> BoxFuture<'a, Result<PaymentMethodSet, AppError>> {
-        Box::pin(async move {
-            let tx = downcast_tx(tx)?;
-            let row = sqlx::query(
-                "SELECT cod_enabled, online_pay_enabled FROM shop_settings WHERE id = 1",
-            )
-            .fetch_one(&mut **tx)
-            .await
-            .map_err(map_sqlx_error)?;
-            Ok(PaymentMethodSet::new(
-                row.try_get("cod_enabled").map_err(map_sqlx_error)?,
-                row.try_get("online_pay_enabled").map_err(map_sqlx_error)?,
-            ))
-        })
-    }
-
-    fn shop_min_order_cent<'a>(
-        &'a self,
-        tx: &'a mut dyn TransactionHandle,
-    ) -> BoxFuture<'a, Result<i64, AppError>> {
-        Box::pin(async move {
-            let tx = downcast_tx(tx)?;
-            let cent: i64 =
-                sqlx::query_scalar("SELECT min_order_cent FROM shop_settings WHERE id = 1")
-                    .fetch_one(&mut **tx)
-                    .await
-                    .map_err(map_sqlx_error)?;
-            Ok(cent)
-        })
-    }
-
-    fn shop_pay_timeout_minutes<'a>(
-        &'a self,
-        tx: &'a mut dyn TransactionHandle,
-    ) -> BoxFuture<'a, Result<i64, AppError>> {
-        Box::pin(async move {
-            let tx = downcast_tx(tx)?;
-            let minutes: i32 =
-                sqlx::query_scalar("SELECT pay_timeout_minutes FROM shop_settings WHERE id = 1")
-                    .fetch_one(&mut **tx)
-                    .await
-                    .map_err(map_sqlx_error)?;
-            Ok(i64::from(minutes))
-        })
-    }
-
-    fn shop_after_sale_days<'a>(
-        &'a self,
-        tx: &'a mut dyn TransactionHandle,
-    ) -> BoxFuture<'a, Result<i64, AppError>> {
-        Box::pin(async move {
-            let tx = downcast_tx(tx)?;
-            let days: i32 =
-                sqlx::query_scalar("SELECT after_sale_days FROM shop_settings WHERE id = 1")
-                    .fetch_one(&mut **tx)
-                    .await
-                    .map_err(map_sqlx_error)?;
-            Ok(i64::from(days))
-        })
-    }
-
     fn find_by_identity<'a>(
         &'a self,
         tx: &'a mut dyn TransactionHandle,
@@ -1184,35 +1120,83 @@ impl CustomerRepository for PgCustomers {
         share_ref: Option<&'a str>,
     ) -> BoxFuture<'a, Result<SalespersonInvite, AppError>> {
         Box::pin(async move {
+            fn generate_scene_key() -> Result<String, AppError> {
+                use base64::Engine as _;
+                use ring::rand::SecureRandom as _;
+
+                let mut raw = [0u8; 16];
+                ring::rand::SystemRandom::new()
+                    .fill(&mut raw)
+                    .map_err(|_| AppError::Internal("随机源不可用".to_owned()))?;
+                Ok(base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(raw))
+            }
+
             let tx = downcast_tx(tx)?;
-            // 太阳码承载不透明随机 token，不生成数字/字母邀请码。
-            let token = b2b_core::auth::generate_session_token()?;
-            let row = sqlx::query(
-                r#"
-                INSERT INTO salesperson_invites
-                  (token, salesperson_identity_id, share_target, share_ref, expires_at)
-                VALUES ($1, $2, $3, $4, now() + interval '30 days')
-                RETURNING id, token, salesperson_identity_id, share_target, share_ref, expires_at
-                "#,
-            )
-            .bind(&token)
-            .bind(salesperson_id.get())
-            .bind(share_target)
-            .bind(share_ref)
-            .fetch_one(&mut **tx)
-            .await
-            .map_err(map_sqlx_error)?;
-            Ok(SalespersonInvite {
-                invite_id: row.try_get("id").map_err(map_sqlx_error)?,
-                token: row.try_get("token").map_err(map_sqlx_error)?,
-                salesperson_id: IdentityId::new(
-                    row.try_get("salesperson_identity_id")
-                        .map_err(map_sqlx_error)?,
-                ),
-                share_target: row.try_get("share_target").map_err(map_sqlx_error)?,
-                share_ref: row.try_get("share_ref").map_err(map_sqlx_error)?,
-                expires_at: row.try_get("expires_at").map_err(map_sqlx_error)?,
-            })
+            // 太阳码承载不透明随机 token；显式写非空 token 与 22 字符 base64url scene_key。
+            // 唯一键冲突（23505）回滚到 savepoint 后重新生成重试，最多 3 次尝试，避免整事务 25P02。
+            for attempt in 1..=3u8 {
+                let token = b2b_core::auth::generate_session_token()?;
+                let scene_key = generate_scene_key()?;
+                sqlx::query("SAVEPOINT b2b_invite_insert")
+                    .execute(&mut **tx)
+                    .await
+                    .map_err(map_sqlx_error)?;
+                let inserted = sqlx::query(
+                    r#"
+                    INSERT INTO salesperson_invites
+                      (token, scene_key, salesperson_identity_id, share_target, share_ref, expires_at)
+                    VALUES ($1, $2, $3, $4, $5, now() + interval '30 days')
+                    RETURNING id, token, salesperson_identity_id, share_target, share_ref, expires_at
+                    "#,
+                )
+                .bind(&token)
+                .bind(&scene_key)
+                .bind(salesperson_id.get())
+                .bind(share_target)
+                .bind(share_ref)
+                .fetch_one(&mut **tx)
+                .await;
+                match inserted {
+                    Ok(row) => {
+                        sqlx::query("RELEASE SAVEPOINT b2b_invite_insert")
+                            .execute(&mut **tx)
+                            .await
+                            .map_err(map_sqlx_error)?;
+                        return Ok(SalespersonInvite {
+                            invite_id: row.try_get("id").map_err(map_sqlx_error)?,
+                            token: row.try_get("token").map_err(map_sqlx_error)?,
+                            salesperson_id: IdentityId::new(
+                                row.try_get("salesperson_identity_id")
+                                    .map_err(map_sqlx_error)?,
+                            ),
+                            share_target: row.try_get("share_target").map_err(map_sqlx_error)?,
+                            share_ref: row.try_get("share_ref").map_err(map_sqlx_error)?,
+                            expires_at: row.try_get("expires_at").map_err(map_sqlx_error)?,
+                        });
+                    }
+                    Err(err) => {
+                        sqlx::query("ROLLBACK TO SAVEPOINT b2b_invite_insert")
+                            .execute(&mut **tx)
+                            .await
+                            .map_err(map_sqlx_error)?;
+                        sqlx::query("RELEASE SAVEPOINT b2b_invite_insert")
+                            .execute(&mut **tx)
+                            .await
+                            .map_err(map_sqlx_error)?;
+                        let unique_violation = matches!(
+                            &err,
+                            sqlx::Error::Database(db)
+                                if db.code().as_deref() == Some("23505")
+                        );
+                        if !unique_violation || attempt == 3 {
+                            return Err(map_sqlx_error(err));
+                        }
+                    }
+                }
+            }
+            Err(AppError::Internal(
+                "create_invite 重试循环异常退出".to_owned(),
+            ))
         })
     }
 

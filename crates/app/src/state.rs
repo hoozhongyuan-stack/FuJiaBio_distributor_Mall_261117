@@ -7,6 +7,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use b2b_adapters::pg::PgAdapter;
+use b2b_adapters::repositories::PgSettingsConfig;
 use b2b_adapters::repositories::{
     PgAfterSales, PgAgreements, PgArchive, PgAudit, PgCancellations, PgCarts, PgCashCollections,
     PgCashLedger, PgCatalog, PgCoupons, PgCouriers, PgCustomers, PgDashboard, PgDeliveryNotes,
@@ -18,9 +19,11 @@ use b2b_adapters::repositories::{
 };
 use b2b_adapters::stub::{NoopUnitOfWork, StubRepositories};
 use b2b_core::ports::{PaymentGateway, UnitOfWork};
+use b2b_core::settings_config::{SettingsSnapshotHolder, SnapshotSync, WriteFenceMode};
 use b2b_core::{Clock, ShopTimeZone, SystemClock};
 use b2b_modules::archive_center::ArchiveFacade;
 use b2b_modules::dashboard::DashboardFacade;
+use b2b_modules::settings_config::{EnvLeaseDefaults, SettingsConfigFacade, initial_env_snapshot};
 use b2b_modules::{
     AfterSaleFacade, AgreementsFacade, CartFacade, CashLedgerFacade, CatalogFacade, CouponFacade,
     CustomerFacade, DeliveryFacade, DocumentFacade, FinanceLiteFacade, FinanceReadFacade,
@@ -30,6 +33,7 @@ use b2b_modules::{
     ReportFacade, ReturnInboundFacade, SalespeopleFacade, SettingsFacade, SettlementFacade,
     SignFacade, StockOpsFacade, TradeFacade,
 };
+use b2b_workflows::settings_config::SettingsConfigWorkflow;
 use b2b_workflows::{
     AfterSaleWorkflow, AgreementAdminWorkflow, ArchiveCenterWorkflow, ArchiveWorkflow,
     AuditLogWorkflow, CancellationWorkflow, CartWorkflow, CatalogAdminWorkflow,
@@ -153,6 +157,24 @@ pub struct AppState {
     outbox_owner: String,
     /// G5-5 metrics 抓取缓存 TTL；`None` 时读 `METRICS_CACHE_TTL_SECONDS`（默认 10s）。
     pub(crate) metrics_cache_ttl: Option<Duration>,
+    /// 配置中心门面（草稿/发布/快照/平台公钥仓储端口）。
+    settings_config_facade: Arc<SettingsConfigFacade>,
+    /// 进程内配置快照持有者（单调替换，多消费者只读）。
+    settings_snapshot_holder: Arc<SettingsSnapshotHolder>,
+    /// 配置中心工作流（持有密钥环后组装；实现 `SnapshotSync` 供快照同步与消费方共用）。
+    settings_workflow: Option<Arc<SettingsConfigWorkflow>>,
+    /// 常驻快照同步器（不依赖主密钥，保证非密开关/熔断消费始终走快照；共享 cipher 槽供密钥环注入后解密）。
+    app_snapshot_sync: Option<Arc<b2b_workflows::settings_config::ConfigSnapshotSync>>,
+    snapshot_cipher_slot: Arc<std::sync::RwLock<Option<Arc<b2b_core::SecretCipher>>>>,
+    /// 进程启动读取的写栅栏模式（off/rolling/rollback）。
+    pub write_fence_mode: WriteFenceMode,
+    /// env 模式租约默认来源（注入给快照组装与锁内重建）。
+    env_lease_defaults: EnvLeaseDefaults,
+    public_base_url: String,
+    hmac_keys: Vec<String>,
+    outbound_breaker_on: bool,
+    /// readiness secrets 最近一次计算出的缺失版本数（导出为无标签指标）。
+    secrets_missing_gauge: Arc<std::sync::atomic::AtomicI64>,
 }
 
 impl AppState {
@@ -315,58 +337,116 @@ impl AppState {
             }
         };
 
-        Self {
-            pg,
-            db_health_timeout,
-            environment,
-            trust_gateway_request_id: false,
-            uow,
-            clock: Arc::new(SystemClock),
-            shop_tz,
-            identity,
-            platform,
-            inventory,
-            outbounds,
-            documents,
-            delivery,
-            signs,
-            returns,
-            finance,
-            recovery_products,
-            salespeople,
-            settings,
-            agreements,
-            secret_cipher: None,
-            after_sales,
-            refunds,
-            invoices,
-            settlements,
-            purchases,
-            stock_ops,
-            ledger,
-            finance_read,
-            manual_stock_ins,
-            trade,
-            customer,
-            catalog,
-            pricing,
-            cart,
-            quotes,
-            coupons,
-            imports,
-            notifications,
-            reports,
-            archive_center,
-            dashboard,
-            payment_repo,
-            // 默认「未接入渠道」：本地网关只能由 `server.rs` 按 `Config` 显式注入。
-            // 这样测试、子命令或其他绕过入口的装配不会意外拿到可用的本地支付网关
-            // （M2-08 生产禁用、V4-B 真实渠道只能显式开启）。
-            payment_gateway: Arc::new(b2b_adapters::payment::DisabledGateway),
-            payment_notify_url: None,
-            outbox_owner: worker_owner_id(),
-            metrics_cache_ttl: None,
+        let mut state =
+            Self {
+                pg,
+                db_health_timeout,
+                environment,
+                trust_gateway_request_id: false,
+                uow,
+                clock: Arc::new(SystemClock),
+                shop_tz,
+                identity,
+                platform,
+                inventory,
+                outbounds,
+                documents,
+                delivery,
+                signs,
+                returns,
+                finance,
+                recovery_products,
+                salespeople,
+                settings,
+                agreements,
+                secret_cipher: None,
+                after_sales,
+                refunds,
+                invoices,
+                settlements,
+                purchases,
+                stock_ops,
+                ledger,
+                finance_read,
+                manual_stock_ins,
+                trade,
+                customer,
+                catalog,
+                pricing,
+                cart,
+                quotes,
+                coupons,
+                imports,
+                notifications,
+                reports,
+                archive_center,
+                dashboard,
+                payment_repo,
+                // 默认「未接入渠道」：本地网关只能由 `server.rs` 按 `Config` 显式注入。
+                // 这样测试、子命令或其他绕过入口的装配不会意外拿到可用的本地支付网关
+                // （M2-08 生产禁用、V4-B 真实渠道只能显式开启）。
+                payment_gateway: Arc::new(b2b_adapters::payment::DisabledGateway),
+                payment_notify_url: None,
+                outbox_owner: worker_owner_id(),
+                metrics_cache_ttl: None,
+                settings_config_facade: Arc::new(SettingsConfigFacade::new(Arc::new(
+                    PgSettingsConfig::new(),
+                ))),
+                settings_snapshot_holder: Arc::new(SettingsSnapshotHolder::new(
+                    initial_env_snapshot(&EnvLeaseDefaults::default(), false, chrono::Utc::now()),
+                )),
+                settings_workflow: None,
+                app_snapshot_sync: None,
+                snapshot_cipher_slot: Arc::new(std::sync::RwLock::new(None)),
+                write_fence_mode: WriteFenceMode::Off,
+                env_lease_defaults: EnvLeaseDefaults::default(),
+                public_base_url: "http://127.0.0.1:8080".to_owned(),
+                hmac_keys: vec!["test-idempotency-hmac-key-0001".to_owned()],
+                outbound_breaker_on: false,
+                secrets_missing_gauge: Arc::new(std::sync::atomic::AtomicI64::new(0)),
+            };
+        state.rebuild_settings_workflow();
+        state
+    }
+
+    fn rebuild_settings_workflow(&mut self) {
+        self.settings_workflow = self.secret_cipher.as_ref().map(|cipher| {
+            Arc::new(
+                SettingsConfigWorkflow::new(
+                    Arc::clone(&self.uow),
+                    Arc::clone(&self.clock),
+                    Arc::clone(&self.platform),
+                    Arc::clone(&self.identity),
+                    Arc::clone(&self.settings_config_facade),
+                    Arc::clone(cipher),
+                    Arc::clone(&self.settings_snapshot_holder),
+                    self.env_lease_defaults.clone(),
+                    self.public_base_url.clone(),
+                    self.environment.is_production(),
+                    self.outbound_breaker_on,
+                    self.hmac_keys.clone(),
+                )
+                .with_fence_mode(self.write_fence_mode),
+            )
+        });
+        *self
+            .snapshot_cipher_slot
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = self.secret_cipher.clone();
+        let shared_sync = Arc::new(b2b_workflows::settings_config::ConfigSnapshotSync::new(
+            Arc::clone(&self.uow),
+            Arc::clone(&self.clock),
+            Arc::clone(&self.settings_config_facade),
+            Arc::clone(&self.settings_snapshot_holder),
+            self.env_lease_defaults.clone(),
+            self.outbound_breaker_on,
+            Arc::clone(&self.snapshot_cipher_slot),
+        ));
+        if self.pg.is_some() {
+            self.customer
+                .set_snapshot_sync(shared_sync.clone() as Arc<dyn SnapshotSync>);
         }
+        self.app_snapshot_sync = Some(shared_sync);
     }
 
     /// 显式装配支付网关（`Config` 决定本地网关、真实网关或「未接入渠道」）。
@@ -387,7 +467,72 @@ impl AppState {
     #[must_use]
     pub fn with_secret_cipher(mut self, cipher: Arc<b2b_core::SecretCipher>) -> Self {
         self.secret_cipher = Some(cipher);
+        self.rebuild_settings_workflow();
         self
+    }
+
+    /// 注入配置中心运行期参数（env 租约默认、回调 origin、写栅栏、熔断开关、HMAC 键环）。
+    #[must_use]
+    pub fn with_config_center_settings(
+        mut self,
+        env_defaults: EnvLeaseDefaults,
+        public_base_url: String,
+        write_fence: WriteFenceMode,
+        outbound_breaker_on: bool,
+        hmac_keys: Vec<String>,
+    ) -> Self {
+        self.env_lease_defaults = env_defaults;
+        self.public_base_url = public_base_url;
+        self.write_fence_mode = write_fence;
+        self.outbound_breaker_on = outbound_breaker_on;
+        self.hmac_keys = hmac_keys;
+        self.rebuild_settings_workflow();
+        self
+    }
+
+    /// 注入可替换时钟（生产为 `SystemClock`，测试注入 `MockClock` 推进窗口/TTL）。
+    #[must_use]
+    pub fn with_clock(mut self, clock: Arc<dyn Clock>) -> Self {
+        self.clock = clock;
+        self.rebuild_settings_workflow();
+        self
+    }
+
+    /// 配置中心工作流句柄（未注入主密钥时返回错误，凭据相关接口 fail-closed）。
+    pub fn settings_config_workflow(
+        &self,
+    ) -> Result<Arc<SettingsConfigWorkflow>, b2b_core::AppError> {
+        self.settings_workflow.clone().ok_or_else(|| {
+            b2b_core::AppError::Internal("配置中心工作流未就绪：缺少凭据主密钥".to_owned())
+        })
+    }
+
+    /// 进程内配置快照持有者（支付网关动态路由与监控读取共用）。
+    #[must_use]
+    pub fn settings_snapshot_holder(&self) -> Arc<SettingsSnapshotHolder> {
+        Arc::clone(&self.settings_snapshot_holder)
+    }
+
+    /// 快照同步端口（后台 5 秒收敛循环使用）。
+    #[must_use]
+    pub fn snapshot_sync_port(&self) -> Option<Arc<dyn SnapshotSync>> {
+        self.pg.as_ref()?;
+        self.app_snapshot_sync
+            .as_ref()
+            .map(|s| s.clone() as Arc<dyn SnapshotSync>)
+    }
+
+    /// 当前主密钥环 active 版本（可选指标 `settings_secrets_active_key_version`）。
+    #[must_use]
+    pub fn secret_active_key_version(&self) -> Option<i16> {
+        self.secret_cipher.as_ref().map(|c| c.active_version())
+    }
+
+    /// readiness secrets 最近一次计算的缺失版本计数。
+    #[must_use]
+    pub fn secrets_missing_count(&self) -> i64 {
+        self.secrets_missing_gauge
+            .load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// 支付门面（仓库端口 + 渠道网关 + 回调地址）。
@@ -739,7 +884,7 @@ impl AppState {
     /// 组装支付发起/查单用例（M2-09）。
     #[must_use]
     pub fn payment_workflow(&self) -> PaymentWorkflow {
-        PaymentWorkflow::new(
+        let workflow = PaymentWorkflow::new(
             Arc::clone(&self.uow),
             Arc::clone(&self.clock),
             self.shop_tz,
@@ -749,7 +894,19 @@ impl AppState {
             Arc::clone(&self.coupons),
             Arc::clone(&self.customer),
             Arc::clone(&self.ledger),
-        )
+        );
+        let workflow = workflow
+            .with_production(self.environment.is_production())
+            .with_env_lease_defaults(self.env_lease_defaults.clone());
+        if let Some(sync) = self.snapshot_sync_port() {
+            workflow.with_snapshot_runtime(
+                sync,
+                Arc::clone(&self.settings_config_facade),
+                self.secret_cipher.clone(),
+            )
+        } else {
+            workflow
+        }
     }
 
     /// 组装支付回调入账用例（M2-09）。
@@ -909,7 +1066,7 @@ impl AppState {
     /// 组装退款执行用例（M4-04）。
     #[must_use]
     pub fn refund_workflow(&self) -> RefundWorkflow {
-        RefundWorkflow::new(
+        let workflow = RefundWorkflow::new(
             Arc::clone(&self.uow),
             Arc::clone(&self.clock),
             self.shop_tz,
@@ -926,7 +1083,12 @@ impl AppState {
             Arc::clone(&self.delivery),
             Arc::clone(&self.invoices),
             Arc::clone(&self.ledger),
-        )
+        );
+        if let Some(sync) = self.snapshot_sync_port() {
+            workflow.with_snapshot_sync(sync)
+        } else {
+            workflow
+        }
     }
 
     /// 组装发票用例（M4-05）。
@@ -1181,18 +1343,15 @@ impl AppState {
         timeout: Duration,
         expose_detail: bool,
     ) -> b2b_core::Check {
-        let Some(cipher) = self.secret_cipher.as_ref() else {
-            return b2b_core::Check::down(
-                "secrets",
-                if expose_detail {
-                    "未配置凭据主密钥"
-                } else {
-                    "不可用"
-                },
-            );
-        };
-        let known = cipher.key_versions();
-        let active_version = cipher.active_version();
+        // 无密钥环时 known 为空：active 表无行则空集全覆盖判 up；有 active 行则全部版本缺失判 down。
+        let known: Vec<i16> = self
+            .secret_cipher
+            .as_ref()
+            .map_or_else(Vec::new, |c| c.key_versions());
+        let active_version: i16 = self
+            .secret_cipher
+            .as_ref()
+            .map_or(0, |c| c.active_version());
         let query = async {
             let mut tx = self.uow.begin().await?;
             let versions = self.settings.distinct_secret_key_versions(&mut *tx).await?;
@@ -1207,6 +1366,8 @@ impl AppState {
                     .into_iter()
                     .filter(|version| !known.contains(version))
                     .collect();
+                self.secrets_missing_gauge
+                    .store(missing.len() as i64, std::sync::atomic::Ordering::Relaxed);
                 if missing.is_empty() {
                     b2b_core::Check::up("secrets")
                 } else {
@@ -1215,14 +1376,8 @@ impl AppState {
                         missing_key_versions = ?missing,
                         "app_secrets 存在密钥环外 key_version，readiness secrets 判 down"
                     );
-                    b2b_core::Check::down(
-                        "secrets",
-                        if expose_detail {
-                            format!("app_secrets 存在密钥环外 key_version：{missing:?}")
-                        } else {
-                            "凭据密钥环不完整".to_owned()
-                        },
-                    )
+                    let _ = expose_detail;
+                    b2b_core::Check::down("secrets", "凭据密钥环不完整")
                 }
             }
             Ok(Err(err)) => {

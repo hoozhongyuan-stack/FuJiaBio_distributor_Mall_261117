@@ -49,7 +49,12 @@ pub async fn metrics(State(state): State<AppState>) -> impl IntoResponse {
         None => None,
     };
     let scrape_ok = snapshot.is_some();
-    let body = render_prometheus(
+    // 同步刷新 secrets 缺失计数指标（只比 key_version 是否覆盖，不解密、不阻塞 503 聚合）。
+    if state.database().is_some() && state.secret_key_versions().is_some() {
+        let _ = state.secrets_keyring_check(METRICS_TIMEOUT, false).await;
+    }
+    let snap = state.settings_snapshot_holder().current();
+    let mut body = render_prometheus(
         snapshot.as_ref(),
         readiness,
         process_counters(),
@@ -58,6 +63,15 @@ pub async fn metrics(State(state): State<AppState>) -> impl IntoResponse {
         env!("CARGO_PKG_VERSION"),
         &policy,
     );
+    body.push_str(&crate::monitoring::render_config_center_metrics(
+        state.write_fence_mode.as_str(),
+        snap.config_version,
+        snap.built_at,
+        snap.gateway_disabled,
+        state.secrets_missing_count(),
+        state.secret_active_key_version(),
+        chrono::Utc::now(),
+    ));
     (
         StatusCode::OK,
         [(
