@@ -1,0 +1,253 @@
+# AGENTS.md R9 及 B3 设置/加密条款修订书（正式版 v1.1，V31 安全复审勘误配对版，待签署）
+
+| 项 | 内容 |
+| --- | --- |
+| 文件编号 | **AGENTS-R9-REV-20261228-01** |
+| 版本 | **v1.1**（2026-12-28 V31 安全复审勘误配对版：按 `config-center-v31-security-review.md` V31-02～07 与非阻断项，与 `config-center-spec-v3.2.md` 合并重写、不叠加旧段；取代 v1.0 与草案 v0.9；v1.0 仅保留于文末附修订记录，不得再作为生效文本引用） |
+| 关联规则 | 仓库 `AGENTS.md` 风险表 **R9「密钥不入库」**（基线 `3ce24e3` 中 `AGENTS.md:170`）、B3/S6/S7 登记（`AGENTS.md:393-400`，其中端点与审计句段在 `:398-399`） |
+| 配套规格 | **`config-center-spec-v3.2.md`**（同目录，V31 勘误配对版；本修订书 §3 秘密闭集、§5 readiness、§6 旧端点、§7 C1–C8 是该规格 R1/R2/R3/R6 的唯一合规来源；v3.1 及更早版本的生效引用全部作废，历史版本仅留存档） |
+| 评审依据 | `config-center-security-review.md`、`config-center-v2-security-rereview.md`（RB-01～07、RN-01～15）、`config-center-v3-security-review.md`（Z-01～Z-08）、**`config-center-v31-security-review.md`（V31-01～07；本版落实 V31-02～07 与非阻断勘误；V31-01 是三方签字前置，不属文本勘误）** |
+| 状态 | **v1.1 定稿，待 LEO / 安全 / 运维三方书面批准签字（V31-01 未完成前不可开工）**。签字在外部签署页/PDF/电子签完成，SHA-256 以外部 `.sha256` sidecar 与 release manifest 承载（无循环规则，见 §9.3）；批准与 sidecar 哈希归档完成后，按 §6.4 在 **M1-0（秘密编码开工前）** 合入 `AGENTS.md` 后生效；生效前配置中心迁移 **0031–0034 中涉秘密对象与秘密端点的编码不得开工**（纯 UI、只读设计稿、非密迁移与非密端点不在此限，见 §1.3） |
+| 哈希绑定（V31-02 无循环规则） | 本 md 正文**不嵌入自身或配对文件的 SHA-256，也不嵌入签字值/签字图片**；SHA-256 摘要只写在外部 `AGENTS-R9-revision-v1.1.md.sha256` sidecar（或同时列有两份 md 的 release manifest）、EVID-01 与 `AGENTS.md` 合入提交信息中；被摘要的正文不包含哈希行，禁止「对已填哈希的最终文件再 `sha256sum` 自比对」与配对文件互相回填新哈希（命令与校验见 §9.3）。**定稿后任何字节改动（含回填哈希或签字）都会使 sidecar 失效，必须升版 v1.x/v3.x 并重新签署** |
+| 签署与归档位置 | 三方签字发生在外部签署页/PDF/电子签（§9.1 表格仅作流转记录，空栏保留）；签署记录位置、签署版 PDF/电子签存档编号、两份 md 的 sidecar 哈希、`AGENTS.md` 合入 Commit SHA 统一登记 **EVID-01**；本 md 内不设「归档哈希」回填行 |
+
+---
+
+## 1. 修订背景、批准口径与适用范围
+
+### 1.1 背景
+
+现行 `AGENTS.md` R9 规定「数据库口令、支付证书、AppSecret 只从环境变量注入」，B3 批次（迁移 0025）已建立 `app_secrets` 加密表但仅落库未接线。配置中心整包（小程序参数、微信支付凭据、连通性校验、热更新、太阳码、V4-A）经三轮安全评审（B/NB、RB/RN、Z），确认支付商户私钥、APIv3 密钥、小程序 AppSecret、高德密钥等必须支持后台草稿/发布与热更新，纯环境变量注入无法满足交付与运维要求；同时评审指出旧直写端点未收口、草稿命名/AAD 与 readiness 边界不清、批准生效口径矛盾、0025 终态断言必红等问题。本修订书是对 AGENTS R9 与 B3 登记条款的**正式书面修订**。
+
+### 1.2 批准与生效口径（Z-01 拍板，唯一口径）
+
+1. **批准方仅三方：LEO（产品/交付负责人）、安全评审负责人、运维/SRE 负责人。三方在外部签署页/PDF/电子签全部作出「同意」（或满足本条第 2 款的「有条件同意」）并完成外部 sidecar 哈希归档后，本修订书生效（C1 满足；签字不回填本 md，见 §9.1/§9.3）。**
+2. **「有条件同意」不立即生效**：所附条件必须先由规格作者/责任人并入本文件与 `config-center-spec-v3.2.md` 正文、升版为 v1.x，再经三方对新版重新确认（签字或书面回复同意并记录新哈希）后，方视为「同意」。条件未并入正文升版前，按未批准处理。
+3. **后端负责人、设计/规格负责人为知会方**：在 §9 知会栏签收即可，**不批准、不阻断 C1**；知会签收表示已知悉实施与规格对齐责任，不表示其替代三方批准。
+4. 三方任一「不同意」或到期未签：本修订书不生效，配置中心支付凭据部分按 §8 的 **0400 只读挂载方案整体替换**（需 LEO/安全先完成 §8.5 的范围书面确认），不存在「先入库上线、后补签字/补条件」路径。
+5. **合入时点（V31-02 勘误，M1-0 门禁，不得放在 M4）**：三方批准与外部 sidecar 哈希归档完成后、**§1.3 所列秘密相关编码（0031–0034 秘密对象与秘密端点）开工前**，仓库维护者必须按 §6.4 的**精确替换范围**把批准文本合入 `AGENTS.md`（R9 行替换 + B3 登记对应句段替换 + 修订指针），即里程碑 **M1-0**；合入提交信息引用本文件编号、版本与外部 sidecar SHA-256，合入 Commit SHA 登记 EVID-01。M4 仅复核已合入文本与本修订书/规格 v3.2 的一致性（规格 R7.4-5），不承担首次合入。
+
+### 1.3 适用范围与未签字期可并行工作
+
+- **适用代码与对象**：迁移 **0031–0034**、`crates/app`、`crates/modules`、`crates/workflows`、`crates/adapters` 中设置/凭据/支付装配/微信客户端/太阳码/V4-A 相关代码、`admin/` 配置页面、小程序 scene 解析与取图代码。
+- **适用数据对象（秘密相关，签字前 blocked）**：`app_secrets` 的扩名与授权变更、`app_secret_drafts`、`wx_token_cache`、`wechat_platform_keys`、`wechat_user_bindings`、`settings_drafts/settings_group_state/settings_revisions` 中承载秘密或支付身份的部分、相关审计与日志。
+- **签字前允许并行（不触秘密）**：纯静态 UI/原型与只读设计稿；`shop/trade` 非密设置既有链路的测试改造；太阳码**非密**参数与 scene 解析的纯函数开发（不接 `app_secret`/access_token）；迁移文件可编写但 **0031 的 `app_secrets` 部分、0032 密文表、0033 令牌表、0034 绑定表不得在签字前合并/执行到共享环境**。
+- **永不适用**：数据库自身口令、部署基础设施凭据、CI/CD 密钥——仍严格维持 R9 原文，只从环境变量/部署密钥管理注入，永不入库；本修订不放宽。
+- **不溯及既往**：0025 已上线表结构与已归档 B3 验收证据不篡改；0025 的**终态断言文件**按 §7-C5 在本包更新（断言是测试资产，不是历史证据），阶段升级断言保留历史语义（见 §7-C5）。
+
+---
+
+## 2. 对 AGENTS.md R9（基线 L170）的替换文本（批准后原样合入）
+
+> **R9（2026-12-28 经 AGENTS-R9-REV-20261228-01 v1.1 修订；v1.0 未经签署，不作生效文本）密钥分层管理**：
+> 1. 数据库口令、基础设施与 CI/CD 凭据仍**只从环境变量/部署密钥管理注入，禁止入库**。
+> 2. 微信支付、小程序与高德地图业务凭据（允许清单见 AGENTS-R9-REV-20261228-01 v1.1 §3 的三张闭集表）允许以 **AES-256-GCM 密文**存入 `app_secrets`（active）与 `app_secret_drafts`（草稿），短期 `wx_token_cache` 存可丢弃令牌密文；必须持续满足该修订书 §7 的 C1–C8 全部条件。主密钥环（`APP_SECRETS_MASTER_KEY`/`APP_SECRETS_MASTER_KEY_VERSION`/`APP_SECRETS_OLD_KEYS`）与幂等 HMAC 密钥（`IDEMPOTENCY_HMAC_KEY`/`IDEMPOTENCY_HMAC_OLD_KEYS`）只来自环境变量/密钥管理，**永不入库、不入仓库、镜像、日志、审计与工单**。
+> 3. 含 `token/password/secret/private_key/api_v3_key/apiv3` 词根字段的结构体禁止 `derive(Debug)`（含 `PaymentRuntimeSnapshot` 等词根未覆盖的运行时快照，必须手写全字段 `<redacted>` 的 `Debug`）；出站 HTTP 请求/响应结构与错误链（`without_url()`）同此约束；架构测试与 CI 秘密扫描继续强制。
+> 4. 日志、错误响应、审计 DTO 不得回显凭据、连接串、PEM 片段、签名头与原始上游错误；审计以版本化白名单 DTO 为第一道防线。
+> 5. 本条款的任何进一步放宽（新增秘密名、新增入库通道、新增导出/外发）必须另立修订书、重新走 §1.2 三方批准并升版哈希；紧急止血可由运维设置 `PAYMENT_GATEWAY=disabled` 与收回权限，不构成对本条款的放宽。
+
+---
+
+## 3. 允许加密入库的秘密与密文对象清单（唯一闭集）
+
+> 除下列三张表列明的 `(group, field)`/`name` 外，任何新的入库秘密名称、字段、表都必须先修订本节并重新签署，禁止用前缀正则或 jsonb 自由键开口子。
+
+### 3.1 active 表 `app_secrets`（0025 既有；0031 将 name CHECK 扩展为恰好 6 个名称）
+
+| name（CHECK 字面量） | 用途 | 形态约束（唯一校验口径） | AAD（固定=name） |
+| --- | --- | --- | --- |
+| `miniprogram_app_secret` | 小程序 AppSecret（code2Session/stable_token/太阳码） | 恰好 32 字符，正则 `^[\x21-\x7e]{32}$`（可打印 ASCII，不含空格/控制字符）；端点不 trim | `miniprogram_app_secret` |
+| `amap_key` | 高德地图 Key（0025 既有，本包纳入新草稿/发布流程） | 维持 0025 校验（非空 ASCII，长度 1–128） | `amap_key` |
+| `amap_security_code` | 高德安全密钥（0025 既有，本包纳入新草稿/发布流程） | 维持 0025 校验（非空 ASCII，长度 1–128） | `amap_security_code` |
+| `wechatpay_api_v3_key` | 微信支付 APIv3 密钥（当前 active） | 恰好 32 字节，`^[\x21-\x7e]{32}$`，不 trim | `wechatpay_api_v3_key` |
+| `wechatpay_api_v3_key_previous` | APIv3 轮换旧密钥（仅双解密窗口；**服务端自动写入/到期清除，无任何 HTTP 录入字段**） | 同上 | `wechatpay_api_v3_key_previous` |
+| `wechatpay_mch_private_key` | 微信支付商户 API 私钥 | 未加密 PKCS#8/PKCS#1 PEM，RSA ≥2048 bit；拒绝 `ENCRYPTED PRIVATE KEY`、EC 与无法解析内容 | `wechatpay_mch_private_key` |
+
+- 微信平台公钥**不是秘密**：存 `wechat_platform_keys.public_key_pem` 明文（仅 SPKI、RSA ≥2048），完整性由指纹、审计与列级 GRANT 保护（规格 v3.2 R2.2/R3.4）。
+- `wechat_user_bindings.openid/unionid` 是个人数据而非凭据：明文入库但 `b2b_ro` 无 SELECT，日志/报告按 `o***<末4>` 脱敏。
+- 数据库口令、`APP_SECRETS_*`、`IDEMPOTENCY_HMAC_KEY`、CI/CD 与部署密钥**不在**本表（§1.3 永不适用项）。
+
+### 3.2 草稿密文表 `app_secret_drafts`（0032 新增；穷举闭集，共 5 个 `(group, field)`）
+
+表结构（V31-05 勘误：`group` 是 PostgreSQL 保留字，DDL 中该列名**必须**写双引号 `"group"`，下同）：`"group" text NOT NULL`、`field text NOT NULL`、`cipher_text bytea NOT NULL`、`nonce bytea NOT NULL`、`key_version smallint NOT NULL`、`updated_by bigint NOT NULL REFERENCES users(id)`（**NOT NULL 且不带 `ON DELETE SET NULL`**——两者语义互斥；用户删除走身份停用/审计留存，不置空草稿行）、`updated_at timestamptz NOT NULL DEFAULT now()`；`PRIMARY KEY ("group", field)`；`FOREIGN KEY ("group") REFERENCES settings_drafts("group") ON DELETE CASCADE`；并设表级 CHECK：
+
+```sql
+CHECK (
+  ("group" = 'payment'    AND field IN ('api_v3_key', 'mch_private_key'))
+  OR
+  ("group" = 'miniprogram' AND field = 'app_secret')
+  OR
+  ("group" = 'map'        AND field IN ('amap_key', 'amap_security_code'))
+)
+```
+
+固定 AAD 映射（**代码内常量表逐行查出完整 AAD 字符串，禁止用列值动态拼接**；`draft:<group>:<field>` 仅为下表的书写形式）：
+
+| group | field（短名，落库值） | AAD 常量（GCM additional data 原样字节） | 发布重加密目标 active name |
+| --- | --- | --- | --- |
+| `payment` | `api_v3_key` | `draft:payment:api_v3_key` | `wechatpay_api_v3_key` |
+| `payment` | `mch_private_key` | `draft:payment:mch_private_key` | `wechatpay_mch_private_key` |
+| `miniprogram` | `app_secret` | `draft:miniprogram:app_secret` | `miniprogram_app_secret` |
+| `map` | `amap_key` | `draft:map:amap_key` | `amap_key` |
+| `map` | `amap_security_code` | `draft:map:amap_security_code` | `amap_security_code` |
+
+- 草稿组 `group` 闭集为 `payment / miniprogram / sun_code / map`（`sun_code` 组**无秘密行**，故不在上表）；旧 `draft:<group>:<active-name>` 写入 `app_secrets` 的方案废弃，0031 的 name CHECK 不含任何 `draft:` 名称。
+- 草稿表不参与 active readiness 覆盖检查（§5）。
+- **发布重加密（唯一合法路径）**：同一发布事务内，按 `(group,field)` 取出草稿行 → 经密钥环解密（旧 `key_version` 先解）→ 以对应 active AAD 与**新随机 12 字节 nonce** 重新加密 upsert 到 `app_secrets`；**禁止复制 `cipher_text/nonce`**（AAD 不同，GCM 认证必失败）。
+- APIv3 轮换时，旧 active 值由服务端在发布事务内以新 nonce、AAD=`wechatpay_api_v3_key_previous` 重加密写入 previous 行，并按规格 v3.2 R3.4 的窗口规则到期清除；HTTP 草稿契约中**不存在** previous/previous_clear/previous_window_hours 字段（窗口小时数是发布操作参数，不是草稿字段）。
+
+### 3.3 可丢弃令牌表 `wx_token_cache`（0033）
+
+- 存 `stable_token` 取得的 access_token 密文：PK `app_id` 单列，列含 `secret_fingerprint char(64)`（普通列非主键）、`cipher_text/nonce/key_version`、`expires_at`；AAD=`wechat_access_token:<app_id>`。
+- 性质为**可丢弃缓存**而非持久凭据：主密钥轮换窗口可直接 `TRUNCATE`（运行时按 cache miss 经 PostgreSQL 单飞重新获取）；PITR 恢复后必须 `TRUNCATE` 该表；密文解不开一律按 cache miss 处理，不得返回旧明文。
+
+---
+
+## 4. 加密、密钥环、幂等密钥与重加密
+
+1. 业务密文统一 AES-256-GCM（`ring`），每条密文 12 字节密码学随机 nonce；AAD 为 §3 固定全名/常量；密文行带 `key_version smallint`。
+2. 主密钥与历史版本仅来自部署侧 `APP_SECRETS_MASTER_KEY`/`_VERSION`/`_OLD_KEYS`；缺失/非法启动 fail-closed（现状保持）。
+3. 幂等摘要使用**独立** `IDEMPOTENCY_HMAC_KEY`（≥32 字节，env/KMS 注入），轮换期可用 `IDEMPOTENCY_HMAC_OLD_KEYS` 校验旧记录；禁止从主密钥经 HKDF 派生（避免主密钥轮换使 24h TTL 内幂等摘要全部失配）。算法与消息格式以规格 v3.2 R1.6 为唯一契约。
+4. 交付批量重加密工具 `secrets rewrap --target-key-version N [--batch N] [--dry-run] [--include-drafts]`：
+   - `--include-drafts` **默认开启**（同时处理 `app_secrets` 与 `app_secret_drafts`，合并计数）；
+   - 若要只跑 active（`--include-drafts=false`），前置条件是 `app_secret_drafts` 表为空（`SELECT count(*)=0`），否则工具拒绝执行；
+   - `wx_token_cache` 不要求 rewrap，工具提供 `--truncate-token-cache` 显式选项。
+5. 删除旧主密钥版本的硬顺序：隔离库恢复演练通过 → rewrap 完成 → `app_secrets` 与 `app_secret_drafts` 中 `key_version <> :active` 计数**均为 0** → readiness `secrets` up 且抽样解密/功能验证通过 → 才允许从 `APP_SECRETS_OLD_KEYS` 移除旧版本并滚动重启。
+6. 主密钥环、幂等 HMAC 密钥与数据库备份/PITR/WAL 归档**分介质、分对象桶、分访问审批与保管人**；DB 备份加密；主密钥/HMAC 密钥禁止进入 dump、仓库、镜像、工单与聊天记录。
+
+## 5. readiness 边界（替换 AGENTS.md:397 的歧义表述）
+
+1. `/health/ready` 的 `secrets` 检查维持 B3-3 返工口径：**仅扫描 active 表 `app_secrets` 当前闭集行的 `key_version` 是否都在密钥环覆盖范围内（不解密、不尝试 GCM）**；任一 active 行版本无覆盖 → HTTP 503，响应检查体输出 `active_key_version`/`missing_key_versions` 告警标签（不含密文/名称以外的敏感值）。
+2. 明确排除：`app_secret_drafts`（草稿）、`wx_token_cache`（可丢弃缓存）、`wechat_platform_keys`（明文公钥）、`wechat_user_bindings`（个人数据）。
+3. 废弃 name 豁免白名单：**当前为空集**（迁移 0031 后的 6 个 name 全部为现行凭据）；未来若废弃某 name，只能在本修订书升版后按显式 name 白名单豁免，绝不按版本号比较。
+4. 单字段读取时解密失败（旧钥已移除等）保留 `.ok()` 降级：`configured=true, masked=null, decrypt_error=true`，不拖垮未触碰字段、不阻塞 `clear`，也**不改变**第 1 条 readiness 裁决（解密失败本身不导致 503；只有 key_version 无覆盖才 503）。
+5. 热更新失败、C1–C5 外部探测失败、公钥/APIv3 临期、多副本未收敛均不影响 `/health/ready`（仅状态卡、`/metrics`、告警体现）；ready 响应不含秘密值、连接串与 `PUBLIC_BASE_URL` 之外的环境细节。
+6. PITR/备份恢复后按规格 v3.2 R5.2 runbook 执行：恢复事件告警 → 核对 `config_version` 与 `payment_source_mode` → 重录/轮换恢复点之后变更过的全部凭据 → `TRUNCATE wx_token_cache` → 必要时重跑 0031–0034 前向迁移 → C1/C2/C3 与固定签名向量/小额联调验证 → 再放流量。GCM AAD 防跨名替换，不防同名密文被 DBA 回写重放；残余风险由备份分离、访问管控、审计与 runbook 兜底。
+
+## 6. 设置接口条款修订（替换 AGENTS.md:398-399 旧直写与审计句段）
+
+### 6.1 旧 HTTP 入口处置（方案标签全文唯一：**A=410；B=转调草稿**；本包冻结执行 A）
+
+| 旧路由（基线位置） | v1.1 冻结处置（方案 A，已拍板；V31-03 按真实 body 勘误） |
+| --- | --- |
+| `PUT /api/v1/admin/settings/miniprogram`（`crates/app/src/router.rs:173-174`，`.route` 语句 L172-175；处理函数 `routes/settings.rs::update_miniprogram_settings`，扁平 body） | **仅 PUT 收口：HTTP 410 Gone + 错误码 `SETTINGS_LEGACY_WRITE_REMOVED`**（顶层信封，`details[]` 给出 `{field:"<提交字段或 *>", reason:"moved_to_draft_publish_flow"}`）。收口层最前置，未认证请求同样返回 410（不泄露鉴权差异；匿名 410 不写 `audit_logs`，仅访问日志与指标，见规格 v3.2 R3.6.1）；**`GET /admin/settings/miniprogram` 保留为只读掩码视图（GET 不返回 410；D8 文案统一为「GET 保留只读、PUT 410」）**。 |
+| `PUT /api/v1/admin/settings/map`（`router.rs:177-178`，`.route` 语句 L176-179；`update_map_settings`，扁平 body） | **同样仅 PUT 410 `SETTINGS_LEGACY_WRITE_REMOVED`**；高德两密钥的唯一写入通道是新草稿流：E2-D `group="map"`（`amap_key`/`amap_security_code` 与各自 `*_clear`）→ E2-P `group="map"` 发布。**`GET /admin/settings/map` 保留为只读掩码视图**。 |
+| `PUT /api/v1/admin/settings/shop`（`router.rs:169-170`，`.route` 语句 L168-171；`update_shop_settings`）。**现码事实：handler 为 `Json(body): Json<UpdateShopSettingsBody>`，不读 query string 中的 group**；真实 body 是嵌套结构 `{group: string, values: object, clear: string[]}`（`routes/settings.rs:15-22`） | **保留既有非密写入的条件**：`body.group` 为 `shop` 或 `trade`、`body.values` 仅命中对应非密白名单（shop：`shop_name/service_phone/service_note/logo_key/address/business_hours/notice`；trade：`min_order_cent/pay_timeout_minutes/after_sale_days/auto_confirm_days/cod_reminder_days`）、`body.clear` 不含任何秘密清理名；沿用既有 confirm/幂等/审计行为。**不存在 `?group=shop` 或 `?group=trade` 的 query 契约**（query `group` 仅 GET 选择掩码分组时使用）；shop/trade 非密设置不迁入草稿模型。 |
+| 同一 `PUT /shop` 的支付收口：**三项 OR 检查，任一命中即整请求 410、零部分写入**——① **group 双查（防御性）**：`body.group="payment"`，或 query 中存在 `group=payment`（现码不读它，仅作攻击/旧客户端特征），或 `body.group` 与 `query.group` 同时存在且不一致；② **嵌套 `body.values` 支付键**：`values` 为对象且含 `online_pay_enabled/wechat_mch_id/wechat_pay_app_id/wechat_mch_serial_no/notify_url/refund_notify_url/wechatpay_api_v3_key/wechatpay_mch_private_key_pem/platform_keys` 等键，或任何 `wechatpay_` 前缀键（即使 `body.group="shop"` 也命中；serde 忽略顶层未知字段，检测必须下钻 `values`）；③ **`body.clear` 秘密名**：数组含 `wechatpay_api_v3_key/wechatpay_mch_private_key/wechat_pay_app_secret/platform_keys` 等闭集名或 `wechatpay_` 前缀清理名 | **整个请求拒绝：HTTP 410 `SETTINGS_LEGACY_WRITE_REMOVED`**，`details[]` 逐字段定位 `values.<键>` 或 `clear[<i>]`，每项 `{field, index:null, reason:"payment_fields_require_draft_publish_flow"}`；**不发生部分写入**（shop/trade 与支付字段混提时整体 410）。支付组唯一通道为 E2-D/E2-P `group="payment"`。三种真实 body 形状（嵌套 values 夹带、body.group 与 query 不一致、clear 秘密名）的验收见规格 **AC-LEGACY-03/04/07/08/09**；`GET /shop` 保留只读。 |
+
+- **方案 B（保留标签仅用于历史对照，本包不实现）**：旧路由内部固定转调 `SaveSettingsDraft` 用例（group 由路径固定映射，不接受客户端指定），并执行与 E2-D 完全相同的字段白名单、Staff 双守卫、字段级权限、`confirm`、顶层 `current_password`、`Idempotency-Key`（HMAC）与草稿 CAS。任何后续版本若要改走 B，必须先修订本文件升版并重新批准；**任何方案下都禁止保留「直写 active 且不发布」分支**。
+- 写栅栏的滚动模式 F1 与回滚维护模式 F2 以规格 v3.2 R1.5 为唯一契约（两模式例外端点不同，不得混用）。
+
+### 6.2 新写入状态机
+
+配置写入统一为 **草稿保存（不激活）→ 测草稿/active → 显式发布**；active 生效只允许经发布事务推进 `shop_settings.version`（全局 `config_version`）与 `settings_revisions`。四组草稿：`payment / miniprogram / sun_code / map`；`shop/trade` 非密设置不进草稿（§6.1）。
+
+### 6.3 强认证、权限与幂等
+
+1. 秘密写入（含 `*_clear` 标志；支付发布还含 `attestations` 与身份锁定相关参数）统一要求 `settings.credentials.manage` + `IdentityKind::Staff` 双守卫 + `confirm=true` + 顶层 `current_password` + `Idempotency-Key`；`settings.manage` 仅覆盖非密设置与 E4 特例（规格 v3.2 R1.1/R4.1）。**V31-04 补**：`miniprogram` 组经新草稿流的**任意保存**（即使本次只提交非密的 `miniprogram_app_id`、未提交 AppSecret）整组按敏感处理，同样要求 `settings.credentials.manage` + 密码；唯一例外是太阳码 scene 解析/取图等 E4 非密特例（`sun_code` 组仅需 `settings.manage`）。
+2. 新权限码 `settings.credentials.manage` 永不加入 `BOOTSTRAP_GRANTABLE_PERMISSIONS`、迁移不回填；P1 交付期临时授权与验收收尾撤销按规格 v3.2 R1.3 执行（权限模型是 `permission_groups.permissions text[]`，授权版本按 `principal_auth_version(identity_id)` UPSERT）。
+3. 密码校验映射（V31 非阻断勘误后口径）：缺失或不匹配均 **HTTP 422 + 顶层 `code:"VALIDATION_FAILED"`**，`details[]` 元素严格为 `FieldError` 结构（`crates/core/src/error.rs:12-20`，仅 `field`/`index`/`reason` 三字段；`index: Option<usize>` 仅行级错误出现，本错误非行级，序列化时该键省略；**禁止 `current` 等第四字段**），稳定机器码 `reason:"required"|"incorrect"`；同一主体 `settings.confirm:<identity_code>` 60s 窗口内前 10 次失败 422，第 11 次起 **429 `RATE_LIMITED`** 并带 `Retry-After`（机器码 `locked`）。**成功校验必须清除失败计数**：现码 Argon2 通过分支已调 `clear_rate_limit(&subject,"settings.confirm")`（`crates/workflows/src/settings_admin.rs:1093-1099`），本包保持并补 AC——成功后计数归零，之后失败从第 1 次重计。审计写 `settings.confirm.denied`（result=failed，不记口令/口令长度），载荷键统一为 **`reason_code`**，闭集 `required/incorrect/locked`（可附 `retry_after_seconds`）；**现状勘误**：现码 `FieldError.reason` 是中文自由串、审计键为 `reason` 且值为 `password_required/password_mismatch/rate_limited`（`settings_admin.rs:1015-1091`），本包必须改造为上述机器码与 `reason_code` 键，不得写成「现码已是该行为」。
+4. 幂等 `request_hash = HMAC_SHA256(IDEMPOTENCY_HMAC_KEY, "v1:settings-write:" + canonical_json(body_without_current_password))` 的 hex；消息包含秘密原值与 clear/操作参数，秘密字段不替换为 `<present>`；固定处理顺序：认证 → 授权（Staff+字段级权限）→ Argon2 密码校验（事务外）→ 幂等 claim → CAS 执行；`IDEMPOTENCY_TTL_SECONDS=86400`，过期判定与测试均针对真实表 `idempotency_keys.expires_at`（初版见 `migrations/0001_init.sql:995-1005` 的 `UNIQUE(scope,key)`；**`actor_identity_id bigint NOT NULL REFERENCES identities(id) ON DELETE CASCADE` 与三元唯一索引 `(scope,key,actor_identity_id)` 是 `migrations/0002_session_permission_ratelimit.sql:75-91` 新增（V31-05 勘误：不是 0025 所加，0025 未改 `idempotency_keys`）**；不存在 `idempotency_records` 表）。
+
+### 6.4 AGENTS.md 合入时的精确替换范围（消除双指令）
+
+1. **合入时点（V31-02 勘误，M1-0 门禁）**：本节替换必须在三方签署与外部 sidecar 哈希归档完成后、**秘密编码（§1.3 所列对象/端点）开工前**的里程碑 **M1-0** 完成首次合入，不得拖到 M4；M4 仅按规格 R7.4-5 复核合入文本与本修订书/v3.2 的一致性。替换基线 `AGENTS.md:170` 的 R9 整行为 §2 批准文本。
+2. 替换 B3 登记中 `:398` 整条「端点与审计」句段为 §6.1–§6.3 与规格 v3.2 R4 的摘要+指针；**删除**「`GET/PUT /admin/settings/miniprogram`、`GET/PUT /admin/settings/map` 作为 active 直写端点」的登记，以及「支付段审计 `notify_url` 只留 host、`wechat_mch_id` 掩码」的旧要求（由版本化审计 DTO 白名单取代：`notify_url` 为非秘密 canonical URL 可完整记录，`wechat_mch_id` 为商户标识可按白名单完整记录）。
+3. `:397` readiness 句段按 §5 替换（仅 key_version 覆盖、不解密、空豁免集）。
+4. B3 登记末尾追加「**R9-REV-20261228-01 v1.1 修订（2026-12-28 定稿，待三方签署）**」小节，含本文件编号、版本、§7 C1–C8 与规格 v3.2 路径指针，以及外部 sidecar/release manifest 指针与 EVID-01 编号；**小节文本不内联本 md 自身或配对 md 的哈希值，也不追加与配对文件互相引用新哈希的哈希环（V31-02 无循环规则，见 §9.3）**；`AGENTS.md` 合入提交信息可记录两份 md 的 sidecar SHA-256 与合入 Commit SHA。不得只追加指针而保留与正文冲突的旧句。
+
+---
+
+## 7. 唯一条件清单 C1–C8（开工/上线门禁）
+
+> **C1–C8 是唯一一份条件清单。** 此前材料中的「L6 四条件」「D8 六条件」「R9 六条件」等提法全部废止，统一指本清单；规格、工单、AC 与验收证据不得另立平行清单。任一项未满足：不得合并/发布含秘密入库的配置中心版本，整体按 §8 回退。
+
+- **C1 规则签署与合入（V31-02 勘误）**：本文件按 §1.2 经 LEO/安全/运维三方在外部签署页/PDF/电子签批准（有条件同意须先并入正文升版再确认；签字不回填本 md）；两份 md 的 SHA-256 以外部 `.sha256` sidecar/release manifest 承载，签署记录、sidecar 哈希与合入 Commit SHA 统一归档 **EVID-01**（不再写 EVID-13①）。批准文本按 §6.4 在 **M1-0（秘密编码开工前）** 合入 `AGENTS.md`（含替换 B3 旧直写句段，不做矛盾并存的追加；M4 仅复核一致性）。未完成前，§1.3 所列秘密相关迁移与端点编码 blocked。
+- **C2 加密、AAD 与调试面**：AES-256-GCM + 每密文随机 12 字节 nonce；active/draft 名称与 AAD 为 §3 闭集固定映射（草稿按 `(group,field)` 查常量表）；明文不落库、不入日志/审计/错误链/Debug；架构测试（`credential_structures_never_derive_debug` 扩展词根 `private_key/api_v3_key/apiv3`、`PaymentRuntimeSnapshot` 手写 Debug、出站 HTTP 结构 `without_url()`、CI 秘密扫描）通过。
+- **C3 重加密能力**：`secrets rewrap` 交付并在隔离库完成演练（默认覆盖 `app_secrets`+`app_secret_drafts`；仅 active 模式要求草稿表为空；`wx_token_cache` 可丢弃策略验证）；删旧主密钥前双表 `key_version<>active` 计数均为 0、抽样解密一致；隔离库 rewrap 演练（含 `--include-drafts` 默认行为、仅 active 模式草稿表为空前置、`wx_token_cache` 可丢弃策略）证据归 **EVID-14**（V31-02 校正：EVID-08 是公钥窗口证据，rewrap 不再共用 EVID-08）。
+- **C4 备份分离与 PITR**：主密钥环/幂等 HMAC 密钥与 DB 备份、PITR、WAL 异介质、异桶、异审批；PITR runbook（恢复后凭据重录、`TRUNCATE wx_token_cache` 与太阳码/幂等等可重建缓存、迁移前向、固定签名向量验证）完成一次演练并记录；备份恢复/PITR 演练证据归 **EVID-15**（V31-02 校正，不再与 C3 共用 EVID-08）。
+- **C5 数据库角色最小授权与 CI 断言**：
+  1. `b2b_ro` 对 `app_secrets`、`app_secret_drafts`、`wx_token_cache`、`wechat_user_bindings`、`wechat_platform_keys` **无任何特权**（0031 先 `REVOKE ALL ... FROM b2b_ro`，后续新表在各自迁移内 `REVOKE ALL ... FROM PUBLIC,b2b_app,b2b_ro` 后按规格 v3.2 R2.5 精确 GRANT）；
+  2. `app_secrets_meta` 为普通视图（**不设 `security_invoker`**，即默认 security definer 语义），仅暴露 `name/key_version/updated_at`，REVOKE ALL 后仅 `GRANT SELECT TO b2b_ro,b2b_app`；
+  3. **0025 断言处置（Z-03 已拍板的唯一方案）**：更新 `migrations/verify/0025_admin_settings_and_secrets_assert.sql` 为**终态新不变量**——将原 `has_table_privilege('b2b_ro','app_secrets','SELECT')` 期望由 true 改为 **false**，新增 `app_secrets_meta` 三列可查、基表 `SELECT/INSERT/UPDATE/DELETE` 全 false 的断言；CI 终态固定列表（`.github/workflows/ci.yml:314`）继续执行该文件，无需移动；
+  4. **保留** `migrations/verify/0025_upgrade_assert.sql` 的 0025 阶段历史语义不变（CI 升级路径 job 在迁移到 0025 后执行，`.github/workflows/ci.yml:1103`）；
+  5. 0031–0034 各自的 `verify/00xx_*_assert.sql`（终态）与 `00xx_upgrade_assert.sql`（阶段）齐备并入 CI；CI 增加授权变异测试（删一条 REVOKE/Grant 断言必须失败）；
+  6. 负向 SQL 证据以超级用户会话内 `SET LOCAL ROLE b2b_ro`（或 `SET ROLE`，且 SET ROLE 本身必须成功）执行目标语句，只捕获目标 SQL 的 **SQLSTATE 42501/42703**，不得把 SET ROLE 失败误计为撤权生效。**证据归属（V31-02 校正）**：负向 SQL 攻击输出归 **EVID-03**；0031–0034 终态/阶段 assert 与 CI 授权变异测试证据归 **EVID-02**；P1 临时授权工单与收尾事务证据归 **EVID-13①**。
+  7. **CI 环境与生产判定（V31-07 勘误）**：b3/CI 中所有走 `Config::from_env()` 的步骤必须注入 `APP_ENV: "development"`（现码 `crates/app/src/config.rs:150-159` 仅接受 `production|prod`、`development|dev` 与缺省，`"test"` 会使启动/测试立即返回 `ConfigError::Invalid("APP_ENV")`；禁止 `APP_ENV: "test"`/`APP_ENV=test`）；能力位与 attestation 的环境判定统一写 `config.environment.is_production()`（`Config.environment` 字段 + `Environment::is_production(self)` 方法，`config.rs:24-29`），不存在 `crates::app::config::is_production()` 自由函数（Cargo crate 名为 `b2b_app`）；AC-CI-01 除断言 `APP_ENV` 键存在外，必须断言其值为合法非生产值。
+- **C6 字段校验与类型（含 V31-05/V31-06 DDL 事实）**：私钥拒加密 PEM/EC、RSA≥2048；平台公钥仅 SPKI RSA≥2048；APIv3 与 AppSecret 均为 `^[\x21-\x7e]{32}$`；`app_secrets.updated_by` 与 `app_secret_drafts.updated_by` 统一为 `bigint NOT NULL REFERENCES users(id)`（**NOT NULL 且无 `ON DELETE SET NULL`**——两者互斥，V31-05 要求两份文件同一字面量；用户退出走身份停用与审计留存，不删除被引用 users 行），禁止写审计 actor 字符串；平台公钥表 `wechat_platform_keys` DDL 以规格 v3.2 R2.2.4 为唯一合规来源：**删除冗余 `serial text NOT NULL UNIQUE` 列**（`key_id text PRIMARY KEY` 唯一承载微信平台序列号 `Wechatpay-Serial`，运行时查找列与之一致）、`retired_after timestamptz NOT NULL DEFAULT '9999-12-31 23:59:59+00'` 有限哨兵（常量 `RETIRED_AFTER_FAR_FUTURE`；禁止 `'infinity'`，`chrono::DateTime<Utc>`/sqlx 无法解码）、`ck_wpk_window` 放宽为 `CHECK (status='retired' OR emergency_retired = true OR retired_after >= not_before)`，允许紧急退役时 `retired_after < not_before`（空窗口区间不满足 `not_before <= ts < retired_after`，自然不验签，安全更严格）；所有校验在端点/用例层强制执行并有负向测试（含 31/33 字符、空格、控制字符、错误 PEM 类型、哨兵默认值、紧急倒置行可插入）。
+- **C7 审计、幂等与旧端点收口（V31-03 真实 body 勘误）**：版本化审计 DTO 白名单与写入/读取双脱敏上线（动作闭集与载荷 schema 以规格 v3.2 R3.6 为准，含唯一的临时授权收尾动作 `permission.change`；载荷原因键统一 **`reason_code`** 机器码闭集，如密码确认 `required/incorrect/locked`、门禁 `config_incomplete/customer_disabled/openid_not_bound` 等，禁止自由中文 reason）；幂等为独立 HMAC 密钥 + 固定 TTL 86400s + `expires_at` 判定，claim 必须写 `actor_identity_id = 当前 Staff session.session.identity_id`（NOT NULL 列，漏列直插会撞 SQLSTATE 23502）；旧端点按 §6.1 方案 A 收口：`/miniprogram`、`/map` **仅 PUT 410、GET 保留只读掩码**；`/shop` GET 保留只读，PUT 按真实嵌套 body 的 `body.group`/`query.group` 双查、`body.values` 支付键（含所有 `wechatpay_` 前缀）、`body.clear` 秘密名三项 OR 检查裁决（AC-LEGACY-03/04/07/08/09），滚动 F1/回滚 F2 写栅栏与回滚顺序（规格 v3.2 R5.1/R5.2）验证；无审计导出虚构端点。
+- **C8 状态机、门禁与攻击面关闭（含 V31-04/V31-07 勘误）**：草稿不激活、测草稿、显式发布；全局单调 `config_version` CAS 与多副本收敛。**状态机互斥唯一口径**：`draft_revision/draft_dirty` 只在 `settings_group_state` 一处真源（`settings_drafts` 不并存这两列）；E2-P 仅当本次发布 groups **包含 `payment`** 时才允许改 `payment_source_mode='db'` 与 `online_pay_enabled` 等支付投影列，发布 `miniprogram/map/sun_code` 绝不触碰支付列；payment 组的 `unchanged` 判据必须纳入 `payment_source_mode`（E2-V 回切 env 后，同一 payment 草稿必须能重新发布回 db，不得误判 `unchanged:true`）；E2-V 同事务同步 payment 草稿的 `online_pay_enabled=false` 与脏标记；E2-X 回置 `settings_drafts.payload` 只允许拷贝非密白名单键，**禁止把含秘密引用对象 `{name,key_version,fingerprint,masked_tail}` 的 revision payload 整份回置**；客户档案停用统一返回独立码 **`CUSTOMER_DISABLED`**（`customers.status='disabled'`），与登录身份层 `IDENTITY_DISABLED`、待审核/驳回 `CUSTOMER_NOT_APPROVED` 分开。生产开启在线支付的后端硬门禁只校验**提交后 active** 凭据与 V4-A 能力位（草稿不得为 active 背书）。**V4-A 登录顺序唯一可执行口径（V31-07）**：先在数据库事务外调 `code2Session` 取得 openid/unionid（失败零事务返回 401 `AUTH_MINI_CODE_INVALID`）→ 再开事务按返回的 openid 取 `pg_advisory_xact_lock` → 先查 `wechat_user_bindings`、再不带 status 查/派生 user 与 customer identity（active 放行、disabled 回滚后 403 `IDENTITY_DISABLED`、确无才行最小 INSERT；禁止先拼含尚不存在 openid 的锁键，也禁止先建 users 行）→ 提交后签发 `active_identity_id` 正确的会话；23505 按规格 R3.8.1 新事务重查赢家行补发。RB-01～RB-07、Z-02～Z-08、V31-02～07 的负向 AC（每条绑定唯一 HTTP 状态/错误码/SQLSTATE）与 **EVID-01～15** 全部归档；首版禁止线上交易发生后跨 mchid/effective_appid 热切换，初始化绑定后的 query/refund/回调统一使用当前同身份快照 lease（规格 v3.2 R3.3，不存在按单历史密钥路由）。
+
+## 8. 未批准或条件不满足时的整体回退（0400 只读挂载方案）
+
+### 8.1 性质
+
+若 C1 未完成或 C2–C8 任一在交付窗口结束时无法满足，配置中心支付凭据/秘密部分**整体替换为 0400 只读挂载方案**。这是**规格整体替换**，不是运行时开关或临时降级；`PAYMENT_GATEWAY=disabled` 是止血熔断，不是合规豁免。
+
+### 8.2 凭据来源与文件能力
+
+1. 商户私钥/证书/APIv3/AppSecret/高德密钥回到部署侧 env 与受控文件挂载：文件权限 **0400**、属主为运行账号、路径由部署约定固定（**不接受任何请求参数指定路径**）。
+2. 现码秘密读取仅支持 env/DB；0400 方案需要的「启动期只读文件 provider」（固定目录、0400/属主/非目录检查、启动失败 fail-closed、不提供 reload 写接口）属于该兜底方案的必做开发项，不得在规格中假设「挂载即生效」。
+
+### 8.3 后台形态
+
+后台仅展示掩码/指纹/状态与连通性报告（只读），**不提供**秘密写入、草稿/发布、热更新与 E2-D/E2-P/E2-X/E2-R/E2-V 的写能力；旧入口按 §6.1 收口：`/miniprogram`、`/map`、`/shop` 的 **PUT** 返回 410（其中 `/miniprogram`、`/map`、`/shop` 的 **GET 保留为只读掩码视图**，不是「全方法 410」）；`shop/trade` 非密写入是否保留由 §8.5 确认。
+
+### 8.4 数据与迁移
+
+依赖入库秘密的章节（规格 v3.2 R2.1 中 `app_secrets` 扩名/授权、R2.2 密文草稿表与平台公钥表写路径、R2.3 令牌缓存、R2.4 绑定表是否同窗口）标记不实现或仅保留非密部分；迁移拆分以「非密对象可独立前向」为原则，具体保留/延期清单由安全在 §8.5 书面确认。
+
+### 8.5 触发 0400 时必须先由 LEO/安全书面拍板的范围项（条件性前置）
+
+1. 非密太阳码参数与 scene 解析是否同窗口交付；
+2. `shop/trade` 旧写入与高德非密/文件 provider 的保留范围；
+3. V4-A 登录与在线支付是否同窗口交付（若否则生产 `online_pay_enabled` 保持 false，支付走既有 COD/线下路径）；
+4. 0031–0034 各迁移文件中对象的保留/延期/合并方式（安全确认）。
+以上未形成书面结论前，不得开工 0400 版本；结论以**另行编号的 0400 专版**发布并重新走签署（版本号碰撞勘误：**v3.2 已被本 V31 勘误配对版占用**，0400 专版不得再称「v3.2」，应使用独立号段，如规格 `v4.0`（或 `0400-spec-v1`）、修订书另立对应专版号，避免与本配对版互斥）。
+
+---
+
+## 9. 签署、哈希与归档
+
+### 9.1 三方批准签字栏（C1 唯一生效签署）
+
+| 批准角色 | 姓名（正楷） | 决定（同意 / 不同意 / 有条件同意） | 条件内容与并入版本号（有条件同意时填写） | 签字 | 日期 |
+| --- | --- | --- | --- | --- | --- |
+| LEO（产品/交付负责人） |  |  |  |  |  |
+| 安全评审负责人 |  |  |  |  |  |
+| 运维/SRE 负责人 |  |  |  |  |  |
+
+> 三方均「同意」（含条件已并入 v1.x 并经三方再确认）且外部 sidecar 哈希归档后生效。任一「有条件同意」在条件并入升版并重新确认前按未批准处理（§1.2-2）。
+>
+> **V31-02 无循环签署注记**：三方签字在外部签署页/PDF/电子签完成，本表空栏仅作流转记录；**禁止把签字、决定、签字图片或任何哈希值回填本 md**——回填即改变被摘要字节，原 sidecar 哈希立即失效，必须升版 v1.x 并重新签署（见 §9.3）。
+
+### 9.2 知会签收栏（不阻断 C1）
+
+| 知会角色 | 姓名（正楷） | 签收（已知悉，不代表批准） | 日期 |
+| --- | --- | --- | --- |
+| 后端负责人 |  |  |  |
+| 设计/规格负责人 |  |  |  |
+
+### 9.3 哈希计算与校验约定
+
+1. **被摘要对象不含哈希与签字（无循环唯一口径，取代 v1.0 的占位行算法与自比对选项）**：本 `.md` 定稿正文（含头部表）不出现自身或配对文件的 SHA-256 值，也不嵌入签字值/签字图片；因此不存在「清空 `归档哈希：` 占位行再算」的规范化分支（头部表已无该回填行），也**禁止对已填入哈希的最终文件再跑 `sha256sum` 自比对**（哈希自引用固定点在密码学上不可实现），禁止两份配对文件互相写入对方新哈希形成循环依赖。
+2. **sidecar 生成与校验**（定稿后由安全负责人执行；sidecar/manifest 是外部产物，其内容不回写本 md）：
+
+   ```bash
+   sha256sum AGENTS-R9-revision-v1.1.md config-center-spec-v3.2.md > config-center-v3.2-pair.sha256
+   sha256sum -c config-center-v3.2-pair.sha256
+   ```
+
+   也可分别生成 `AGENTS-R9-revision-v1.1.md.sha256` 与 `config-center-spec-v3.2.md.sha256`，或在同一 release manifest 中登记两文件哈希。
+3. **归档物与证据**：签署版 PDF/截图或电子签记录、两份 `.md` 定稿、上述 `.sha256` sidecar 或 release manifest、`AGENTS.md` 合入提交链接/Commit SHA，统一登记 **EVID-01**；`AGENTS.md` 合入提交信息可记录两文件 sidecar SHA-256 与 EVID-01 编号。配对关系由文件名版本对应（**修订书 v1.1 ↔ 规格 v3.2**）与同一 manifest/EVID-01 承载，不靠正文互引哈希。
+4. **升版触发**：定稿后任一字节变化（含回填哈希、补签字、勘误再版）都使原 sidecar 校验失败，必须按 §1.2-2 升版为 v1.x/v3.x 并重新三方确认与签署；旧版 sidecar 随旧版文档归档留存，不得覆盖或原地改写。
+
+---
+
+## 附：修订记录
+
+| 版本 | 日期 | 变更 | 状态 |
+| --- | --- | --- | --- |
+| v0.9 | 2026-12-28 | 草案（`AGENTS-R9-revision-draft.md`） | 已被 v1.0 取代，不得引用 |
+| v1.0 | 2026-12-28 | 按 Z-01～Z-08 与拍板口径合并重写：三方批准生效规则；草稿闭集穷举为 5 个 `(group,field)` 并纳入 `map` 组；C5 固定为更新 0025 终态断言、保留 upgrade 断言；§6.1 方案 A 冻结（`/miniprogram`、`/map` 410；`/shop` 保留 shop/trade、支付组 410）；readiness 空豁免集；rewrap 默认含草稿；哈希绑定与 0400 兜底范围 | **未签署；已被 v1.1（V31 勘误配对版）取代，不得再作为生效文本引用** |
+| v1.1 | 2026-12-28 | 按 V31-02～07 与非阻断项对 v1.0 合并重写（不叠加旧段）：哈希改外部 `.sha256` sidecar/release manifest 的无循环绑定、`AGENTS.md` 合入固定到 M1-0（秘密编码开工前）、EVID 重排为 01～15（C1→EVID-01、C3→EVID-14、C4→EVID-15、C5 攻击/assert→EVID-03/02、C8→EVID-01～15）；§6.1 旧入口按真实嵌套 body（`body.group`/`body.values`/`body.clear` 与 `query.group` 双查）三项 OR 判据重写并对接 AC-LEGACY-03/04/07/08/09，统一「GET 保留只读、PUT 410」；§3.2 保留字 `"group"` 加双引号、`updated_by` 统一 NOT NULL 无 `ON DELETE SET NULL`、`actor_identity_id` 来源更正为 0002:75-91；公钥 DDL 有限哨兵 `9999-12-31`、删 `serial` 冗余列、放宽 `ck_wpk_window`；状态机唯一真源与 `CUSTOMER_DISABLED`；登录事务外 `code2Session` 顺序；CI `APP_ENV=development` 与 `config.environment.is_production()`；密码成功 `clear_rate_limit` 清计数、审计 `reason_code` 机器码、FieldError 三字段 | **定稿待三方签署（V31-01 签字前置未完成，秘密相关编码不可开工）** |
