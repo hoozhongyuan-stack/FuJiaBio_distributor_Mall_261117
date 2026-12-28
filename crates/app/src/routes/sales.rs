@@ -117,11 +117,14 @@ pub async fn resolve_invite(
         .resolve_invite(&token, Some(view.session.user_id), customer_id)
         .await
         .map_err(ApiError)?;
+    // D10：与顾客侧 resolve 同口径返回 attributable 与不可归因原因码（不含敏感信息）。
     Ok(Json(json!({
         "salesperson_id": resolution.salesperson_id.get(),
         "salesperson_name": resolution.salesperson_name,
         "ownership_changed": resolution.ownership_changed,
         "current_owner_id": resolution.current_owner_id.map(|id| id.get()),
+        "attributable": resolution.attributable,
+        "attribution_blocked_reason": resolution.attribution_blocked_reason,
     })))
 }
 

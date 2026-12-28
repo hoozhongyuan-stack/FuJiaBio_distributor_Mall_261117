@@ -141,6 +141,7 @@ type RegisterData = {
   inviteSourceLoading: boolean
   inviteConfirmed: boolean
   inviteError: string
+  attributionNeutralHint: string
   loginPhone: string
   loggingIn: boolean
   loginError: string
@@ -172,6 +173,7 @@ const initialData: RegisterData = {
   inviteSourceLoading: false,
   inviteConfirmed: false,
   inviteError: '',
+  attributionNeutralHint: '',
   loginPhone: '',
   loggingIn: false,
   loginError: '',
@@ -331,7 +333,8 @@ Page({
       this.data.inviteSource !== '' ||
       this.data.inviteConfirmed ||
       this.data.inviteSourceLoading ||
-      this.data.inviteError !== ''
+      this.data.inviteError !== '' ||
+      this.data.attributionNeutralHint !== ''
     ) {
       this.setData({
         inviteToken: '',
@@ -339,6 +342,7 @@ Page({
         inviteSourceLoading: false,
         inviteConfirmed: false,
         inviteError: '',
+        attributionNeutralHint: '',
       })
     }
   },
@@ -358,18 +362,31 @@ Page({
         inviteSource: '',
         inviteSourceLoading: false,
         inviteError: INVITE_TOKEN_TOO_LONG,
+        attributionNeutralHint: '',
       })
       return
     }
-    this.setData({ inviteSource: '正在确认邀请来源…', inviteSourceLoading: true, inviteError: '' })
+    this.setData({
+      inviteSource: '正在确认邀请来源…',
+      inviteSourceLoading: true,
+      inviteError: '',
+      attributionNeutralHint: '',
+    })
     try {
       const resolution = await resolveInvite(token)
       if (this.data.inviteToken !== token) return
       const name =
         typeof resolution.salesperson_name === 'string' ? resolution.salesperson_name.trim() : ''
+      // B-2：resolve 成功但 attributable===false（来源业务员当前不可归因，如停用/非业务员）时，
+      // 显示中性提示，不展示具体停用原因、不阻断提交；仍可带邀请提交。
+      const attributionNeutralHint =
+        resolution.attributable === false
+          ? '该邀请来源当前不可归因，提交后可能不会分配业务员'
+          : ''
       this.setData({
         inviteSource: name === '' ? '来自业务员的邀请' : `来自业务员「${name}」的邀请`,
         inviteSourceLoading: false,
+        attributionNeutralHint,
       })
     } catch (error) {
       if (this.data.inviteToken !== token) return
@@ -378,8 +395,12 @@ Page({
         this.clearInviteToken()
         return
       }
-      // 网络/其他失败：保留 token 并用中性文案，用户可确认或取消。
-      this.setData({ inviteSource: '来自业务员的邀请', inviteSourceLoading: false })
+      // 网络/其他失败：保留 token 并用中性文案，用户可确认或取消；清掉上一次的不可归因提示。
+      this.setData({
+        inviteSource: '来自业务员的邀请',
+        inviteSourceLoading: false,
+        attributionNeutralHint: '',
+      })
     }
   },
 
@@ -513,6 +534,25 @@ Page({
         phone: form.phone.trim(),
         ...(useInvite ? { invite_token: inviteToken } : {}),
       })
+      // D10（B-SEC-1）：attribution_applied 语义为「邀请归属已生效」。
+      // attributed/reassigned/kept_existing 均为 true（含改派与原归属命中）。
+      // false 分两种（判定必须在 clearInviteToken 清掉 hint 之前，否则丢失中性提示上下文）：
+      //   - resolve 阶段已显示中性 hint（邀请本身不可归因，如 inactive_salesperson）：
+      //     提示「邀请来源当前不可归因」，不带「已记录」字样；
+      //   - resolve 正常（hint 为空）但提交时 false = state_not_eligible（超时幂等重试，
+      //     库内既有归属已生效）：不提示「归属未生效」，按申请成功走。
+      // invalid_token 在 resolve 404 时已 clearInviteToken，useInvite 为 false，不进此分支。
+      const attributionNeutralHint = this.data.attributionNeutralHint
+      if (
+        useInvite &&
+        inviteToken !== '' &&
+        result.attribution_applied === false &&
+        attributionNeutralHint !== ''
+      ) {
+        wx.showToast({ title: '邀请来源当前不可归因', icon: 'none' })
+      } else {
+        wx.showToast({ title: '申请已提交', icon: 'success' })
+      }
       this.clearInviteToken()
       const previous = this.data.profile
       const profile: CustomerProfile =
@@ -533,7 +573,6 @@ Page({
             }
           : { ...previous, status: result.status }
       this.setData({ submitting: false, profile })
-      wx.showToast({ title: '申请已提交', icon: 'success' })
       this.applyProfile(profile)
     } catch (error) {
       const next: Record<string, unknown> = { submitting: false }

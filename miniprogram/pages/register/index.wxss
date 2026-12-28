@@ -65,6 +65,14 @@
   color: var(--color-text-danger);
 }
 
+/* B-2：来源不可归因的中性提示（非阻断，不展示具体停用原因） */
+.invite-neutral-hint {
+  margin: 4rpx 0 16rpx;
+  font-size: var(--font-caption-size);
+  line-height: var(--font-caption-line-height);
+  color: var(--color-text-secondary);
+}
+
 .invite-clear {
   margin-top: 16rpx;
   min-height: var(--layout-tap-target-min);

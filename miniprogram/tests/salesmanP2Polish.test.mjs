@@ -53,6 +53,7 @@ const wxState = {
   clipboard: [],
   stopPullDown: 0,
   storage: new Map(),
+  navBarTitles: [],
   keySeq: 0,
 }
 
@@ -69,6 +70,7 @@ function resetWx() {
   wxState.clipboard = []
   wxState.stopPullDown = 0
   wxState.storage = new Map()
+  wxState.navBarTitles = []
   wxState.keySeq = 0
 }
 
@@ -93,6 +95,7 @@ globalThis.wx = {
     }
   },
   setClipboardData: (options) => wxState.clipboard.push(options),
+  setNavigationBarTitle: (options) => wxState.navBarTitles.push(options),
   stopPullDownRefresh: () => {
     wxState.stopPullDown = 1
   },
@@ -924,6 +927,44 @@ test('P-INV-8 后端 422 invite_token 落到邀请卡、取消确认态并提供
   assert.equal(page.data.state, 'pending')
 })
 
+test('B-2：resolve 成功但 attributable=false 时，注册页显示中性提示且不阻断提交', async () => {
+  resetWx()
+  const submitted = []
+  const { page } = loadPage('pages/register/index.ts', {
+    resolveInvite: async () => ({
+      salesperson_id: 7,
+      salesperson_name: '张三',
+      ownership_changed: false,
+      current_owner_id: null,
+      attributable: false,
+      attribution_blocked_reason: 'inactive_salesperson',
+    }),
+    fetchCustomerProfile: async () => {
+      throw apiError(404, '尚未提交注册申请')
+    },
+    submitCustomerApplication: async (input) => {
+      submitted.push(input)
+      return { customer_id: 9, status: 'pending', attribution_applied: false }
+    },
+  })
+  page.onLoad({ invite_token: 'inv-inactive-1' })
+  await flush()
+  // 中性提示已设置，且不展示具体停用原因（inactive_salesperson 不出现在文案里）
+  assert.match(page.data.attributionNeutralHint, /当前不可归因/)
+  assert.ok(!page.data.attributionNeutralHint.includes('inactive_salesperson'))
+  // 不阻断提交：可正常带邀请提交
+  page.setData({ companyName: '甲便利店', contactName: '张三', phone: '13800138000', agreed: true })
+  page.onToggleInviteConfirm()
+  await page.onSubmit()
+  assert.equal(submitted.length, 1, '不可归因邀请仍可带邀请提交')
+  assert.equal(submitted[0].invite_token, 'inv-inactive-1')
+  // attribution_applied=false 且中性提示非空时，Toast 为「邀请来源当前不可归因」（不得带「已记录」）
+  assert.equal(wxState.toast.at(-1).title, '邀请来源当前不可归因')
+  assert.ok(!wxState.toast.at(-1).title.includes('已记录'))
+  const wxml = readFileSync(path.join(ROOT, 'pages/register/index.wxml'), 'utf8')
+  assert.ok(wxml.includes('attributionNeutralHint'), '注册页渲染中性提示槽位')
+})
+
 test('静态守卫：customer-picker 路由注册、fieldLabel(invite_token) 中文、无原生 button/硬编码色', () => {
   const appJson = JSON.parse(readFileSync(path.join(ROOT, 'app.json'), 'utf8'))
   const salesman = appJson.subPackages.find((item) => item.root === 'packages/salesman')
@@ -939,4 +980,195 @@ test('静态守卫：customer-picker 路由注册、fieldLabel(invite_token) 中
     assert.ok(!text.includes('暂无'))
     assert.ok(!/#[0-9a-fA-F]{3,6}/.test(text))
   }
+})
+
+// ---------- 6. D1/D10 返工最小页面用例 ----------
+
+test('D1 订单列表：staff=1 导航栏切标题「名下客户订单」；代客态叠加客户标记；非 staff 不改标题', async (t) => {
+  setupTimers(t)
+  resetWx()
+  // 非代客：标题 = 名下客户订单
+  const plain = loadPage('pages/order/list/index.ts', {
+    fetchOrders: async () => ({ items: [], page: { page: 1, page_size: 10, total: 0 } }),
+  })
+  plain.page.onLoad({ staff: '1' })
+  await flush()
+  tickSkeletonExit(t)
+  assert.equal(plain.page.data.staffEntry, true)
+  assert.deepEqual(wxState.navBarTitles.map((o) => o.title), ['名下客户订单'])
+
+  // 代客态：标题 = 代客订单 · 公司名
+  resetWx()
+  const acting = loadPage(
+    'pages/order/list/index.ts',
+    { fetchOrders: async () => ({ items: [], page: { page: 1, page_size: 10, total: 0 } }) },
+    { profile: { company_name: '甲便利店' } },
+  )
+  acting.page.onLoad({ staff: '1' })
+  await flush()
+  tickSkeletonExit(t)
+  assert.deepEqual(wxState.navBarTitles.map((o) => o.title), ['代客订单 · 甲便利店'])
+
+  // 非 staff 入口：不设导航标题
+  resetWx()
+  const customerEntry = loadPage('pages/order/list/index.ts', {
+    fetchOrders: async () => ({ items: [], page: { page: 1, page_size: 10, total: 0 } }),
+  })
+  customerEntry.page.onLoad()
+  await flush()
+  tickSkeletonExit(t)
+  assert.equal(customerEntry.page.data.staffEntry, false)
+  assert.equal(wxState.navBarTitles.length, 0, '客户入口不覆盖导航栏标题')
+
+  // B-SEC-1：普通客户手动带 ?staff=1 不改变任何标题/兜底目的地（identity_kind 非 salesperson）
+  resetWx()
+  const forcedStaff = loadPage(
+    'pages/order/list/index.ts',
+    { fetchOrders: async () => ({ items: [], page: { page: 1, page_size: 10, total: 0 } }) },
+    { kind: 'customer' },
+  )
+  forcedStaff.page.onLoad({ staff: '1' })
+  await flush()
+  tickSkeletonExit(t)
+  assert.equal(forcedStaff.page.data.staffEntry, false, '普通客户带 staff=1 不生效')
+  assert.equal(wxState.navBarTitles.length, 0, '普通客户带 staff=1 不覆盖导航栏标题')
+
+  // 页内不再渲染同文案 header
+  const wxml = readFileSync(path.join(ROOT, 'pages/order/list/index.wxml'), 'utf8')
+  assert.ok(!wxml.includes('list-page-header'), '页内不再有双标题 header')
+})
+
+test('D1 订单列表：staff 入口无栈兜底回工作台，与 picker 兜底统一；客户入口回客户首页', async (t) => {
+  setupTimers(t)
+  resetWx()
+  const originalGetCurrentPages = globalThis.getCurrentPages
+  globalThis.getCurrentPages = () => [{}] // 无栈
+  try {
+    const staffPage = loadPage('pages/order/list/index.ts', {
+      fetchOrders: async () => {
+        throw apiError(403, '没有权限')
+      },
+    })
+    staffPage.page.onLoad({ staff: '1' })
+    await flush()
+    tickSkeletonExit(t)
+    assert.equal(staffPage.page.data.backLabel, '回到首页')
+    staffPage.page.goBack()
+    assert.equal(wxState.reLaunch.at(-1).url, '/packages/salesman/pages/home/index', 'staff 入口无栈兜底回工作台')
+
+    resetWx()
+    globalThis.getCurrentPages = () => [{}]
+    const customerPage = loadPage('pages/order/list/index.ts', {
+      fetchOrders: async () => {
+        throw apiError(403, '没有权限')
+      },
+    })
+    customerPage.page.onLoad()
+    await flush()
+    tickSkeletonExit(t)
+    customerPage.page.goBack()
+    assert.equal(wxState.reLaunch.at(-1).url, '/pages/index/index', '客户入口无栈兜底回客户首页')
+  } finally {
+    globalThis.getCurrentPages = originalGetCurrentPages
+  }
+})
+
+test('P-SAL-P2-6 customer-picker：搜索框内 clearKeyword 清空关键词并复位结果/分页（finished 复位）', async (t) => {
+  setupTimers(t)
+  resetWx()
+  const queries = []
+  let pending
+  const { page } = loadPage('packages/salesman/pages/customer-picker/index.ts', {
+    fetchCustomers: async (query) => {
+      queries.push(query)
+      if (pending) return pending.promise
+      return {
+        items: [makeCustomerSummary({ customer_id: 1, company_name: '甲' })],
+        page: { page: query.page, page_size: 20, total: 1 },
+      }
+    },
+  })
+  page.onLoad({ source: 'visit' })
+  await flush()
+  tickSkeletonExit(t)
+
+  // 搜索一个词 → 提交关键词
+  page.onKeywordInput({ detail: { value: '甲' } })
+  page.onSearch()
+  await flush()
+  assert.equal(page.data.committedKeyword, '甲')
+  assert.equal(page.data.keywordActive, true)
+  assert.equal(queries.at(-1).keyword, '甲')
+
+  // 模拟已到末页 finished
+  page.setData({ finished: true })
+
+  // 挂起下一次请求，捕获 reset 起始瞬间的 finished 状态
+  pending = deferred()
+  page.clearKeyword()
+  await flush()
+  assert.equal(page.data.keyword, '')
+  assert.equal(page.data.committedKeyword, '')
+  assert.equal(page.data.keywordActive, false)
+  assert.equal(queries.at(-1).keyword, '')
+  assert.equal(queries.at(-1).page, 1, '清空后 reset 起始页')
+  assert.equal(page.data.finished, false, 'reset 起始 finished 随之复位（在响应返回前）')
+  assert.equal(page.data.loading, true, 'reset 期间处于 loading')
+
+  // 响应落地后 finished 由结果决定（单条结果 → 末页）
+  pending.resolve({
+    items: [makeCustomerSummary({ customer_id: 1, company_name: '甲' })],
+    page: { page: 1, page_size: 20, total: 1 },
+  })
+  await flush()
+  tickSkeletonExit(t)
+  assert.equal(page.data.loading, false)
+
+  // P-SAL-P2-7：搜索 reset 失败时 finished 仍复位为 false，翻页不被末页态挡住。
+  page.setData({ finished: true })
+  const failPage = loadPage('packages/salesman/pages/customer-picker/index.ts', {
+    fetchCustomers: async () => {
+      throw new Error('network down')
+    },
+  })
+  failPage.page.onLoad({ source: 'visit' })
+  await flush()
+  tickSkeletonExit(t)
+  assert.equal(failPage.page.data.finished, false, 'reset 失败 finished 仍复位，不挡翻页')
+  assert.ok(failPage.page.data.errorMessage !== '', '失败应显示错误')
+})
+
+test('体验补丁：拜访/跟进 loading 期间主按钮 btn-disabled（JS 守卫保留）', async (t) => {
+  setupTimers(t)
+  resetWx()
+  for (const rel of ['packages/salesman/pages/visit/index.wxml', 'packages/salesman/pages/follow-up/index.wxml']) {
+    const wxml = readFileSync(path.join(ROOT, rel), 'utf8')
+    assert.ok(wxml.includes('submitting || loading ? \'btn-disabled\''), `${rel} loading 期间主按钮禁用态`)
+    assert.ok(wxml.includes('客户信息加载中'), `${rel} loading 期间按钮文案`)
+  }
+  // JS 守卫仍保留：loading 时 onSubmit 直接返回
+  const visit = loadPage('packages/salesman/pages/visit/index.ts', {
+    fetchCustomerDetail: async () => makeCustomerDetail(),
+  })
+  visit.page.setData({ loading: true, selectedCustomerId: 1 })
+  await visit.page.onSubmit()
+  assert.equal(visit.page.data.submitting, false, 'loading 期间 JS 守卫阻止提交')
+
+  const follow = loadPage('packages/salesman/pages/follow-up/index.ts', {
+    fetchCustomerDetail: async () => makeCustomerDetail(),
+  })
+  follow.page.setData({ loading: true, selectedCustomerId: 1 })
+  await follow.page.onSubmit()
+  assert.equal(follow.page.data.submitting, false, 'loading 期间 JS 守卫阻止提交')
+})
+
+test('体验补丁：订单列表 403/404 描述随 backLabel 切换（无栈引导回首页）', () => {
+  const wxml = readFileSync(path.join(ROOT, 'pages/order/list/index.wxml'), 'utf8')
+  const forbiddenBlock = wxml.slice(wxml.indexOf("errorKind === 'forbidden'"), wxml.indexOf("errorKind === 'notFound'"))
+  assert.ok(forbiddenBlock.includes('该账号没有查看订单的权限，请回到首页或切换账号后重试'), '403 无栈描述引导回首页')
+  assert.ok(forbiddenBlock.includes('该账号没有查看订单的权限，可返回或切换账号后重试'), '403 有栈描述')
+  const notFoundStart = wxml.indexOf("errorKind === 'notFound'")
+  const notFoundBlock = wxml.slice(notFoundStart, notFoundStart + 800)
+  assert.ok(notFoundBlock.includes('请回到首页后重试'), '404 无栈描述引导回首页')
+  assert.ok(notFoundBlock.includes('请返回后重试'), '404 有栈描述')
 })

@@ -30,6 +30,12 @@ pub struct CustomerAdminWorkflow {
 pub struct ApplicationOutcome {
     pub customer_id: CustomerId,
     pub status: CustomerStatus,
+    /// D10：邀请归属是否已生效。
+    /// `attributed` / `reassigned` / `kept_existing` 均表示归属已生效（reassigned 已把
+    /// customers.salesperson_id 改派给新业务员；kept_existing 表示原归属本就是该业务员）；
+    /// `no_token` / `invalid_token` / `inactive_salesperson` / `state_not_eligible` 为 false，
+    /// 注册仍完成但未写归属。
+    pub attribution_applied: bool,
 }
 
 impl CustomerAdminWorkflow {
@@ -88,6 +94,12 @@ impl CustomerAdminWorkflow {
             Ok(ApplicationOutcome {
                 customer_id,
                 status,
+                // D10（B-SEC-1）：attributed/reassigned/kept_existing 均视为归属已生效；
+                // reassigned 已改派 salesperson_id，kept_existing 原归属即该业务员，均不应提示「未生效」。
+                attribution_applied: matches!(
+                    attribution.result,
+                    "attributed" | "reassigned" | "kept_existing"
+                ),
             })
         }
         .await;

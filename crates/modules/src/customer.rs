@@ -369,6 +369,12 @@ pub struct InviteResolution {
     pub salesperson_name: Option<String>,
     pub ownership_changed: bool,
     pub current_owner_id: Option<IdentityId>,
+    /// 该邀请现在是否可归因到来源业务员——绑定身份 `kind=salesperson` 且 `status=active`。
+    /// `false` 时附不含敏感信息的不可归因原因码 `attribution_blocked_reason`。
+    pub attributable: bool,
+    /// 不可归因原因码：`inactive_salesperson`（绑定身份 kind≠salesperson 或 status≠active）；
+    /// 可归因时为 `None`。
+    pub attribution_blocked_reason: Option<&'static str>,
 }
 
 /// 拜访打卡入参。`source` 由接口固定为 `camera`，不接受相册或文件导入。

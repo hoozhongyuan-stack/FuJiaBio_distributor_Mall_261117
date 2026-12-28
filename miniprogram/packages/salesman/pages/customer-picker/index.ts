@@ -123,6 +123,7 @@ Page({
     void this.load(true)
   },
 
+  /** P-SAL-P2-6：清空搜索关键词并复位结果/分页（reset 起始，finished 随之复位）。 */
   clearKeyword() {
     this.setData({ keyword: '', committedKeyword: '', keywordActive: false })
     void this.load(true)
@@ -157,6 +158,8 @@ Page({
       forbidden: false,
       errorMessage: '',
       requestId: '',
+      // reset 起始（搜索/清空/下拉刷新）先复位 finished，避免上一轮末页态阻断新一轮分页。
+      finished: reset ? false : this.data.finished,
     })
     try {
       const response = await fetchCustomers({ keyword, page, page_size: PAGE_SIZE })
@@ -217,7 +220,13 @@ Page({
       delta: 1,
       fail: () => {
         clearCustomerPickerSelection()
-        wx.redirectTo({ url: '/packages/salesman/pages/home/index' })
+        // 体验补丁：redirectTo 失败时复位 selecting，避免导航锁残留导致无法再次选择。
+        wx.redirectTo({
+          url: '/packages/salesman/pages/home/index',
+          fail: () => {
+            this.setData({ selecting: false })
+          },
+        })
       },
     })
   },

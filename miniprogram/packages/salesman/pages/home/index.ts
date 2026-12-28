@@ -216,6 +216,8 @@ Page({
   },
 
   goOrders() {
-    wx.navigateTo({ url: '/pages/order/list/index' })
+    // D1：业务员工作台入口文案为「客户订单」，订单列表页头标注「名下客户订单」；
+    // 入口位置（工作台卡片）与权限判定不变，仅带 staff=1 让列表页切换页头文案。
+    wx.navigateTo({ url: '/pages/order/list/index?staff=1' })
   },
 })

@@ -1537,6 +1537,21 @@ async fn salesman_commission_self_only_reversal_month_boundary_and_empty() {
         assert_eq!(denied.2, "failed", "access.denied 的 result 应为 failed");
         let request_id = denied.1.expect("access.denied 应带 request_id");
         assert!(!request_id.trim().is_empty(), "request_id 不得为空");
+        // 审计测试补回 count(*)==1 断言：同一身份同一拒绝口径只应落一条审计，不得重复/缺失。
+        let denied_count: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM audit_logs
+              WHERE action = 'access.denied' AND actor_identity = $1
+                AND after_data->>'permission' = 'sales.edit'
+                AND after_data->>'entry' = 'list'",
+        )
+        .bind(&identity)
+        .fetch_one(&fx.pool)
+        .await
+        .expect("读非业务员提成拒绝审计条数");
+        assert_eq!(
+            denied_count, 1,
+            "access.denied 审计 count(*) 应为 1（{identity}）"
+        );
     }
 
     // 业务员缺少 sales.edit：403 + access.denied（permission=sales.edit、entry=list）。
@@ -1596,6 +1611,21 @@ async fn salesman_commission_self_only_reversal_month_boundary_and_empty() {
     assert_eq!(denied.2, "failed", "access.denied 的 result 应为 failed");
     let request_id = denied.1.expect("access.denied 应带 request_id");
     assert!(!request_id.trim().is_empty(), "request_id 不得为空");
+    // 审计测试补回 count(*)==1 断言：缺 sales.edit 的业务员同一拒绝口径只应落一条审计。
+    let denied_count: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM audit_logs
+          WHERE action = 'access.denied' AND actor_identity = $1
+            AND after_data->>'permission' = 'sales.edit'
+            AND after_data->>'entry' = 'list'",
+    )
+    .bind(format!("salesperson:SL{tag}salesnoperm"))
+    .fetch_one(&fx.pool)
+    .await
+    .expect("读缺 sales.edit 拒绝审计条数");
+    assert_eq!(
+        denied_count, 1,
+        "access.denied 审计 count(*) 应为 1（salesnoperm）"
+    );
 }
 
 /// B4（LEO 已定）：`months_limit` 约束「我的提成」——超出时间窗的历史月份被裁剪为空，窗口内仍可见。

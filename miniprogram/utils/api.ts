@@ -656,6 +656,10 @@ export interface InviteResolution {
   salesperson_name: string | null
   ownership_changed: boolean
   current_owner_id: number | null
+  /** D10：邀请是否可归因到来源业务员（业务员存在且启用）；false 时附原因码。 */
+  attributable: boolean
+  /** D10：不可归因原因码（不含敏感信息）；可归因时为 null。当前枚举：inactive_salesperson。 */
+  attribution_blocked_reason: string | null
 }
 
 /** 匿名解析邀请来源（只记录来源命中，不改归属）；邀请无效/过期/停用返回 404。 */
@@ -666,7 +670,7 @@ export function resolveInvite(token: string): Promise<InviteResolution> {
 /** 提交/重新提交注册资料（驳回后重提回到 pending，不新建档案）。 */
 export function submitCustomerApplication(
   input: CustomerApplicationInput,
-): Promise<{ customer_id: number; status: string }> {
+): Promise<{ customer_id: number; status: string; attribution_applied: boolean }> {
   const payload: Record<string, unknown> = {
     company_name: input.company_name,
     contact_name: input.contact_name,
@@ -682,7 +686,10 @@ export function submitCustomerApplication(
   if (inviteToken !== '') {
     payload.invite_token = inviteToken
   }
-  return post<{ customer_id: number; status: string }>('/customers/applications', payload)
+  return post<{ customer_id: number; status: string; attribution_applied: boolean }>(
+    '/customers/applications',
+    payload,
+  )
 }
 
 // ---------- 协议（B3/S10，匿名可读） ----------

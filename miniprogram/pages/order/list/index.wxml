@@ -1,4 +1,5 @@
 <view class="page-plain list-page {{reduceMotion ? 'reduce-motion' : ''}}">
+  <!-- 页标题统一由导航栏（wx.setNavigationBarTitle）承载，页内不再重复渲染同文案 header，避免双标题。 -->
   <view class="tabs tabs--pill tabs--six">
     <view
       class="tab {{index === activeIndex ? 'tab-active' : ''}}"
@@ -64,20 +65,20 @@
     <view class="empty__action" bindtap="retry">重新加载</view>
   </view>
 
-  <!-- 403：当前账号无订单查看权限 -->
+  <!-- 403：当前账号无订单查看权限（描述随 backLabel 切换：无栈时引导回首页） -->
   <view class="empty" wx:elif="{{errorKind === 'forbidden'}}">
     <image class="empty__icon" src="/assets/empty/empty-permission@3x.png" mode="aspectFit" />
     <view class="empty__title">当前账号不能查看订单</view>
-    <view class="empty__desc">该账号没有查看订单的权限，可返回或切换账号后重试</view>
+    <view class="empty__desc">{{backLabel === '回到首页' ? '该账号没有查看订单的权限，请回到首页或切换账号后重试' : '该账号没有查看订单的权限，可返回或切换账号后重试'}}</view>
     <view class="empty__action" bindtap="goBack">{{backLabel}}</view>
     <view class="empty__link" wx:if="{{requestId}}" bindtap="copyRequestId">复制 request_id：{{requestId}}</view>
   </view>
 
-  <!-- 404：订单列表不存在或暂不可用 -->
+  <!-- 404：订单列表不存在或暂不可用（文案随 backLabel 切换：无栈时引导回首页） -->
   <view class="empty" wx:elif="{{errorKind === 'notFound'}}">
     <image class="empty__icon" src="/assets/empty/empty-error@3x.png" mode="aspectFit" />
     <view class="empty__title">订单列表不存在或暂不可用</view>
-    <view class="empty__desc">未找到可查看的订单列表（可能已失效或暂不可用），请返回后重试</view>
+    <view class="empty__desc">{{backLabel === '回到首页' ? '未找到可查看的订单列表（可能已失效或暂不可用），请回到首页后重试' : '未找到可查看的订单列表（可能已失效或暂不可用），请返回后重试'}}</view>
     <view class="empty__action" bindtap="goBack">{{backLabel}}</view>
     <view class="empty__link" wx:if="{{requestId}}" bindtap="copyRequestId">复制 request_id：{{requestId}}</view>
   </view>
