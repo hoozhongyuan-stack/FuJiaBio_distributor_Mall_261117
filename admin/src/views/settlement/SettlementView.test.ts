@@ -681,13 +681,8 @@ describe('结算与对账页（组件）', () => {
     const wrapper = await mountView()
 
     expect(wrapper.text()).toContain('—')
-    // 打开付款弹窗：待付为 null 时金额留空（不按 0 预填）。
-    await wrapper.find('[data-test="pay-settlement"]').trigger('click')
-    await flushPromises()
-    const amountInput = wrapper.find('[data-test="pay-amount"]')
-    expect((amountInput.element as HTMLInputElement).value).toBe('')
-    expect(wrapper.find('[data-test="pay-closing-hint"]').exists()).toBe(false)
-
+    // 受限/裁剪视图 closing 为 null：付款动作不可达（不得把 null 当 0）。
+    expect(wrapper.find('[data-test="pay-settlement"]').exists()).toBe(false)
     await wrapper.find('[data-test="open-detail"]').trigger('click')
     await flushPromises()
     expect(wrapper.find('[data-test="settlement-payments"]').exists()).toBe(false)

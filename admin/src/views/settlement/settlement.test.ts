@@ -109,6 +109,21 @@ describe('结算与对账视图逻辑', () => {
       settlementRowActionEnabled({ status: 'draft', allowed_actions: [] }, 'void_settlement', true),
     ).toBe(false)
     expect(settlementRowActionEnabled({ status: 'confirmed' }, 'pay_settlement', false)).toBe(false)
+    // 受限/裁剪视图 closing 为 null：付款动作不可达（不把 null 当 0）。
+    expect(
+      settlementRowActionEnabled(
+        { status: 'confirmed', closing_unpaid_cent: null },
+        'pay_settlement',
+        true,
+      ),
+    ).toBe(false)
+    expect(
+      settlementRowActionEnabled(
+        { status: 'confirmed', closing_unpaid_cent: 100 },
+        'pay_settlement',
+        true,
+      ),
+    ).toBe(true)
   })
 
   it('付款方式文案与台账口径说明', () => {

@@ -519,6 +519,7 @@ impl SettlementRepository for PgSettlements {
             const FROM_CLAUSE: &str = r#"
                 FROM delivery_tasks dt
                 JOIN orders o ON o.id = dt.order_id
+                JOIN customers cu ON cu.id = o.customer_id
             "#;
             let where_clause = format!(
                 r#"
@@ -533,6 +534,7 @@ impl SettlementRepository for PgSettlements {
                            AND ds.status IN {SETTLED_STATUSES}))
                   AND ($5::bigint[] IS NULL OR dt.warehouse_id = ANY($5))
                   AND ($6::timestamptz IS NULL OR dt.signed_at >= $6)
+                  AND ($7::bigint IS NULL OR cu.salesperson_id = $7)
             "#
             );
             let count_sql = format!("SELECT count(*) {FROM_CLAUSE} {where_clause}");
@@ -543,6 +545,7 @@ impl SettlementRepository for PgSettlements {
                 .bind(filter.only_unsettled)
                 .bind(filter.scope_warehouse_ids.clone())
                 .bind(filter.scope_after)
+                .bind(filter.scope_owner_salesperson)
                 .fetch_one(&mut **tx)
                 .await
                 .map_err(map_sqlx_error)?;
@@ -560,7 +563,7 @@ impl SettlementRepository for PgSettlements {
                              AND ds.status IN {SETTLED_STATUSES}
                         ) AS settled
                  {FROM_CLAUSE} {where_clause}
-                 ORDER BY dt.signed_at DESC, dt.id DESC LIMIT $7 OFFSET $8"
+                 ORDER BY dt.signed_at DESC, dt.id DESC LIMIT $8 OFFSET $9"
             );
             let rows = sqlx::query(&sql)
                 .bind(filter.subject_id)
@@ -569,6 +572,7 @@ impl SettlementRepository for PgSettlements {
                 .bind(filter.only_unsettled)
                 .bind(filter.scope_warehouse_ids.clone())
                 .bind(filter.scope_after)
+                .bind(filter.scope_owner_salesperson)
                 .bind(filter.page_size)
                 .bind(b2b_core::pagination::page_offset(
                     filter.page,

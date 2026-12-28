@@ -1553,7 +1553,7 @@ pub(crate) async fn pay_settlement(
             }
         }
 
-        let (settlement_id, subject_id, period_end, status, closing) = match kind {
+        let (settlement_id, subject_id, period_end, status, closing, item_count) = match kind {
             crate::settlement::Kind::Commission => {
                 let record = deps
                     .settlements
@@ -1566,6 +1566,7 @@ pub(crate) async fn pay_settlement(
                     record.period_end,
                     record.status,
                     record.closing_unpaid_cent,
+                    record.items.len(),
                 )
             }
             crate::settlement::Kind::DeliveryFee => {
@@ -1580,29 +1581,31 @@ pub(crate) async fn pay_settlement(
                     record.period_end,
                     record.status,
                     record.closing_unpaid_cent,
+                    record.items.len(),
                 )
             }
         };
-        // B1：写前与详情同源判定仓库/归属交集；无交集按不存在 404 拒绝（不改状态/不写资金）。
+        // R-1（裁决）：写路径要求结算单全部明细都落在允许范围内；跨仓混合/空范围一律 404，
+        // 不改状态、不写资金、不写付款/台账。
         match kind {
             crate::settlement::Kind::Commission => {
-                if scope.warehouse_ids.is_some()
-                    && deps
+                if scope.warehouse_ids.is_some() {
+                    let scoped = deps
                         .settlements
                         .find_commission_by_no_scoped(
                             tx.handle(),
                             settlement_no,
                             scope.warehouse_ids.as_deref(),
                         )
-                        .await?
-                        .is_none()
-                {
-                    return Err(AppError::NotFound);
+                        .await?;
+                    if !matches!(scoped, Some(record) if record.items.len() == item_count) {
+                        return Err(AppError::NotFound);
+                    }
                 }
             }
             crate::settlement::Kind::DeliveryFee => {
-                if (scope.warehouse_ids.is_some() || scope.owner_salesperson.is_some())
-                    && deps
+                if scope.warehouse_ids.is_some() || scope.owner_salesperson.is_some() {
+                    let scoped = deps
                         .settlements
                         .find_delivery_fee_by_no_scoped(
                             tx.handle(),
@@ -1610,10 +1613,10 @@ pub(crate) async fn pay_settlement(
                             scope.warehouse_ids.as_deref(),
                             scope.owner_salesperson,
                         )
-                        .await?
-                        .is_none()
-                {
-                    return Err(AppError::NotFound);
+                        .await?;
+                    if !matches!(scoped, Some(record) if record.items.len() == item_count) {
+                        return Err(AppError::NotFound);
+                    }
                 }
             }
         }

@@ -899,7 +899,7 @@ impl SettlementWorkflow {
                 IdempotencyOutcome::Conflict => return Err(AppError::IdempotencyKeyReused),
                 IdempotencyOutcome::Proceed => {}
             }
-            let (settlement_id, subject_id, period_end, status) = match kind {
+            let (settlement_id, subject_id, period_end, status, item_count) = match kind {
                 Kind::Commission => {
                     let record = self
                         .settlements
@@ -911,6 +911,7 @@ impl SettlementWorkflow {
                         record.salesperson_id.get(),
                         record.period_end,
                         record.status,
+                        record.items.len(),
                     )
                 }
                 Kind::DeliveryFee => {
@@ -924,29 +925,31 @@ impl SettlementWorkflow {
                         record.courier_id,
                         record.period_end,
                         record.status,
+                        record.items.len(),
                     )
                 }
             };
-            // B1：写前与详情同源判定仓库/归属交集；无交集按不存在 404 拒绝（不改状态）。
+            // R-1（裁决）：写路径取更严口径——结算单全部明细都落在允许范围内才允许写；
+            // 空范围或跨仓混合单据一律 404，不改状态、不写资金、不占订单行。
             match kind {
                 Kind::Commission => {
-                    if scope.warehouse_ids.is_some()
-                        && self
+                    if scope.warehouse_ids.is_some() {
+                        let scoped = self
                             .settlements
                             .find_commission_by_no_scoped(
                                 &mut *tx,
                                 &request.settlement_no,
                                 scope.warehouse_ids.as_deref(),
                             )
-                            .await?
-                            .is_none()
-                    {
-                        return Err(AppError::NotFound);
+                            .await?;
+                        if !matches!(scoped, Some(record) if record.items.len() == item_count) {
+                            return Err(AppError::NotFound);
+                        }
                     }
                 }
                 Kind::DeliveryFee => {
-                    if (scope.warehouse_ids.is_some() || scope.owner_salesperson.is_some())
-                        && self
+                    if scope.warehouse_ids.is_some() || scope.owner_salesperson.is_some() {
+                        let scoped = self
                             .settlements
                             .find_delivery_fee_by_no_scoped(
                                 &mut *tx,
@@ -954,10 +957,10 @@ impl SettlementWorkflow {
                                 scope.warehouse_ids.as_deref(),
                                 scope.owner_salesperson,
                             )
-                            .await?
-                            .is_none()
-                    {
-                        return Err(AppError::NotFound);
+                            .await?;
+                        if !matches!(scoped, Some(record) if record.items.len() == item_count) {
+                            return Err(AppError::NotFound);
+                        }
                     }
                 }
             }
@@ -1202,26 +1205,26 @@ impl SettlementWorkflow {
                     }
                 }
             };
-            // B1：写前与详情同源判定仓库/归属交集；无交集按不存在 404 拒绝（不删除/不改状态）。
+            // R-1（裁决）：写路径要求结算单全部明细都落在允许范围内；跨仓混合/空范围一律 404。
             match kind {
                 Kind::Commission => {
-                    if scope.warehouse_ids.is_some()
-                        && self
+                    if scope.warehouse_ids.is_some() {
+                        let scoped = self
                             .settlements
                             .find_commission_by_no_scoped(
                                 &mut *tx,
                                 &request.settlement_no,
                                 scope.warehouse_ids.as_deref(),
                             )
-                            .await?
-                            .is_none()
-                    {
-                        return Err(AppError::NotFound);
+                            .await?;
+                        if !matches!(scoped, Some(record) if record.items.len() == target.items) {
+                            return Err(AppError::NotFound);
+                        }
                     }
                 }
                 Kind::DeliveryFee => {
-                    if (scope.warehouse_ids.is_some() || scope.owner_salesperson.is_some())
-                        && self
+                    if scope.warehouse_ids.is_some() || scope.owner_salesperson.is_some() {
+                        let scoped = self
                             .settlements
                             .find_delivery_fee_by_no_scoped(
                                 &mut *tx,
@@ -1229,10 +1232,10 @@ impl SettlementWorkflow {
                                 scope.warehouse_ids.as_deref(),
                                 scope.owner_salesperson,
                             )
-                            .await?
-                            .is_none()
-                    {
-                        return Err(AppError::NotFound);
+                            .await?;
+                        if !matches!(scoped, Some(record) if record.items.len() == target.items) {
+                            return Err(AppError::NotFound);
+                        }
                     }
                 }
             }
