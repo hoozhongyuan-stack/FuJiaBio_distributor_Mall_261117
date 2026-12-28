@@ -8,7 +8,7 @@ import { fetchMe, fetchSalesmanPerformance } from '../../../../utils/api'
 import { fenToYuan } from '../../../../utils/money'
 import { getReduceMotion } from '../../../../utils/reduceMotion'
 import { describeError, isApiError } from '../../../../utils/request'
-import { getActingCustomerProfile } from '../../../../utils/session'
+import { clearActingScope, getActingCustomerProfile } from '../../../../utils/session'
 import { skeletonGateFor, SkeletonHostPage } from '../../../../utils/skeleton'
 
 Page({
@@ -151,6 +151,12 @@ Page({
 
   goIndex() {
     wx.reLaunch({ url: '/pages/index/index' })
+  },
+
+  /** 结束代客：清理代客范围与客户作用域缓存，刷新回工作台。 */
+  onEndActing() {
+    clearActingScope()
+    wx.reLaunch({ url: '/packages/salesman/pages/home/index' })
   },
 
   goAssistCustomers() {

@@ -1,30 +1,25 @@
 /**
  * 跟进记录（MP-P22 / W-13）：客户下拉 + 文字跟进（≤500 字）+ 历史跟进。
  *
- * 端点：`GET /admin/customers`（选客户）、`POST /sales/follow-ups`、`GET /sales/follow-ups?customer_id=`。
- * 表单页按规范不铺骨架；整页 E6/E7、无权限 E3、历史空态 E1 齐备；422 走 fieldLabel 中文字段。
+ * 端点：`GET /admin/customers/{id}`（指定客户水合）、`POST /sales/follow-ups`、`GET /sales/follow-ups?customer_id=`；
+ * 客户选择走 `customer-picker` 页。表单页按规范不铺骨架；整页 E6/E7、无权限 E3、历史空态 E1 齐备；422 走 fieldLabel 中文字段。
  */
 
 import {
   createSalesFollowUp,
-  CustomerSummary,
-  fetchCustomers,
+  fetchCustomerDetail,
   fetchSalesFollowUps,
   SalesFollowUpRecord,
 } from '../../../../utils/api'
-import { fieldLabel } from '../../../../utils/customer'
+import {
+  fieldLabel,
+  isSafePositiveInt,
+  takeCustomerPickerSelection,
+} from '../../../../utils/customer'
 import { InputEvent } from '../../../../utils/events'
 import { formatDateTime } from '../../../../utils/format'
 import { getReduceMotion } from '../../../../utils/reduceMotion'
 import { describeError, isApiError } from '../../../../utils/request'
-
-interface CustomerOption {
-  customer_id: number
-  company_name: string
-  contact_name: string
-  phone: string
-  label: string
-}
 
 interface HistoryView {
   follow_up_id: number
@@ -39,11 +34,11 @@ interface FieldErrorView {
 }
 
 interface FollowUpData {
-  customers: CustomerOption[]
-  customerIndex: number
+  preferredCustomerId: number
   selectedCustomerId: number
   selectedLabel: string
   selectedContact: string
+  customerError: string
   content: string
   contentLength: number
   submitting: boolean
@@ -72,16 +67,6 @@ function isOfflineError(error: unknown): boolean {
   )
 }
 
-function toOption(customer: CustomerSummary): CustomerOption {
-  return {
-    customer_id: customer.customer_id,
-    company_name: customer.company_name,
-    contact_name: customer.contact_name,
-    phone: customer.phone,
-    label: customer.company_name,
-  }
-}
-
 function toHistory(item: SalesFollowUpRecord): HistoryView {
   return {
     follow_up_id: item.follow_up_id,
@@ -92,11 +77,11 @@ function toHistory(item: SalesFollowUpRecord): HistoryView {
 
 Page({
   data: {
-    customers: [],
-    customerIndex: 0,
+    preferredCustomerId: 0,
     selectedCustomerId: 0,
     selectedLabel: '',
     selectedContact: '',
+    customerError: '',
     content: '',
     contentLength: 0,
     submitting: false,
@@ -119,11 +104,18 @@ Page({
     this.setData({ reduceMotion: getReduceMotion() })
     const raw = query === undefined ? '' : query.customer_id ?? ''
     const preferred = Number(raw)
-    void this.load(preferred > 0 ? preferred : 0)
+    void this.load(isSafePositiveInt(preferred) ? preferred : 0)
   },
 
   onShow() {
     this.setData({ reduceMotion: getReduceMotion() })
+    // 先消费选择结果再处理 loading 守卫：避免水合未完成返回时选择滞留到下一次 onShow。
+    const selection = takeCustomerPickerSelection('follow-up')
+    if (selection !== null) {
+      void this.load(selection.customer_id)
+      return
+    }
+    if (this.data.loading) return
   },
 
   onPullDownRefresh() {
@@ -131,43 +123,66 @@ Page({
   },
 
   async reload() {
-    const preferred = this.data.selectedCustomerId
+    const preferred =
+      this.data.selectedCustomerId > 0
+        ? this.data.selectedCustomerId
+        : this.data.preferredCustomerId
     await this.load(preferred)
   },
 
   async load(preferredCustomerId: number) {
+    const targetId = isSafePositiveInt(preferredCustomerId) ? preferredCustomerId : 0
     this.setData({
       loading: true,
+      preferredCustomerId: targetId,
+      selectedCustomerId: 0,
+      selectedLabel: '',
+      selectedContact: '',
+      customerError: '',
       loadError: '',
       errorKind: '',
       requestId: '',
       forbidden: false,
       errorMessage: '',
       fieldErrors: [],
+      history: [],
+      historyLoading: false,
+      historyLoaded: false,
+      historyError: '',
+      historyRequestId: '',
     })
+    if (targetId === 0) {
+      this.setData({ loading: false })
+      return
+    }
+    const requestedId = targetId
     try {
-      const response = await fetchCustomers({ page: 1, page_size: 100 })
-      const customers = (response.items === undefined ? [] : response.items).map(toOption)
-      let index = customers.findIndex((item) => item.customer_id === preferredCustomerId)
-      if (index < 0) index = 0
-      const selected = customers[index]
+      const detail = await fetchCustomerDetail(requestedId)
+      if (this.data.preferredCustomerId !== requestedId) return
       this.setData({
         loading: false,
-        customers,
-        customerIndex: index,
-        selectedCustomerId: selected === undefined ? 0 : selected.customer_id,
-        selectedLabel: selected === undefined ? '' : selected.label,
-        selectedContact:
-          selected === undefined ? '' : `${selected.contact_name} · ${selected.phone}`,
+        selectedCustomerId: detail.customer_id,
+        selectedLabel: detail.company_name,
+        selectedContact: `${detail.contact_name} · ${detail.phone}`,
+        customerError: '',
         history: [],
         historyLoaded: false,
       })
-      if (selected !== undefined) {
-        await this.loadHistory()
-      }
+      await this.loadHistory()
     } catch (error) {
+      if (this.data.preferredCustomerId !== requestedId) return
       if (isApiError(error) && error.status === 403) {
         this.setData({ forbidden: true, loading: false })
+        return
+      }
+      if (isApiError(error) && error.status === 404) {
+        this.setData({
+          loading: false,
+          selectedCustomerId: 0,
+          selectedLabel: '',
+          selectedContact: '',
+          customerError: '指定的客户不存在或不在你的客户范围，请重新选择客户',
+        })
         return
       }
       const view = describeError(error)
@@ -178,6 +193,12 @@ Page({
         requestId: view.request_id,
       })
     }
+  },
+
+  goCustomerPicker() {
+    wx.navigateTo({
+      url: `/packages/salesman/pages/customer-picker/index?selected_id=${this.data.selectedCustomerId}&source=follow-up`,
+    })
   },
 
   async loadHistory() {
@@ -207,25 +228,6 @@ Page({
         historyRequestId: view.request_id,
       })
     }
-  },
-
-  onCustomerChange(event: WechatMiniprogram.CustomEvent<{ value: string }>) {
-    const index = Number(event.detail.value)
-    const customer = this.data.customers[index]
-    if (customer === undefined) return
-    this.setData({
-      customerIndex: index,
-      selectedCustomerId: customer.customer_id,
-      selectedLabel: customer.label,
-      selectedContact: `${customer.contact_name} · ${customer.phone}`,
-      history: [],
-      historyLoaded: false,
-      historyError: '',
-      historyRequestId: '',
-      errorMessage: '',
-      fieldErrors: [],
-    })
-    void this.loadHistory()
   },
 
   onContentInput(event: InputEvent) {

@@ -14,6 +14,10 @@
   margin-top: 8rpx;
 }
 
+.customer-error-action {
+  margin-top: 16rpx;
+}
+
 .card-head {
   min-height: 44rpx;
 }

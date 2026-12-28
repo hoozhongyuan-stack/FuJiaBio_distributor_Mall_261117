@@ -1,0 +1,95 @@
+<view class="page-plain {{reduceMotion ? 'reduce-motion' : ''}}">
+  <view class="search">
+    <input
+      class="input search-input"
+      confirm-type="search"
+      placeholder="搜索客户名称/联系人/电话"
+      value="{{keyword}}"
+      bindinput="onKeywordInput"
+      bindconfirm="onSearch"
+    />
+    <view class="btn btn-primary btn-small" bindtap="onSearch">搜索</view>
+  </view>
+
+  <view class="muted list-count" wx:if="{{loaded && !errorMessage && !forbidden}}">共 {{total}} 个客户</view>
+
+  <!-- 首屏骨架：按真实 .cell 同构 -->
+  <view
+    class="skeleton-host {{skeletonState === 'loading' ? 'skeleton-host--loading' : ''}} {{skeletonState === 'exiting' ? 'skeleton-host--exiting' : ''}}"
+    wx:if="{{loading && items.length === 0}}"
+    data-skeleton-slow="{{skeletonSlow}}"
+  >
+    <view class="cell customer-cell" wx:for="{{[1, 2, 3]}}" wx:key="*this">
+      <view class="customer-row">
+        <view class="skeleton skeleton--block sk-customer-avatar"></view>
+        <view class="col customer-main">
+          <view class="sk-line-wrap sk-customer-name"><view class="skeleton sk-customer-name-bar"></view></view>
+          <view class="sk-line-wrap sk-customer-meta"><view class="skeleton sk-customer-meta-bar"></view></view>
+          <view class="sk-line-wrap sk-customer-meta"><view class="skeleton sk-customer-meta-bar sk-customer-meta-bar--short"></view></view>
+        </view>
+      </view>
+    </view>
+  </view>
+
+  <!-- E3：非业务员 / 无权限 -->
+  <view class="empty" wx:elif="{{forbidden}}">
+    <image class="empty__icon" src="/assets/empty/empty-permission@3x.png" mode="aspectFit" />
+    <view class="empty__title">当前身份不能选择客户</view>
+    <view class="empty__desc">仅业务员本人可查看名下客户，请切换账号后重试</view>
+    <view class="empty__action" bindtap="goWorkbench">回到工作台</view>
+  </view>
+
+  <!-- 8s 超时切 E6（保留搜索区） -->
+  <view class="empty" wx:elif="{{timedOut}}">
+    <image class="empty__icon" src="/assets/empty/empty-network@3x.png" mode="aspectFit" />
+    <view class="empty__title">内容没加载出来</view>
+    <view class="empty__desc">网络正常时重试一次通常能恢复</view>
+    <view class="empty__action" bindtap="retry">重新加载</view>
+  </view>
+
+  <view class="error-box" wx:elif="{{errorMessage && items.length === 0}}">
+    <view>{{errorMessage}}</view>
+    <view class="error-actions">
+      <view bindtap="retry">重新加载</view>
+      <view wx:if="{{requestId}}" bindtap="copyRequestId">复制 request_id：{{requestId}}</view>
+    </view>
+  </view>
+
+  <!-- E2 搜索无结果 -->
+  <view class="empty" wx:elif="{{loaded && !loading && items.length === 0 && keywordActive}}">
+    <image class="empty__icon" src="/assets/empty/empty-customers@3x.png" mode="aspectFit" />
+    <view class="empty__title">没有符合条件的客户</view>
+    <view class="empty__desc">试试调整搜索关键词或清空条件</view>
+    <view class="empty__action" bindtap="clearKeyword">清空搜索条件</view>
+  </view>
+
+  <!-- E1 正常无数据 -->
+  <view class="empty" wx:elif="{{loaded && !loading && items.length === 0}}">
+    <image class="empty__icon" src="/assets/empty/empty-customers@3x.png" mode="aspectFit" />
+    <view class="empty__title">还没有客户</view>
+    <view class="empty__desc">名下还没有客户，可联系管理员分配</view>
+    <view class="empty__action" bindtap="retry">重新加载</view>
+  </view>
+
+  <block wx:else>
+    <view class="notice-bar" wx:if="{{errorMessage}}">
+      <view class="notice-bar__text">刷新失败：{{errorMessage}}</view>
+      <view class="notice-bar__action" bindtap="retry">重试</view>
+    </view>
+
+    <view class="cell customer-cell" wx:for="{{items}}" wx:key="customer_id" data-id="{{item.customer_id}}" bindtap="onSelect">
+      <view class="customer-row">
+        <view class="customer-avatar">{{item.avatar_text}}</view>
+        <view class="col customer-main">
+          <view class="row">
+            <view class="customer-name">{{item.company_name}}</view>
+            <view class="tag" wx:if="{{item.customer_id === selectedId}}">当前选择</view>
+          </view>
+          <view class="muted customer-meta">{{item.contact_name}} · {{item.phone}}</view>
+        </view>
+      </view>
+    </view>
+
+    <view class="muted list-tip" wx:if="{{items.length > 0}}">{{finished ? '没有更多了' : '上拉加载更多'}}</view>
+  </block>
+</view>

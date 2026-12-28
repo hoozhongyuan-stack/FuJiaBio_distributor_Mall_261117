@@ -79,6 +79,11 @@
       <view class="muted identity-line">{{identityCode || '—'}} · {{groupName || '—'}}<text wx:if="{{actingCompany}}"> · 当前代客：{{actingCompany}}</text></view>
     </view>
 
+    <view class="acting-bar" wx:if="{{actingCompany}}">
+      <view class="acting-text">代客下单：{{actingCompany}}</view>
+      <view class="btn btn-plain btn-small" bindtap="onEndActing">结束代客</view>
+    </view>
+
     <view class="entry entry-link" bindtap="goCustomers">
       <image class="entry-icon" src="/packages/salesman/assets/icons/neutral/users@3x.png" mode="aspectFit" />
       <view class="col entry-body">

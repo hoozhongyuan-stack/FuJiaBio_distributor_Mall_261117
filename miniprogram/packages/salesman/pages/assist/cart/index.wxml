@@ -4,7 +4,10 @@
       <view class="customer-company">{{company === '' ? '未选择客户' : company}}</view>
       <view class="muted">{{contact}}<text wx:if="{{phone}}"> · {{phone}}</text></view>
     </view>
-    <view class="btn btn-plain btn-small" bindtap="onSwitchCustomer">切换客户</view>
+    <view class="customer-actions">
+      <view class="btn btn-plain btn-small" bindtap="onSwitchCustomer">切换客户</view>
+      <view class="btn btn-plain btn-small" wx:if="{{actingCustomerId > 0}}" bindtap="onEndActing">结束代客</view>
+    </view>
   </view>
 
   <!-- 首屏骨架：与真实 .cell 同构（缩略图 + 行内容 + 数量步进） -->

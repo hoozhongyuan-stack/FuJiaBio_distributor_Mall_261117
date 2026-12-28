@@ -15,6 +15,16 @@ const IDENTITY_KIND_KEY = 'b2b_identity_kind'
 const DEV_MOCK_TOKEN_KEY = 'dev_mock_token'
 const ACTING_KEY = 'b2b_acting_customer_id'
 const ACTING_PROFILE_KEY = 'b2b_acting_customer_profile'
+/** 拜访/跟进客户选择结果（只存 customer_id 等非 PII 元数据）；换号/退出/身份切换时清掉。 */
+const CUSTOMER_PICKER_SELECTION_KEY = 'b2b_customer_picker_selection'
+
+function clearCustomerPickerSelectionStorage(): void {
+  try {
+    wx.removeStorageSync(CUSTOMER_PICKER_SELECTION_KEY)
+  } catch {
+    // 清缓存失败不阻断登录/退出
+  }
+}
 
 /** 按客户维度缓存的键统一前缀：切客户时整片清掉，避免把上一个客户的报价/地址/券带进来。 */
 const SCOPED_CACHE_PREFIX = 'b2b_cache:'
@@ -46,13 +56,16 @@ export function getToken(): string {
   return memoryToken ?? ''
 }
 
-/** 登录成功后写入令牌；切换账号时清掉上一个账号的暂存邀请 token。 */
+/** 登录成功后写入令牌；切换账号时清掉上一个账号的暂存邀请 token 与客户选择键。 */
 export function setToken(token: string): void {
-  const previous = memoryToken
+  const previous = getToken()
   memoryToken = token
   tokenLoaded = true
   wx.setStorageSync(TOKEN_KEY, token)
-  if (previous !== null && previous !== '' && previous !== token) {
+  if (previous !== token) {
+    clearCustomerPickerSelectionStorage()
+  }
+  if (previous !== '' && previous !== token) {
     try {
       wx.removeStorageSync('b2b_pending_invite')
     } catch {
@@ -73,14 +86,17 @@ export function getIdentityKind(): string {
 
 /** 写入 identity_kind（登录/`/auth/me` 成功后调用，供停用身份文案分流）。 */
 export function setIdentityKind(kind: string): void {
+  const previous = getIdentityKind()
   identityKindLoaded = true
   if (kind === '') {
     memoryIdentityKind = null
     wx.removeStorageSync(IDENTITY_KIND_KEY)
+    if (previous !== '') clearCustomerPickerSelectionStorage()
     return
   }
   memoryIdentityKind = kind
   wx.setStorageSync(IDENTITY_KIND_KEY, kind)
+  if (previous !== kind) clearCustomerPickerSelectionStorage()
 }
 
 /** 清理 identity_kind 缓存。 */
@@ -88,6 +104,7 @@ export function clearIdentityKind(): void {
   memoryIdentityKind = null
   identityKindLoaded = true
   wx.removeStorageSync(IDENTITY_KIND_KEY)
+  clearCustomerPickerSelectionStorage()
 }
 
 /** 读取开发期 Mock 假令牌；没有时返回空字符串。 */
@@ -102,9 +119,11 @@ export function getDevMockToken(): string {
 
 /** 开发期 Mock 登录成功后写入独立假令牌，不触碰真实令牌。 */
 export function setDevMockToken(token: string): void {
+  const previous = getDevMockToken()
   memoryDevMockToken = token
   devMockTokenLoaded = true
   wx.setStorageSync(DEV_MOCK_TOKEN_KEY, token)
+  if (previous !== token) clearCustomerPickerSelectionStorage()
 }
 
 /** 清理开发期 Mock 假令牌。 */
@@ -112,6 +131,7 @@ export function clearDevMockToken(): void {
   memoryDevMockToken = null
   devMockTokenLoaded = true
   wx.removeStorageSync(DEV_MOCK_TOKEN_KEY)
+  clearCustomerPickerSelectionStorage()
 }
 
 /** 仅清理真实令牌（开发期 Mock 登录接管前、或旧版残留清理时使用）。 */
@@ -126,6 +146,7 @@ export function clearToken(): void {
   clearRealToken()
   clearDevMockToken()
   clearIdentityKind()
+  clearCustomerPickerSelectionStorage()
   try {
     wx.removeStorageSync('b2b_pending_invite')
   } catch {

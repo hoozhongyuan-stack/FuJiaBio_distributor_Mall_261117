@@ -1,24 +1,26 @@
 /**
  * 拜访打卡（MP-P23 / W-14）：客户下拉 + 定位 + 仅现场拍照 + 确认打卡 + 拜访记录。
  *
- * 端点：`GET /admin/customers`、`GET /admin/customers/{id}`（地址）、`POST /files`（私密照片）、
- * `POST /sales/visits`、`GET /sales/visits?customer_id=`。
+ * 端点：`GET /admin/customers/{id}`（指定客户水合）、`POST /files`（私密照片）、
+ * `POST /sales/visits`、`GET /sales/visits?customer_id=`；客户选择走 `customer-picker` 页。
  * 后端要求：`source=camera` + `photo_file_id`（私密文件）+ 经纬度缺一不可；表单页不铺骨架。
  */
 
 import {
   createSalesVisit,
   CustomerDetail,
-  CustomerSummary,
   downloadProofFile,
   fetchCustomerDetail,
-  fetchCustomers,
   fetchSalesVisits,
   SalesVisitRecord,
   uploadProofFile,
 } from '../../../../utils/api'
 import { detectImageMime, isUploadSizeAllowed } from '../../../../utils/aftersale'
-import { fieldLabel } from '../../../../utils/customer'
+import {
+  fieldLabel,
+  isSafePositiveInt,
+  takeCustomerPickerSelection,
+} from '../../../../utils/customer'
 import { DatasetEvent } from '../../../../utils/events'
 import { formatDateTime } from '../../../../utils/format'
 import { getReduceMotion } from '../../../../utils/reduceMotion'
@@ -28,14 +30,6 @@ import {
   isSessionTerminated,
   newIdempotencyKey,
 } from '../../../../utils/request'
-
-interface CustomerOption {
-  customer_id: number
-  company_name: string
-  contact_name: string
-  phone: string
-  label: string
-}
 
 interface VisitHistoryView {
   visit_id: number
@@ -52,12 +46,12 @@ interface FieldErrorView {
 }
 
 interface VisitData {
-  customers: CustomerOption[]
-  customerIndex: number
+  preferredCustomerId: number
   selectedCustomerId: number
   selectedLabel: string
   selectedContact: string
   selectedAddress: string
+  customerError: string
   loading: boolean
   loadError: string
   errorKind: string
@@ -95,16 +89,6 @@ function isOfflineError(error: unknown): boolean {
   )
 }
 
-function toOption(customer: CustomerSummary): CustomerOption {
-  return {
-    customer_id: customer.customer_id,
-    company_name: customer.company_name,
-    contact_name: customer.contact_name,
-    phone: customer.phone,
-    label: customer.company_name,
-  }
-}
-
 function addressTextOf(detail: CustomerDetail): string {
   const address =
     detail.addresses.find((item) => item.is_default) ?? detail.addresses[0]
@@ -124,12 +108,12 @@ function toHistory(item: SalesVisitRecord): VisitHistoryView {
 
 Page({
   data: {
-    customers: [],
-    customerIndex: 0,
+    preferredCustomerId: 0,
     selectedCustomerId: 0,
     selectedLabel: '',
     selectedContact: '',
     selectedAddress: '',
+    customerError: '',
     loading: true,
     loadError: '',
     errorKind: '',
@@ -163,51 +147,85 @@ Page({
     this.setData({ reduceMotion: getReduceMotion() })
     const raw = query === undefined ? '' : query.customer_id ?? ''
     const preferred = Number(raw)
-    void this.load(preferred > 0 ? preferred : 0)
+    void this.load(isSafePositiveInt(preferred) ? preferred : 0)
   },
 
   onShow() {
     this.setData({ reduceMotion: getReduceMotion() })
+    // 先消费选择结果再处理 loading 守卫：避免水合未完成返回时选择滞留到下一次 onShow。
+    const selection = takeCustomerPickerSelection('visit')
+    if (selection !== null) {
+      void this.load(selection.customer_id)
+      return
+    }
+    if (this.data.loading) return
   },
 
   onPullDownRefresh() {
-    void this.load(this.data.selectedCustomerId).then(() => wx.stopPullDownRefresh())
+    const preferred =
+      this.data.selectedCustomerId > 0
+        ? this.data.selectedCustomerId
+        : this.data.preferredCustomerId
+    void this.load(preferred).then(() => wx.stopPullDownRefresh())
   },
 
   async load(preferredCustomerId: number) {
+    const targetId = isSafePositiveInt(preferredCustomerId) ? preferredCustomerId : 0
     this.setData({
       loading: true,
+      preferredCustomerId: targetId,
+      selectedCustomerId: 0,
+      selectedLabel: '',
+      selectedContact: '',
+      selectedAddress: '',
+      customerError: '',
       loadError: '',
       errorKind: '',
       requestId: '',
       forbidden: false,
       errorMessage: '',
       fieldErrors: [],
+      history: [],
+      historyLoading: false,
+      historyLoaded: false,
+      historyError: '',
+      historyRequestId: '',
     })
+    if (targetId === 0) {
+      this.setData({ loading: false })
+      return
+    }
+    const requestedId = targetId
     try {
-      const response = await fetchCustomers({ page: 1, page_size: 100 })
-      const customers = (response.items === undefined ? [] : response.items).map(toOption)
-      let index = customers.findIndex((item) => item.customer_id === preferredCustomerId)
-      if (index < 0) index = 0
-      const selected = customers[index]
+      const detail = await fetchCustomerDetail(requestedId)
+      if (this.data.preferredCustomerId !== requestedId) return
+      const address = addressTextOf(detail)
       this.setData({
         loading: false,
-        customers,
-        customerIndex: index,
-        selectedCustomerId: selected === undefined ? 0 : selected.customer_id,
-        selectedLabel: selected === undefined ? '' : selected.label,
-        selectedContact:
-          selected === undefined ? '' : `${selected.contact_name} · ${selected.phone}`,
-        selectedAddress: '',
+        selectedCustomerId: detail.customer_id,
+        selectedLabel: detail.company_name,
+        selectedContact: `${detail.contact_name} · ${detail.phone}`,
+        selectedAddress: address === '' ? '未维护客户地址' : address,
+        customerError: '',
         history: [],
         historyLoaded: false,
       })
-      if (selected !== undefined) {
-        await Promise.all([this.loadCustomerAddress(selected.customer_id), this.loadHistory()])
-      }
+      await this.loadHistory()
     } catch (error) {
+      if (this.data.preferredCustomerId !== requestedId) return
       if (isApiError(error) && error.status === 403) {
         this.setData({ forbidden: true, loading: false })
+        return
+      }
+      if (isApiError(error) && error.status === 404) {
+        this.setData({
+          loading: false,
+          selectedCustomerId: 0,
+          selectedLabel: '',
+          selectedContact: '',
+          selectedAddress: '',
+          customerError: '指定的客户不存在或不在你的客户范围，请重新选择客户',
+        })
         return
       }
       const view = describeError(error)
@@ -220,16 +238,10 @@ Page({
     }
   },
 
-  async loadCustomerAddress(customerId: number) {
-    try {
-      const detail = await fetchCustomerDetail(customerId)
-      if (customerId !== this.data.selectedCustomerId) return
-      const address = addressTextOf(detail)
-      this.setData({ selectedAddress: address === '' ? '未维护客户地址' : address })
-    } catch {
-      if (customerId !== this.data.selectedCustomerId) return
-      this.setData({ selectedAddress: '未维护客户地址' })
-    }
+  goCustomerPicker() {
+    wx.navigateTo({
+      url: `/packages/salesman/pages/customer-picker/index?selected_id=${this.data.selectedCustomerId}&source=visit`,
+    })
   },
 
   async loadHistory() {
@@ -259,26 +271,6 @@ Page({
         historyRequestId: view.request_id,
       })
     }
-  },
-
-  onCustomerChange(event: WechatMiniprogram.CustomEvent<{ value: string }>) {
-    const index = Number(event.detail.value)
-    const customer = this.data.customers[index]
-    if (customer === undefined) return
-    this.setData({
-      customerIndex: index,
-      selectedCustomerId: customer.customer_id,
-      selectedLabel: customer.label,
-      selectedContact: `${customer.contact_name} · ${customer.phone}`,
-      selectedAddress: '',
-      history: [],
-      historyLoaded: false,
-      historyError: '',
-      historyRequestId: '',
-      errorMessage: '',
-      fieldErrors: [],
-    })
-    void Promise.all([this.loadCustomerAddress(customer.customer_id), this.loadHistory()])
   },
 
   onLocate() {
@@ -542,7 +534,11 @@ Page({
   },
 
   retry() {
-    void this.load(this.data.selectedCustomerId)
+    const preferred =
+      this.data.selectedCustomerId > 0
+        ? this.data.selectedCustomerId
+        : this.data.preferredCustomerId
+    void this.load(preferred)
   },
 
   retryHistory() {

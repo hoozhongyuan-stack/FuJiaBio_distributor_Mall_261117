@@ -30,7 +30,12 @@ import { fenTextOrDash, fenToYuan } from '../../utils/money'
 import { formatDateTime, paymentMethodText, thresholdText } from '../../utils/format'
 import { getReduceMotion } from '../../utils/reduceMotion'
 import { describeError, isApiError, newIdempotencyKey } from '../../utils/request'
-import { getActingCustomerProfile, readScopedCache, writeScopedCache } from '../../utils/session'
+import {
+  clearActingScope,
+  getActingCustomerProfile,
+  readScopedCache,
+  writeScopedCache,
+} from '../../utils/session'
 import { skeletonGateFor, SkeletonHostPage } from '../../utils/skeleton'
 
 interface FieldErrorView {
@@ -618,6 +623,20 @@ Page({
   copyRequestId() {
     if (this.data.requestId === '') return
     wx.setClipboardData({ data: this.data.requestId })
+  },
+
+  /** 结束代客：二次确认后清理代客范围并回业务员工作台；提交中禁用避免覆盖成功跳转。 */
+  onEndActing() {
+    if (this.data.submitting) return
+    wx.showModal({
+      title: '结束代客',
+      content: '结束后将清空当前代客客户的价格、地址与券缓存',
+      success: (res) => {
+        if (!res.confirm) return
+        clearActingScope()
+        wx.reLaunch({ url: '/packages/salesman/pages/home/index' })
+      },
+    })
   },
 
   retryLoad() {

@@ -11,7 +11,7 @@
 //! - 登录矩阵：customer / salesperson / courier / staff / 混合 / 停用；
 //! - 业务员登录响应返回 identity_kind、权限组与 data_scope，且不获得员工权限；
 //! - 我的提成：仅本人可见、退货冲减、店铺时区月份边界、无数据空数组与合计 0；
-//! - 权限边界：客户/配送员/员工访问 `/salesman/commission` 403；业务员访问后台结算 403。
+//! - 权限边界：客户/配送员/员工/缺 `sales.edit` 业务员访问 `/salesman/commission` 403 + `access.denied`；业务员访问后台结算 403。
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -950,7 +950,14 @@ async fn salesman_commission_self_only_reversal_month_boundary_and_empty() {
         "active",
     )
     .await;
-    let group_id = seed_group(&fx.pool, &tag, "sales", fx.warehouse_id, &["order.view"]).await;
+    let group_id = seed_group(
+        &fx.pool,
+        &tag,
+        "sales",
+        fx.warehouse_id,
+        &["order.view", "sales.edit"],
+    )
+    .await;
     bind_staff_credentials(&fx.pool, sales_a.identity_id, &tag, "salesa", group_id).await;
     bind_staff_credentials(&fx.pool, sales_b.identity_id, &tag, "salesb", group_id).await;
 
@@ -1495,6 +1502,89 @@ async fn salesman_commission_self_only_reversal_month_boundary_and_empty() {
             "{label} 不应可读业务员提成：{body}"
         );
     }
+    // 非业务员身份 403 均落 access.denied（与 performance 同口径：permission=sales.edit、entry=list）。
+    for (identity, user_id) in [
+        (format!("customer:SL{tag}customera"), customer_a.user_id),
+        (format!("courier:SL{tag}boundcourier"), courier.user_id),
+        (format!("staff:SL{tag}staff"), staff.user_id),
+    ] {
+        let denied: (Option<i64>, Option<String>, String) = sqlx::query_as(
+            "SELECT actor_user_id, request_id, result FROM audit_logs
+              WHERE action = 'access.denied' AND actor_identity = $1
+                AND after_data->>'permission' = 'sales.edit'
+                AND after_data->>'entry' = 'list'",
+        )
+        .bind(&identity)
+        .fetch_one(&fx.pool)
+        .await
+        .expect("读非业务员提成拒绝审计");
+        assert_eq!(
+            denied.0,
+            Some(user_id),
+            "access.denied 应记录 actor_user_id"
+        );
+        assert_eq!(denied.2, "failed", "access.denied 的 result 应为 failed");
+        let request_id = denied.1.expect("access.denied 应带 request_id");
+        assert!(!request_id.trim().is_empty(), "request_id 不得为空");
+    }
+
+    // 业务员缺少 sales.edit：403 + access.denied（permission=sales.edit、entry=list）。
+    let sales_noperm = seed_identity(
+        &fx.pool,
+        &tag,
+        "salesnoperm",
+        &unique_mobile("137"),
+        "salesperson",
+        "active",
+    )
+    .await;
+    let group_noedit = seed_group(&fx.pool, &tag, "noedit", fx.warehouse_id, &["order.view"]).await;
+    bind_staff_credentials(
+        &fx.pool,
+        sales_noperm.identity_id,
+        &tag,
+        "salesnoperm",
+        group_noedit,
+    )
+    .await;
+    let noperm_token = format!("sl-{tag}-noperm-token");
+    seed_session(
+        &fx.pool,
+        sales_noperm.user_id,
+        sales_noperm.identity_id,
+        &noperm_token,
+    )
+    .await;
+    let (status, body) = get(
+        &fx.router,
+        "/api/v1/salesman/commission?month=2026-12",
+        &noperm_token,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::FORBIDDEN,
+        "缺少 sales.edit 的业务员不应可读提成：{body}"
+    );
+    assert_eq!(body["code"], "FORBIDDEN");
+    let denied: (Option<i64>, Option<String>, String) = sqlx::query_as(
+        "SELECT actor_user_id, request_id, result FROM audit_logs
+          WHERE action = 'access.denied' AND actor_identity = $1
+            AND after_data->>'permission' = 'sales.edit'
+            AND after_data->>'entry' = 'list'",
+    )
+    .bind(format!("salesperson:SL{tag}salesnoperm"))
+    .fetch_one(&fx.pool)
+    .await
+    .expect("读缺 sales.edit 拒绝审计");
+    assert_eq!(
+        denied.0,
+        Some(sales_noperm.user_id),
+        "access.denied 应记录 actor_user_id"
+    );
+    assert_eq!(denied.2, "failed", "access.denied 的 result 应为 failed");
+    let request_id = denied.1.expect("access.denied 应带 request_id");
+    assert!(!request_id.trim().is_empty(), "request_id 不得为空");
 }
 
 /// `months_limit` 不作为「我的提成」硬限制：业务员本人仍可查看本人历史月份。
@@ -1517,7 +1607,7 @@ async fn salesman_commission_months_limit_is_not_hard_limit() {
         &tag,
         "sales",
         fx.warehouse_id,
-        &["order.view"],
+        &["order.view", "sales.edit"],
         Some(1),
     )
     .await;
@@ -1831,16 +1921,19 @@ async fn mp_b3_salesman_performance_self_only_and_permission() {
     let (status, denied) = get(&fx.router, "/api/v1/salesman/performance", &token_noperm).await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{denied}");
     assert_eq!(denied["code"], "FORBIDDEN");
-    let denied_rows: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM audit_logs
+    let denied: (Option<i64>, Option<String>, String) = sqlx::query_as(
+        "SELECT actor_user_id, request_id, result FROM audit_logs
           WHERE action = 'access.denied' AND actor_identity = $1
             AND after_data->>'permission' = 'sales.edit'",
     )
     .bind(format!("salesperson:SL{tag}salesnoperm"))
     .fetch_one(&fx.pool)
     .await
-    .expect("统计拒绝审计");
-    assert_eq!(denied_rows, 1, "缺少 sales.edit 应写一条 access.denied");
+    .expect("读拒绝审计");
+    assert_eq!(denied.0, Some(sales_noperm.user_id));
+    assert_eq!(denied.2, "failed");
+    let request_id = denied.1.expect("request_id");
+    assert!(!request_id.trim().is_empty());
 
     // 非业务员身份：403 + access.denied；错误方法 4xx。
     let customer_token = format!("slp-{tag}-customer");
@@ -1853,16 +1946,19 @@ async fn mp_b3_salesman_performance_self_only_and_permission() {
     .await;
     let (status, denied) = get(&fx.router, "/api/v1/salesman/performance", &customer_token).await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{denied}");
-    let denied_rows: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM audit_logs
+    let denied: (Option<i64>, Option<String>, String) = sqlx::query_as(
+        "SELECT actor_user_id, request_id, result FROM audit_logs
           WHERE action = 'access.denied' AND actor_identity = $1
             AND after_data->>'permission' = 'sales.edit'",
     )
     .bind(format!("customer:SL{tag}customera"))
     .fetch_one(&fx.pool)
     .await
-    .expect("统计非业务员拒绝审计");
-    assert_eq!(denied_rows, 1, "非业务员应写一条 access.denied");
+    .expect("读非业务员拒绝审计");
+    assert_eq!(denied.0, Some(customer_a.user_id));
+    assert_eq!(denied.2, "failed");
+    let request_id = denied.1.expect("request_id");
+    assert!(!request_id.trim().is_empty());
     let request = Request::builder()
         .method(Method::POST)
         .uri("/api/v1/salesman/performance")

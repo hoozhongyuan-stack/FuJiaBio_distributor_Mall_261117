@@ -10,6 +10,7 @@
 
 import type { AddressInput, InvoiceTitleInput } from './api'
 import { yuanToFen } from './money'
+import * as session from './session'
 
 export interface FieldIssue {
   field: string
@@ -52,11 +53,99 @@ const FIELD_LABELS: Record<string, string> = {
   status: '状态',
   customer_id: '客户',
   salesperson_id: '业务员',
+  invite_token: '邀请信息',
 }
 
 export function fieldLabel(field: string): string {
   const label = FIELD_LABELS[field]
   return label === undefined ? field : label
+}
+
+/** 客户选择结果只携带 id；展示字段必须由消费页经详情接口重新水合。 */
+export interface CustomerPickerSelection {
+  customer_id: number
+}
+
+export type CustomerPickerSource = 'visit' | 'follow-up'
+
+const CUSTOMER_PICKER_SELECTION_KEY = 'b2b_customer_picker_selection'
+/** 选择结果短时效（5 分钟），避免残留跨页面误用。 */
+const CUSTOMER_PICKER_SELECTION_TTL_MS = 5 * 60 * 1000
+
+export function isSafePositiveInt(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0
+}
+
+/** 会话/身份指纹：绑定当前令牌（含开发期假令牌）与身份类型，不落明文凭据。 */
+function sessionFingerprint(): string {
+  const getTokenFn = (session as { getToken?: () => string }).getToken
+  const getDevTokenFn = (session as { getDevMockToken?: () => string }).getDevMockToken
+  const getKindFn = (session as { getIdentityKind?: () => string }).getIdentityKind
+  const token = typeof getTokenFn === 'function' ? getTokenFn() : ''
+  const devToken = typeof getDevTokenFn === 'function' ? getDevTokenFn() : ''
+  const kind = typeof getKindFn === 'function' ? getKindFn() : ''
+  const raw = `${kind}|${token}|${devToken}`
+  let hash = 2166136261
+  for (let index = 0; index < raw.length; index += 1) {
+    hash ^= raw.charCodeAt(index)
+    hash = Math.imul(hash, 16777619) >>> 0
+  }
+  return `${kind || 'unknown'}:${hash.toString(16)}`
+}
+
+export function clearCustomerPickerSelection(): void {
+  try {
+    wx.removeStorageSync(CUSTOMER_PICKER_SELECTION_KEY)
+  } catch {
+    // 清缓存失败不阻断流程
+  }
+}
+
+/** 写入选择结果：只存 customer_id + 会话指纹 + 来源页 + 过期时间，不存任何 PII。 */
+export function writeCustomerPickerSelection(
+  customerId: number,
+  source: CustomerPickerSource,
+): void {
+  if (!isSafePositiveInt(customerId)) return
+  try {
+    wx.setStorageSync(CUSTOMER_PICKER_SELECTION_KEY, {
+      customer_id: customerId,
+      context: sessionFingerprint(),
+      source,
+      exp: Date.now() + CUSTOMER_PICKER_SELECTION_TTL_MS,
+    })
+  } catch {
+    // 本地缓存不可用时忽略
+  }
+}
+
+/**
+ * 读取并消费选择结果：读、校验、删除在同一同步段内完成；来源页/会话/时效/ID 任一不匹配
+ * 都直接清除且不使用。返回结果仅含 customer_id，调用方必须经详情接口 canonical 水合。
+ */
+export function takeCustomerPickerSelection(
+  expectedSource: CustomerPickerSource,
+): CustomerPickerSelection | null {
+  try {
+    const stored = wx.getStorageSync(CUSTOMER_PICKER_SELECTION_KEY)
+    clearCustomerPickerSelection()
+    if (stored === null || typeof stored !== 'object') return null
+    const record = stored as Record<string, unknown>
+    if (record.source !== expectedSource) return null
+    if (record.context !== sessionFingerprint()) return null
+    if (
+      typeof record.exp !== 'number' ||
+      !Number.isFinite(record.exp) ||
+      record.exp <= Date.now()
+    ) {
+      return null
+    }
+    if (!isSafePositiveInt(record.customer_id)) return null
+    return { customer_id: record.customer_id }
+  } catch {
+    clearCustomerPickerSelection()
+    return null
+  }
 }
 
 export interface ApplicationFormInput {

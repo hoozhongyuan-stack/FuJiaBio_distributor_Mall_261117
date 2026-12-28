@@ -18,6 +18,13 @@
   padding-right: 20rpx;
 }
 
+.customer-actions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 12rpx;
+}
+
 .customer-company {
   font-size: var(--font-body-strong-size);
   line-height: var(--font-body-strong-line-height);

@@ -4425,8 +4425,9 @@ paths:
       tags: [sales]
       summary: 业务员本人提成（小程序「我的提成」，只读）
       description: |
-        仅当前会话 `identity_kind=salesperson` 可读，按本人身份过滤、禁止查他人；
-        员工/管理员查他人走既有 `/admin/commission/*` 授权与数据范围，本接口不扩权。
+        仅当前会话 `identity_kind=salesperson` 且具备既有授权项 `sales.edit`（**不新增权限码**）；
+        非业务员身份或缺少授权项返回 403 并写 `access.denied`（与 `/salesman/performance` 同口径）；
+        按本人身份过滤、禁止查他人；员工/管理员查他人走既有 `/admin/commission/*` 授权与数据范围，本接口不扩权。
         口径：归属人取订单快照 `orders.salesperson_id`（客户转移后历史提成不变）；
         计提按已签收订单（`delivery_tasks.status='completed'`）签收时间归入店铺时区自然月
         （`SHOP_TZ_OFFSET_MINUTES`）；退货冲减按退款成功时间优先（`refunds.finished_at`，
@@ -4514,7 +4515,7 @@ paths:
                           type: boolean
                           description: 原计提是否已进入 confirmed/paid 结算单（非冲减捕获状态）
         '403':
-          description: 非业务员身份（`FORBIDDEN`）或业务员身份已停用（`IDENTITY_DISABLED`）
+          description: 非业务员身份或缺少 `sales.edit`（`FORBIDDEN`，写 `access.denied`）或业务员身份已停用（`IDENTITY_DISABLED`）
           content:
             application/json:
               schema:
