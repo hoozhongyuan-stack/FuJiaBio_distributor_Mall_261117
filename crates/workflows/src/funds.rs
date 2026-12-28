@@ -1778,6 +1778,9 @@ pub(crate) async fn pay_settlement(
                     )
                     .await?
                     .ok_or(AppError::NotFound)?;
+                if record.items.len() != item_count {
+                    return Err(AppError::NotFound);
+                }
                 commission_settlement_json(&record)
             }
             crate::settlement::Kind::DeliveryFee => {
@@ -1791,6 +1794,9 @@ pub(crate) async fn pay_settlement(
                     )
                     .await?
                     .ok_or(AppError::NotFound)?;
+                if record.items.len() != item_count {
+                    return Err(AppError::NotFound);
+                }
                 delivery_fee_settlement_json(&record)
             }
         };

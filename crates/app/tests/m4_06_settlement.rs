@@ -3081,8 +3081,9 @@ async fn settlement_write_scope_fail_closed_and_create_filters_pending() {
     .expect("读空范围创建结果");
     assert_eq!(created_empty, 0, "空范围不得落结算单");
 
-    // 受限仓 create 混合仓期间（四月）：只纳入允许仓订单行，他仓订单行不被结算占用。
-    let (status, created) = call(
+    // B-NEW-1（裁决）：受限 create 与写接口同口径——混合期间存在范围外候选时整体 404，
+    // 不取号、不落单、不占订单行/任务、不占期间；随后全范围 create 200 含全部候选。
+    let (status, body) = call(
         &fx.router,
         Method::POST,
         "/api/v1/admin/commission/settlements",
@@ -3097,29 +3098,49 @@ async fn settlement_write_scope_fail_closed_and_create_filters_pending() {
     .await;
     assert_eq!(
         status,
-        StatusCode::CREATED,
-        "受限 create 混合提成失败：{created}"
+        StatusCode::NOT_FOUND,
+        "混合期间受限提成 create 必须 404：{body}"
     );
-    assert_eq!(created["items"].as_array().map(Vec::len), Some(1));
-    assert_eq!(
-        created["items"][0]["order_item_id"],
-        order_a_apr.order_item_id
-    );
-    assert_eq!(created["accrual_cent"], 2000);
-    assert!(created["paid_cent"].is_null());
-    assert!(created["closing_unpaid_cent"].is_null());
-    assert!(created["payments"].is_null());
-    let created_cs_no = created["settlement_no"].as_str().expect("单号").to_owned();
+    let apr_cs: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM commission_settlements
+          WHERE salesperson_id = $1 AND period_start = '2027-04-01' AND period_end = '2027-04-30'",
+    )
+    .bind(fx.salesperson_id)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("读四月提成结算单");
+    assert_eq!(apr_cs, 0, "混合期间受限 create 不得落结算单");
     assert_eq!(
         count_commission_items_for_order(&fx, order_a_apr.order_item_id).await,
-        1
+        0,
+        "混合期间受限 create 不得占用允许仓订单行"
     );
     assert_eq!(
         count_commission_items_for_order(&fx, order_b_apr.order_item_id).await,
         0,
-        "他仓订单行不得被纳入结算占用"
+        "混合期间受限 create 不得占用他仓订单行"
     );
-    let (status, created_dfs) = call(
+    let (status, full_apr_cs) = create_settlement(
+        &fx,
+        "commission",
+        "scope-w-full-cs-apr",
+        fx.salesperson_id,
+        "2027-04-01",
+        "2027-04-30",
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::CREATED,
+        "受限拒绝后全范围提成 create 应成功（期间未被占）：{full_apr_cs}"
+    );
+    assert_eq!(full_apr_cs["items"].as_array().map(Vec::len), Some(2));
+    assert_eq!(full_apr_cs["accrual_cent"], 4000);
+    assert_eq!(full_apr_cs["paid_cent"], 0);
+    assert_eq!(full_apr_cs["closing_unpaid_cent"], 4000);
+    assert_eq!(full_apr_cs["payments"].as_array().map(Vec::len), Some(0));
+
+    let (status, body) = call(
         &fx.router,
         Method::POST,
         "/api/v1/admin/delivery-fee/settlements",
@@ -3134,11 +3155,110 @@ async fn settlement_write_scope_fail_closed_and_create_filters_pending() {
     .await;
     assert_eq!(
         status,
+        StatusCode::NOT_FOUND,
+        "混合期间受限配送费 create 必须 404：{body}"
+    );
+    let apr_dfs: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM delivery_fee_settlements
+          WHERE courier_id = $1 AND period_start = '2027-04-01' AND period_end = '2027-04-30'",
+    )
+    .bind(fx.courier_id)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("读四月配送费结算单");
+    assert_eq!(apr_dfs, 0, "混合期间受限配送费 create 不得落结算单");
+    for task_id in [order_a_apr.task_id, order_b_apr.task_id] {
+        let items: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM delivery_fee_settlement_items WHERE task_id = $1",
+        )
+        .bind(task_id)
+        .fetch_one(&fx.pool)
+        .await
+        .expect("读任务结算明细");
+        assert_eq!(items, 0, "混合期间受限配送费 create 不得占用任务");
+    }
+    let (status, full_apr_dfs) = create_settlement(
+        &fx,
+        "delivery-fee",
+        "scope-w-full-dfs-apr",
+        fx.courier_id,
+        "2027-04-01",
+        "2027-04-30",
+    )
+    .await;
+    assert_eq!(
+        status,
         StatusCode::CREATED,
-        "受限 create 混合配送费失败：{created_dfs}"
+        "受限拒绝后全范围配送费 create 应成功（期间未被占）：{full_apr_dfs}"
+    );
+    assert_eq!(full_apr_dfs["items"].as_array().map(Vec::len), Some(2));
+    assert_eq!(full_apr_dfs["accrual_cent"], 6000);
+    assert_eq!(full_apr_dfs["paid_cent"], 0);
+    assert_eq!(full_apr_dfs["closing_unpaid_cent"], 6000);
+    assert_eq!(full_apr_dfs["payments"].as_array().map(Vec::len), Some(0));
+
+    // 全部候选都在允许范围内（五月仅允许仓订单）：受限 create 正常落单，写后响应走 scoped。
+    let order_a_may = seed_signed_order_in(
+        &fx,
+        "wMayA",
+        Some("2027-05-15 10:00:00+08"),
+        fx.customer_id,
+        fx.salesperson_id,
+        fx.warehouse_id,
+    )
+    .await;
+    let (status, created) = call(
+        &fx.router,
+        Method::POST,
+        "/api/v1/admin/commission/settlements",
+        &allowed_token,
+        Some(&format!("scope-w-allow-create-cs-may-{tag}")),
+        Some(json!({
+            "subject_id": fx.salesperson_id,
+            "period_start": "2027-05-01",
+            "period_end": "2027-05-31",
+        })),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::CREATED,
+        "全量在允许范围时受限提成 create 失败：{created}"
+    );
+    assert_eq!(created["items"].as_array().map(Vec::len), Some(1));
+    assert_eq!(
+        created["items"][0]["order_item_id"],
+        order_a_may.order_item_id
+    );
+    assert_eq!(created["accrual_cent"], 2000);
+    assert!(created["paid_cent"].is_null());
+    assert!(created["closing_unpaid_cent"].is_null());
+    assert!(created["payments"].is_null());
+    let created_cs_no = created["settlement_no"].as_str().expect("单号").to_owned();
+    assert_eq!(
+        count_commission_items_for_order(&fx, order_a_may.order_item_id).await,
+        1
+    );
+    let (status, created_dfs) = call(
+        &fx.router,
+        Method::POST,
+        "/api/v1/admin/delivery-fee/settlements",
+        &allowed_token,
+        Some(&format!("scope-w-allow-create-dfs-may-{tag}")),
+        Some(json!({
+            "subject_id": fx.courier_id,
+            "period_start": "2027-05-01",
+            "period_end": "2027-05-31",
+        })),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::CREATED,
+        "全量在允许范围时受限配送费 create 失败：{created_dfs}"
     );
     assert_eq!(created_dfs["items"].as_array().map(Vec::len), Some(1));
-    assert_eq!(created_dfs["items"][0]["task_id"], order_a_apr.task_id);
+    assert_eq!(created_dfs["items"][0]["task_id"], order_a_may.task_id);
     assert_eq!(created_dfs["accrual_cent"], 3000);
     assert!(created_dfs["paid_cent"].is_null());
     assert!(created_dfs["closing_unpaid_cent"].is_null());
@@ -3147,13 +3267,6 @@ async fn settlement_write_scope_fail_closed_and_create_filters_pending() {
         .as_str()
         .expect("单号")
         .to_owned();
-    let b_task_items: i64 =
-        sqlx::query_scalar("SELECT count(*) FROM delivery_fee_settlement_items WHERE task_id = $1")
-            .bind(order_b_apr.task_id)
-            .fetch_one(&fx.pool)
-            .await
-            .expect("读他仓任务结算明细");
-    assert_eq!(b_task_items, 0, "他仓任务不得被纳入配送费结算");
 
     // 期间仅含他仓订单（三月）：受限 create 404，不落单、不占订单行。
     let (status, body) = call(
@@ -3379,6 +3492,174 @@ async fn settlement_write_scope_fail_closed_and_create_filters_pending() {
     .await;
     assert_eq!(status, StatusCode::OK, "全量在范围内 void 失败：{voided}");
     assert_eq!(voided["status"], "voided");
+}
+
+/// B-NEW-1 TOCTOU：写后 scoped 回读的 `items.len() == item_count` 复核不通过时，
+/// confirm/pay 整事务回滚（状态/已付/付款/台账/客户归属均不变）。
+#[tokio::test]
+async fn post_write_scope_recheck_rolls_back_on_concurrent_owner_change() {
+    let tag = format!("m406tc{}", run_suffix());
+    let Some(fx) = fixture_required(&tag).await else {
+        return;
+    };
+    seed_signed_order_in(
+        &fx,
+        "tc",
+        Some("2026-12-15 10:00:00+08"),
+        fx.customer_id,
+        fx.salesperson_id,
+        fx.warehouse_id,
+    )
+    .await;
+    let (status, created) = create_settlement(
+        &fx,
+        "delivery-fee",
+        "toctou-dfs",
+        fx.courier_id,
+        "2026-12-01",
+        "2026-12-31",
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::CREATED,
+        "种 TOCTOU 配送费结算单失败：{created}"
+    );
+    let dfs_no = created["settlement_no"].as_str().expect("单号").to_owned();
+
+    // 仅归属维度受限（全仓库、业务员范围 self，身份即客户当前业务员）。
+    let owner_token = add_scoped_staff_full(
+        &fx,
+        "toctou",
+        true,
+        &[],
+        "self",
+        "all",
+        None,
+        vec!["delivery_fee.settle".to_owned()],
+        Some(fx.salesperson_id),
+    )
+    .await;
+    let other_salesperson = seed_extra_identity(&fx, "toctou", "staff").await;
+    let fn_name = format!("m406_toctou_fn_{tag}");
+    let trg_name = format!("m406_toctou_trg_{tag}");
+    let create_trigger_sql = format!(
+        "CREATE OR REPLACE FUNCTION {fn_name}() RETURNS trigger AS $$
+         BEGIN
+           IF (NEW.status = 'confirmed' AND OLD.status = 'draft')
+              OR (NEW.paid_cent > OLD.paid_cent) THEN
+             UPDATE customers SET salesperson_id = {other_salesperson} WHERE id = {};
+           END IF;
+           RETURN NEW;
+         END;
+         $$ LANGUAGE plpgsql",
+        fx.customer_id
+    );
+    let create_trigger = format!(
+        "CREATE TRIGGER {trg_name} BEFORE UPDATE ON delivery_fee_settlements
+         FOR EACH ROW EXECUTE FUNCTION {fn_name}()"
+    );
+    let drop_trigger = format!("DROP TRIGGER IF EXISTS {trg_name} ON delivery_fee_settlements");
+    let drop_fn = format!("DROP FUNCTION IF EXISTS {fn_name}()");
+    let owner_of_customer = || async {
+        let owner: Option<i64> =
+            sqlx::query_scalar("SELECT salesperson_id FROM customers WHERE id = $1")
+                .bind(fx.customer_id)
+                .fetch_one(&fx.pool)
+                .await
+                .expect("读客户归属");
+        owner
+    };
+
+    // confirm：预检后并发改客户归属 → 写后 scoped 回读 items 变少，404 回滚。
+    sqlx::query(&create_trigger_sql)
+        .execute(&fx.pool)
+        .await
+        .expect("种 TOCTOU confirm 触发器函数");
+    sqlx::query(&create_trigger)
+        .execute(&fx.pool)
+        .await
+        .expect("种 TOCTOU confirm 触发器");
+    let (status, body) = call(
+        &fx.router,
+        Method::POST,
+        &format!("/api/v1/admin/delivery-fee/settlements/{dfs_no}/confirm"),
+        &owner_token,
+        Some(&format!("toctou-confirm-{tag}")),
+        None,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::NOT_FOUND,
+        "写后复核不等 confirm 必须 404：{body}"
+    );
+    assert_eq!(
+        delivery_fee_db_facts(&fx, &dfs_no).await,
+        ("draft".to_owned(), 0, 3000),
+        "写后复核失败不得提交确认状态"
+    );
+    assert_eq!(count_payments(&fx, &dfs_no).await, 0);
+    assert_eq!(count_settlement_ledger(&fx, &dfs_no).await, 0);
+    assert_eq!(
+        owner_of_customer().await,
+        Some(fx.salesperson_id),
+        "confirm 回滚不得保留触发器改写的客户归属"
+    );
+    sqlx::query(&drop_trigger)
+        .execute(&fx.pool)
+        .await
+        .expect("移除 TOCTOU confirm 触发器");
+    sqlx::query(&drop_fn)
+        .execute(&fx.pool)
+        .await
+        .expect("移除 TOCTOU confirm 触发器函数");
+
+    // 全范围确认（无触发器）→ confirmed，再对 pay 做同样 TOCTOU 注入。
+    let (status, _) = confirm_settlement(&fx, "delivery-fee", &dfs_no, "toctou-full-confirm").await;
+    assert_eq!(status, StatusCode::OK);
+    sqlx::query(&create_trigger_sql)
+        .execute(&fx.pool)
+        .await
+        .expect("种 TOCTOU pay 触发器函数");
+    sqlx::query(&create_trigger)
+        .execute(&fx.pool)
+        .await
+        .expect("种 TOCTOU pay 触发器");
+    let (status, body) = call(
+        &fx.router,
+        Method::POST,
+        &format!("/api/v1/admin/delivery-fee/settlements/{dfs_no}/pay"),
+        &owner_token,
+        Some(&format!("toctou-pay-{tag}")),
+        Some(json!({"amount_cent": 1000, "method": "bank", "account": "6222***0001"})),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::NOT_FOUND,
+        "写后复核不等 pay 必须 404：{body}"
+    );
+    assert_eq!(
+        delivery_fee_db_facts(&fx, &dfs_no).await,
+        ("confirmed".to_owned(), 0, 3000),
+        "写后复核失败不得提交付款/状态"
+    );
+    assert_eq!(count_payments(&fx, &dfs_no).await, 0);
+    assert_eq!(count_settlement_ledger(&fx, &dfs_no).await, 0);
+    assert_eq!(
+        owner_of_customer().await,
+        Some(fx.salesperson_id),
+        "pay 回滚不得保留触发器改写的客户归属"
+    );
+    sqlx::query(&drop_trigger)
+        .execute(&fx.pool)
+        .await
+        .expect("移除 TOCTOU pay 触发器");
+    sqlx::query(&drop_fn)
+        .execute(&fx.pool)
+        .await
+        .expect("移除 TOCTOU pay 触发器函数");
 }
 
 /// B3：配送费归属维度（客户当前归属 `customers.salesperson_id`）统一谓词：
@@ -3711,7 +3992,8 @@ async fn delivery_fee_owner_dimension_unified_predicate_and_detail_404() {
         "二月错配单不得导出：{cross_csv}"
     );
 
-    // 归属受限 create：三月混合归属只纳入 sales1 的配送任务，sales2 任务不被纳入。
+    // B-NEW-1：归属受限 create 与写接口同口径——三月混合归属期间存在范围外候选，整体 404，
+    // 不落单、不占任务、不占期间；随后全范围 create 200 含全部候选。
     let order_mar1 = seed_signed_order_in(
         &fx,
         "ownMar1",
@@ -3730,7 +4012,7 @@ async fn delivery_fee_owner_dimension_unified_predicate_and_detail_404() {
         fx.warehouse_id,
     )
     .await;
-    let (status, created) = call(
+    let (status, body) = call(
         &fx.router,
         Method::POST,
         "/api/v1/admin/delivery-fee/settlements",
@@ -3745,22 +4027,82 @@ async fn delivery_fee_owner_dimension_unified_predicate_and_detail_404() {
     .await;
     assert_eq!(
         status,
+        StatusCode::NOT_FOUND,
+        "混合归属期间受限 create 必须 404：{body}"
+    );
+    let mar_settlements: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM delivery_fee_settlements
+          WHERE courier_id = $1 AND period_start = '2027-03-01' AND period_end = '2027-03-31'",
+    )
+    .bind(fx.courier_id)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("读三月配送费结算单");
+    assert_eq!(mar_settlements, 0, "混合归属受限 create 不得落结算单");
+    for task_id in [order_mar1.task_id, order_mar2.task_id] {
+        let items: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM delivery_fee_settlement_items WHERE task_id = $1",
+        )
+        .bind(task_id)
+        .fetch_one(&fx.pool)
+        .await
+        .expect("读归属任务结算明细");
+        assert_eq!(items, 0, "混合归属受限 create 不得占用任务");
+    }
+    let (status, full_mar) = create_settlement(
+        &fx,
+        "delivery-fee",
+        "scope-b3-full-mar",
+        fx.courier_id,
+        "2027-03-01",
+        "2027-03-31",
+    )
+    .await;
+    assert_eq!(
+        status,
         StatusCode::CREATED,
-        "归属受限 create 失败：{created}"
+        "受限拒绝后全范围配送费 create 应成功（期间未被占）：{full_mar}"
+    );
+    assert_eq!(full_mar["items"].as_array().map(Vec::len), Some(2));
+    assert_eq!(full_mar["accrual_cent"], 6000);
+    assert_eq!(full_mar["paid_cent"], 0);
+    assert_eq!(full_mar["closing_unpaid_cent"], 6000);
+    assert_eq!(full_mar["payments"].as_array().map(Vec::len), Some(0));
+
+    // 全部候选都在本人归属（四月仅 sales1 任务）：归属受限 create 正常落单，写后响应 scoped。
+    let order_apr = seed_signed_order_in(
+        &fx,
+        "ownApr1",
+        Some("2027-04-15 10:00:00+08"),
+        fx.customer_id,
+        fx.salesperson_id,
+        fx.warehouse_id,
+    )
+    .await;
+    let (status, created) = call(
+        &fx.router,
+        Method::POST,
+        "/api/v1/admin/delivery-fee/settlements",
+        &owner_token,
+        Some(&format!("scope-b3-create-apr-{tag}")),
+        Some(json!({
+            "subject_id": fx.courier_id,
+            "period_start": "2027-04-01",
+            "period_end": "2027-04-30",
+        })),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::CREATED,
+        "全量在本人归属时受限 create 失败：{created}"
     );
     assert_eq!(created["items"].as_array().map(Vec::len), Some(1));
-    assert_eq!(created["items"][0]["task_id"], order_mar1.task_id);
+    assert_eq!(created["items"][0]["task_id"], order_apr.task_id);
     assert_eq!(created["accrual_cent"], 3000);
     assert!(created["paid_cent"].is_null());
     assert!(created["closing_unpaid_cent"].is_null());
     assert!(created["payments"].is_null());
-    let mar2_items: i64 =
-        sqlx::query_scalar("SELECT count(*) FROM delivery_fee_settlement_items WHERE task_id = $1")
-            .bind(order_mar2.task_id)
-            .fetch_one(&fx.pool)
-            .await
-            .expect("读归属外任务结算明细");
-    assert_eq!(mar2_items, 0, "非本人归属任务不得被纳入配送费结算");
 }
 
 /// N-3：冲减符号与 manual_adjustment 归集；paid_cent>0 时负 closing 的全量/裁剪视图对照。

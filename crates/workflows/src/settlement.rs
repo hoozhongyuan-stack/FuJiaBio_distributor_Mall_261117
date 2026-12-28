@@ -369,6 +369,9 @@ impl SettlementWorkflow {
         let signed_to = signed_to.ok_or_else(|| AppError::Internal("期间换算失败".to_owned()))?;
         self.ensure_subject_scope(session, kind, request.subject_id, period_end, now)?;
         let scope = finance_scope_of(session, now)?;
+        if scope.empty_warehouses {
+            return Err(AppError::NotFound);
+        }
         let hash = quote_version_hash(&json!({
             "kind": kind.prefix(),
             "subject_id": request.subject_id,
@@ -443,27 +446,53 @@ impl SettlementWorkflow {
             }
 
             // 先取候选并算合计，再落结算单，最后逐条落明细（候选只取一次，避免口径漂移）。
-            // 写前范围 fail-closed：受限仓库/归属无任何候选行时按不存在拒绝（404），不取号、不落单、不占订单行。
+            // B-NEW-1（裁决）：create 与 confirm/pay/void 同口径——候选集合必须全部落在允许
+            // 仓库/归属范围内才允许落单；期间内存在任何范围外待结算候选时一律 404，不取号、
+            // 不落单、不占订单行、不占期间，避免草稿/确认后阻塞其他范围同期间结算。
             let (accrual_cent, reversal_cent, pending) = match kind {
                 Kind::Commission => {
-                    let accruals = self
+                    let all_accruals = self
                         .settlements
                         .pending_commission_accruals(
                             &mut *tx,
                             request.subject_id,
                             signed_from,
                             signed_to,
-                            scope.warehouse_ids.as_deref(),
+                            None,
                         )
                         .await?;
-                    let reversals = self
+                    let all_reversals = self
                         .settlements
-                        .pending_commission_reversals(
-                            &mut *tx,
-                            request.subject_id,
-                            scope.warehouse_ids.as_deref(),
-                        )
+                        .pending_commission_reversals(&mut *tx, request.subject_id, None)
                         .await?;
+                    let (accruals, reversals) = if scope.warehouse_ids.is_some() {
+                        let accruals = self
+                            .settlements
+                            .pending_commission_accruals(
+                                &mut *tx,
+                                request.subject_id,
+                                signed_from,
+                                signed_to,
+                                scope.warehouse_ids.as_deref(),
+                            )
+                            .await?;
+                        let reversals = self
+                            .settlements
+                            .pending_commission_reversals(
+                                &mut *tx,
+                                request.subject_id,
+                                scope.warehouse_ids.as_deref(),
+                            )
+                            .await?;
+                        if accruals.len() != all_accruals.len()
+                            || reversals.len() != all_reversals.len()
+                        {
+                            return Err(AppError::NotFound);
+                        }
+                        (accruals, reversals)
+                    } else {
+                        (all_accruals, all_reversals)
+                    };
                     if scope.warehouse_ids.is_some() && accruals.is_empty() && reversals.is_empty()
                     {
                         return Err(AppError::NotFound);
@@ -480,17 +509,37 @@ impl SettlementWorkflow {
                     )
                 }
                 Kind::DeliveryFee => {
-                    let accruals = self
+                    let all_accruals = self
                         .settlements
                         .pending_delivery_fee_accruals(
                             &mut *tx,
                             request.subject_id,
                             signed_from,
                             signed_to,
-                            scope.warehouse_ids.as_deref(),
-                            scope.owner_salesperson,
+                            None,
+                            None,
                         )
                         .await?;
+                    let accruals =
+                        if scope.warehouse_ids.is_some() || scope.owner_salesperson.is_some() {
+                            let accruals = self
+                                .settlements
+                                .pending_delivery_fee_accruals(
+                                    &mut *tx,
+                                    request.subject_id,
+                                    signed_from,
+                                    signed_to,
+                                    scope.warehouse_ids.as_deref(),
+                                    scope.owner_salesperson,
+                                )
+                                .await?;
+                            if accruals.len() != all_accruals.len() {
+                                return Err(AppError::NotFound);
+                            }
+                            accruals
+                        } else {
+                            all_accruals
+                        };
                     if (scope.warehouse_ids.is_some() || scope.owner_salesperson.is_some())
                         && accruals.is_empty()
                     {
@@ -1011,6 +1060,9 @@ impl SettlementWorkflow {
                         )
                         .await?
                         .ok_or(AppError::NotFound)?;
+                    if record.items.len() != item_count {
+                        return Err(AppError::NotFound);
+                    }
                     commission_settlement_json(&record)
                 }
                 Kind::DeliveryFee => {
@@ -1024,6 +1076,9 @@ impl SettlementWorkflow {
                         )
                         .await?
                         .ok_or(AppError::NotFound)?;
+                    if record.items.len() != item_count {
+                        return Err(AppError::NotFound);
+                    }
                     delivery_fee_settlement_json(&record)
                 }
             };
@@ -1206,6 +1261,20 @@ impl SettlementWorkflow {
                 }
             };
             // R-1（裁决）：写路径要求结算单全部明细都落在允许范围内；跨仓混合/空范围一律 404。
+            // 作废是物理删除、删后无行可回读：先锁住明细涉及的客户行并做 items.len()==item_count
+            // 同源复核，防止复核后并发改客户归属造成部分可见仍提交。
+            match kind {
+                Kind::Commission => {
+                    self.settlements
+                        .lock_commission_item_customers(&mut *tx, &request.settlement_no)
+                        .await?;
+                }
+                Kind::DeliveryFee => {
+                    self.settlements
+                        .lock_delivery_fee_item_customers(&mut *tx, &request.settlement_no)
+                        .await?;
+                }
+            }
             match kind {
                 Kind::Commission => {
                     if scope.warehouse_ids.is_some() {

@@ -870,6 +870,62 @@ impl SettlementRepository for PgSettlements {
         })
     }
 
+    fn lock_commission_item_customers<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        settlement_no: &'a str,
+    ) -> BoxFuture<'a, Result<(), AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            sqlx::query(
+                "SELECT cu.id
+                   FROM customers cu
+                  WHERE cu.id IN (
+                        SELECT o.customer_id
+                          FROM commission_settlement_items csi
+                          JOIN commission_settlements cs ON cs.id = csi.settlement_id
+                          JOIN order_items oi ON oi.id = csi.order_item_id
+                          JOIN orders o ON o.id = oi.order_id
+                         WHERE cs.settlement_no = $1)
+                  ORDER BY cu.id
+                    FOR UPDATE",
+            )
+            .bind(settlement_no)
+            .fetch_all(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            Ok(())
+        })
+    }
+
+    fn lock_delivery_fee_item_customers<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        settlement_no: &'a str,
+    ) -> BoxFuture<'a, Result<(), AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            sqlx::query(
+                "SELECT cu.id
+                   FROM customers cu
+                  WHERE cu.id IN (
+                        SELECT o.customer_id
+                          FROM delivery_fee_settlement_items dsi
+                          JOIN delivery_fee_settlements ds ON ds.id = dsi.settlement_id
+                          JOIN delivery_tasks dt ON dt.id = dsi.task_id
+                          JOIN orders o ON o.id = dt.order_id
+                         WHERE ds.settlement_no = $1)
+                  ORDER BY cu.id
+                    FOR UPDATE",
+            )
+            .bind(settlement_no)
+            .fetch_all(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            Ok(())
+        })
+    }
+
     fn insert_commission_settlement<'a>(
         &'a self,
         tx: &'a mut dyn TransactionHandle,

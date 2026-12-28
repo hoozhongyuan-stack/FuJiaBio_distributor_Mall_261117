@@ -416,6 +416,32 @@ pub trait SettlementRepository: Send + Sync + std::fmt::Debug {
         })
     }
 
+    /// 作废前锁住提成结算明细涉及的客户行，防止范围复核后客户归属并发变更。
+    fn lock_commission_item_customers<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _settlement_no: &'a str,
+    ) -> BoxFuture<'a, Result<(), AppError>> {
+        Box::pin(async {
+            Err(AppError::NotImplemented(
+                "settlement::lock_commission_item_customers",
+            ))
+        })
+    }
+
+    /// 作废前锁住配送费结算明细涉及的客户行，防止范围复核后客户归属并发变更。
+    fn lock_delivery_fee_item_customers<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _settlement_no: &'a str,
+    ) -> BoxFuture<'a, Result<(), AppError>> {
+        Box::pin(async {
+            Err(AppError::NotImplemented(
+                "settlement::lock_delivery_fee_item_customers",
+            ))
+        })
+    }
+
     fn insert_commission_settlement<'a>(
         &'a self,
         _tx: &'a mut dyn TransactionHandle,
@@ -873,6 +899,26 @@ impl SettlementFacade {
                 warehouse_ids,
                 owner_salesperson,
             )
+            .await
+    }
+
+    pub async fn lock_commission_item_customers(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        settlement_no: &str,
+    ) -> Result<(), AppError> {
+        self.repo
+            .lock_commission_item_customers(tx, settlement_no)
+            .await
+    }
+
+    pub async fn lock_delivery_fee_item_customers(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        settlement_no: &str,
+    ) -> Result<(), AppError> {
+        self.repo
+            .lock_delivery_fee_item_customers(tx, settlement_no)
             .await
     }
 

@@ -8405,8 +8405,10 @@ paths:
         按裁剪后明细重算，`status` 保留；受限/裁剪视图 `paid_cent`/`closing_unpaid_cent`/`payments`
         恒为 null（彻底断开已付反推通道），全范围视图保持原口径。空仓库集合 fail-closed 返回空页。
         仓库范围同时约束详情与 create/confirm/pay/void 写接口：列表/详情/导出按交集裁剪展示；
-        写接口取更严口径（要求结算单全部明细都在允许仓库范围内，空范围或跨仓混合单据 404），
-        create 仍只纳入允许仓库的待结算行，写后响应走 scoped 查询。
+        写接口取更严口径（要求结算单全部明细都在允许仓库范围内，空范围或跨仓混合单据 404）；
+        create 与写接口同口径——期间内待结算候选集合必须全部落在允许仓库范围内，存在任何范围外
+        待结算候选时一律 404，不取号、不落单、不占订单行、不占期间（全范围角色不受影响）；
+        写后响应走 scoped 查询。
       parameters:
         - name: subject_id
           in: query
@@ -8438,8 +8440,9 @@ paths:
       tags: [finance, admin]
       summary: 生成提成结算单（M4，commission.settle；同期重复生成 409 SETTLEMENT_PERIOD_OVERLAP）
       description: |
-        写前范围 fail-closed：仓库范围受限时，待结算计提/冲减只纳入允许仓库的订单行；
-        空仓库范围或期间内允许仓库无待结算明细返回 404（不取号、不落结算单、不占订单行）。
+        写前范围 fail-closed（与 confirm/pay/void 同口径）：仓库范围受限时，期间内待结算计提/冲减
+        候选集合必须全部落在允许仓库范围内；空仓库范围、无待结算候选或存在任何范围外待结算候选
+        一律返回 404，不取号、不落结算单、不占订单行、不占期间（全范围角色不受影响）。
         写后响应按请求方范围走 scoped 查询：受限视图只返回允许仓库明细、金额按裁剪后重算，
         `paid_cent`/`closing_unpaid_cent`/`payments` 为 null。
       parameters:
@@ -8655,8 +8658,10 @@ paths:
         `accrual_cent`/`reversal_cent`/`adjustment_cent` 按裁剪后明细重算，`status` 保留；
         受限/裁剪视图 `paid_cent`/`closing_unpaid_cent`/`payments` 恒为 null，全范围视图保持原口径。
         空仓库集合 fail-closed 返回空页；范围同时约束详情与 create/confirm/pay/void 写接口：列表/详情/导出
-        按交集裁剪展示，写接口要求全部明细落在允许仓库与客户当前归属范围内（空范围或跨仓/跨归属混合单据 404），
-        create 仍只纳入允许范围内的待结算任务，写后响应走 scoped 查询。
+        按交集裁剪展示，写接口要求全部明细落在允许仓库与客户当前归属范围内（空范围或跨仓/跨归属混合单据 404）；
+        create 与写接口同口径——期间内待结算任务候选集合必须全部落在允许仓库与客户当前归属范围内，
+        存在任何范围外候选时一律 404，不取号、不落单、不占订单行、不占期间（全范围角色不受影响）；
+        写后响应走 scoped 查询。
       parameters:
         - name: subject_id
           in: query
@@ -8688,9 +8693,11 @@ paths:
       tags: [finance, admin]
       summary: 生成配送费结算单（M4，delivery_fee.settle；同期重复生成 409 SETTLEMENT_PERIOD_OVERLAP）
       description: |
-        写前范围 fail-closed：待结算配送费明细只纳入允许仓库且客户当前归属命中的任务；
-        空仓库范围或无交集返回 404（不取号、不落结算单）。写后响应按请求方范围走 scoped 查询，
-        受限/裁剪视图 items 只保留命中行、合计重算、paid/closing/payments 为 null。
+        写前范围 fail-closed（与 confirm/pay/void 同口径）：期间内待结算配送费任务候选集合必须
+        全部落在允许仓库与客户当前归属范围内；空仓库范围、无待结算候选或存在任何范围外候选
+        一律返回 404，不取号、不落结算单、不占期间（全范围角色不受影响）。
+        写后响应按请求方范围走 scoped 查询，受限/裁剪视图 items 只保留命中行、合计重算、
+        paid/closing/payments 为 null。
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
