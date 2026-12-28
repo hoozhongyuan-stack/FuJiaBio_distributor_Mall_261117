@@ -446,7 +446,7 @@ pub trait OrderRepository: Send + Sync + std::fmt::Debug {
         Box::pin(async { Err(AppError::NotImplemented("trade::list_frequent_products")) })
     }
 
-    /// 业务员本人业绩汇总（仅本人订单归属；时间段由调用方按店铺时区换算）。
+    /// 业务员本人业绩汇总（仅本人订单归属；时间段由调用方按店铺时区换算；按允许仓库裁剪）。
     fn salesperson_performance<'a>(
         &'a self,
         _tx: &'a mut dyn TransactionHandle,
@@ -455,6 +455,7 @@ pub trait OrderRepository: Send + Sync + std::fmt::Debug {
         _today_to: DateTime<Utc>,
         _month_from: DateTime<Utc>,
         _month_to: DateTime<Utc>,
+        _warehouse_ids: Option<&'a [i64]>,
     ) -> BoxFuture<'a, Result<SalespersonPerformanceView, AppError>> {
         Box::pin(async { Err(AppError::NotImplemented("trade::salesperson_performance")) })
     }
@@ -817,6 +818,7 @@ impl TradeFacade {
         today_to: DateTime<Utc>,
         month_from: DateTime<Utc>,
         month_to: DateTime<Utc>,
+        warehouse_ids: Option<&[i64]>,
     ) -> Result<SalespersonPerformanceView, AppError> {
         self.orders
             .salesperson_performance(
@@ -826,6 +828,7 @@ impl TradeFacade {
                 today_to,
                 month_from,
                 month_to,
+                warehouse_ids,
             )
             .await
     }

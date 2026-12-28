@@ -647,6 +647,54 @@ describe('结算与对账页（组件）', () => {
     expect(warning.text()).toContain('已聚合 5000 条 / 共 5001 条')
   })
 
+  it('受限/裁剪视图：paid/closing/payments 为 null 时显示 — 且不按 0 计算', async () => {
+    api.fetchCommissionSettlements.mockResolvedValue(
+      paged([
+        settlement({
+          status: 'confirmed',
+          paid_cent: null,
+          closing_unpaid_cent: null,
+          payments: null,
+        }),
+      ]),
+    )
+    api.fetchCommissionSettlementDetail.mockResolvedValue(
+      settlement({
+        status: 'confirmed',
+        paid_cent: null,
+        closing_unpaid_cent: null,
+        payments: null,
+        items: [
+          {
+            kind: 'accrual',
+            amount_cent: 100_000,
+            source_type: 'order_item',
+            source_id: 11,
+            note: '',
+            order_item_id: 11,
+            task_id: null,
+            qty_received_base: null,
+          },
+        ],
+      }),
+    )
+    const wrapper = await mountView()
+
+    expect(wrapper.text()).toContain('—')
+    // 打开付款弹窗：待付为 null 时金额留空（不按 0 预填）。
+    await wrapper.find('[data-test="pay-settlement"]').trigger('click')
+    await flushPromises()
+    const amountInput = wrapper.find('[data-test="pay-amount"]')
+    expect((amountInput.element as HTMLInputElement).value).toBe('')
+    expect(wrapper.find('[data-test="pay-closing-hint"]').exists()).toBe(false)
+
+    await wrapper.find('[data-test="open-detail"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-test="settlement-payments"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="settlement-payments-hidden"]').exists()).toBe(true)
+    expect(wrapper.find('[data-test="settlement-payments-hidden"]').text()).toBe('—')
+  })
+
   it('金额/数量列全部右对齐且带 .num（含抽屉内展示表）', async () => {
     api.fetchCommissionSettlements.mockResolvedValue(paged([settlement()]))
     api.fetchCommissionSettlementDetail.mockResolvedValue(

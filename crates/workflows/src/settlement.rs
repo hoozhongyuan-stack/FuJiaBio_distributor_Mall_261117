@@ -368,6 +368,7 @@ impl SettlementWorkflow {
             signed_from.ok_or_else(|| AppError::Internal("期间换算失败".to_owned()))?;
         let signed_to = signed_to.ok_or_else(|| AppError::Internal("期间换算失败".to_owned()))?;
         self.ensure_subject_scope(session, kind, request.subject_id, period_end, now)?;
+        let scope = finance_scope_of(session, now)?;
         let hash = quote_version_hash(&json!({
             "kind": kind.prefix(),
             "subject_id": request.subject_id,
@@ -440,14 +441,9 @@ impl SettlementWorkflow {
                     allowed_actions: Vec::new(),
                 });
             }
-            let settlement_no = self
-                .platform
-                .next_document_no(&mut *tx, kind.prefix(), business_date)
-                .await?
-                .as_str()
-                .to_owned();
 
             // 先取候选并算合计，再落结算单，最后逐条落明细（候选只取一次，避免口径漂移）。
+            // 写前范围 fail-closed：受限仓库/归属无任何候选行时按不存在拒绝（404），不取号、不落单、不占订单行。
             let (accrual_cent, reversal_cent, pending) = match kind {
                 Kind::Commission => {
                     let accruals = self
@@ -457,12 +453,21 @@ impl SettlementWorkflow {
                             request.subject_id,
                             signed_from,
                             signed_to,
+                            scope.warehouse_ids.as_deref(),
                         )
                         .await?;
                     let reversals = self
                         .settlements
-                        .pending_commission_reversals(&mut *tx, request.subject_id)
+                        .pending_commission_reversals(
+                            &mut *tx,
+                            request.subject_id,
+                            scope.warehouse_ids.as_deref(),
+                        )
                         .await?;
+                    if scope.warehouse_ids.is_some() && accruals.is_empty() && reversals.is_empty()
+                    {
+                        return Err(AppError::NotFound);
+                    }
                     let accrual_sum: i64 = accruals.iter().map(|(_, net, _)| (*net).max(0)).sum();
                     let reversal_sum: i64 = reversals.iter().map(|(_, _, cent, _)| *cent).sum();
                     (
@@ -482,8 +487,15 @@ impl SettlementWorkflow {
                             request.subject_id,
                             signed_from,
                             signed_to,
+                            scope.warehouse_ids.as_deref(),
+                            scope.owner_salesperson,
                         )
                         .await?;
+                    if (scope.warehouse_ids.is_some() || scope.owner_salesperson.is_some())
+                        && accruals.is_empty()
+                    {
+                        return Err(AppError::NotFound);
+                    }
                     let accrual_sum: i64 = accruals.iter().map(|(_, cent, _)| *cent).sum();
                     (accrual_sum, 0, PendingItems::DeliveryFee(accruals))
                 }
@@ -494,6 +506,12 @@ impl SettlementWorkflow {
                     "期间内没有可结算明细",
                 )]));
             }
+            let settlement_no = self
+                .platform
+                .next_document_no(&mut *tx, kind.prefix(), business_date)
+                .await?
+                .as_str()
+                .to_owned();
             let settlement_id = match kind {
                 Kind::Commission => {
                     self.settlements
@@ -605,7 +623,11 @@ impl SettlementWorkflow {
                 Kind::Commission => {
                     let record = self
                         .settlements
-                        .find_commission_by_no(&mut *tx, &settlement_no)
+                        .find_commission_by_no_scoped(
+                            &mut *tx,
+                            &settlement_no,
+                            scope.warehouse_ids.as_deref(),
+                        )
                         .await?
                         .ok_or_else(|| AppError::Internal("结算单落库后读不到".to_owned()))?;
                     commission_settlement_json(&record)
@@ -613,7 +635,12 @@ impl SettlementWorkflow {
                 Kind::DeliveryFee => {
                     let record = self
                         .settlements
-                        .find_delivery_fee_by_no(&mut *tx, &settlement_no)
+                        .find_delivery_fee_by_no_scoped(
+                            &mut *tx,
+                            &settlement_no,
+                            scope.warehouse_ids.as_deref(),
+                            scope.owner_salesperson,
+                        )
                         .await?
                         .ok_or_else(|| AppError::Internal("结算单落库后读不到".to_owned()))?;
                     delivery_fee_settlement_json(&record)
@@ -761,8 +788,10 @@ impl SettlementWorkflow {
         let now = self.clock.now();
         // 四维仓库范围裁剪（安全存量 P0）：详情与列表同口径按允许仓库过滤明细并重算金额合计；
         // 与允许仓库无交集返回 404（不泄露跨仓结算单存在性），空仓库集合同样无交集 → 404。
+        // 配送费归属维度统一取客户当前归属 `customers.salesperson_id`（与列表 EXISTS/明细过滤同谓词）。
         let scope = finance_scope_of(session, now)?;
         let warehouse_ids = scope.warehouse_ids;
+        let owner_salesperson = scope.owner_salesperson;
         let mut tx = self.uow.begin().await?;
         let result = async {
             match kind {
@@ -792,6 +821,7 @@ impl SettlementWorkflow {
                             &mut *tx,
                             settlement_no,
                             warehouse_ids.as_deref(),
+                            owner_salesperson,
                         )
                         .await?
                         .ok_or(AppError::NotFound)?;
@@ -838,6 +868,11 @@ impl SettlementWorkflow {
         ensure_finance_permission(session, kind.permission())?;
         validate_idempotency_key(&request.idempotency_key)?;
         let now = self.clock.now();
+        let scope = finance_scope_of(session, now)?;
+        // 空仓库范围 fail-closed：与详情同源按 404 拒绝，不写状态。
+        if scope.empty_warehouses {
+            return Err(AppError::NotFound);
+        }
         let hash = quote_version_hash(&json!({
             "settlement_no": request.settlement_no,
             "action": "confirm",
@@ -892,6 +927,40 @@ impl SettlementWorkflow {
                     )
                 }
             };
+            // B1：写前与详情同源判定仓库/归属交集；无交集按不存在 404 拒绝（不改状态）。
+            match kind {
+                Kind::Commission => {
+                    if scope.warehouse_ids.is_some()
+                        && self
+                            .settlements
+                            .find_commission_by_no_scoped(
+                                &mut *tx,
+                                &request.settlement_no,
+                                scope.warehouse_ids.as_deref(),
+                            )
+                            .await?
+                            .is_none()
+                    {
+                        return Err(AppError::NotFound);
+                    }
+                }
+                Kind::DeliveryFee => {
+                    if (scope.warehouse_ids.is_some() || scope.owner_salesperson.is_some())
+                        && self
+                            .settlements
+                            .find_delivery_fee_by_no_scoped(
+                                &mut *tx,
+                                &request.settlement_no,
+                                scope.warehouse_ids.as_deref(),
+                                scope.owner_salesperson,
+                            )
+                            .await?
+                            .is_none()
+                    {
+                        return Err(AppError::NotFound);
+                    }
+                }
+            }
             self.ensure_subject_scope(session, kind, subject_id, period_end, now)?;
             if status != "draft" {
                 let allowed_actions = settlement_allowed_actions(&status);
@@ -932,7 +1001,11 @@ impl SettlementWorkflow {
                 Kind::Commission => {
                     let record = self
                         .settlements
-                        .find_commission_by_no(&mut *tx, &request.settlement_no)
+                        .find_commission_by_no_scoped(
+                            &mut *tx,
+                            &request.settlement_no,
+                            scope.warehouse_ids.as_deref(),
+                        )
                         .await?
                         .ok_or(AppError::NotFound)?;
                     commission_settlement_json(&record)
@@ -940,7 +1013,12 @@ impl SettlementWorkflow {
                 Kind::DeliveryFee => {
                     let record = self
                         .settlements
-                        .find_delivery_fee_by_no(&mut *tx, &request.settlement_no)
+                        .find_delivery_fee_by_no_scoped(
+                            &mut *tx,
+                            &request.settlement_no,
+                            scope.warehouse_ids.as_deref(),
+                            scope.owner_salesperson,
+                        )
                         .await?
                         .ok_or(AppError::NotFound)?;
                     delivery_fee_settlement_json(&record)
@@ -1058,6 +1136,10 @@ impl SettlementWorkflow {
         ensure_finance_permission(session, kind.permission())?;
         validate_idempotency_key(&request.idempotency_key)?;
         let now = self.clock.now();
+        let scope = finance_scope_of(session, now)?;
+        if scope.empty_warehouses {
+            return Err(AppError::NotFound);
+        }
         let hash = quote_version_hash(&json!({
             "settlement_no": request.settlement_no,
             "action": "void",
@@ -1120,6 +1202,40 @@ impl SettlementWorkflow {
                     }
                 }
             };
+            // B1：写前与详情同源判定仓库/归属交集；无交集按不存在 404 拒绝（不删除/不改状态）。
+            match kind {
+                Kind::Commission => {
+                    if scope.warehouse_ids.is_some()
+                        && self
+                            .settlements
+                            .find_commission_by_no_scoped(
+                                &mut *tx,
+                                &request.settlement_no,
+                                scope.warehouse_ids.as_deref(),
+                            )
+                            .await?
+                            .is_none()
+                    {
+                        return Err(AppError::NotFound);
+                    }
+                }
+                Kind::DeliveryFee => {
+                    if (scope.warehouse_ids.is_some() || scope.owner_salesperson.is_some())
+                        && self
+                            .settlements
+                            .find_delivery_fee_by_no_scoped(
+                                &mut *tx,
+                                &request.settlement_no,
+                                scope.warehouse_ids.as_deref(),
+                                scope.owner_salesperson,
+                            )
+                            .await?
+                            .is_none()
+                    {
+                        return Err(AppError::NotFound);
+                    }
+                }
+            }
             self.ensure_subject_scope(session, kind, target.subject_id, target.period_end, now)?;
             if target.status != "draft" {
                 let allowed_actions = settlement_allowed_actions(&target.status);
@@ -1361,8 +1477,8 @@ impl SettlementWorkflow {
                             record.accrual_cent,
                             record.reversal_cent,
                             record.adjustment_cent,
-                            record.paid_cent,
-                            record.closing_unpaid_cent,
+                            csv_optional_cent(record.paid_cent),
+                            csv_optional_cent(record.closing_unpaid_cent),
                         ));
                         rows += 1;
                     }
@@ -1384,8 +1500,8 @@ impl SettlementWorkflow {
                             record.accrual_cent,
                             record.reversal_cent,
                             record.adjustment_cent,
-                            record.paid_cent,
-                            record.closing_unpaid_cent,
+                            csv_optional_cent(record.paid_cent),
+                            csv_optional_cent(record.closing_unpaid_cent),
                         ));
                         rows += 1;
                     }
@@ -1516,7 +1632,8 @@ pub(crate) fn ensure_settlement_subject_scope(
     ensure_finance_permission(session, kind.permission())?;
     let scope = finance_scope_of(session, now)?;
     if scope.empty_warehouses {
-        return Err(AppError::Forbidden);
+        // B1：空仓库范围 fail-closed，与详情同口径按不存在拒绝（404）。
+        return Err(AppError::NotFound);
     }
     if let Some(owner) = scope.owner_salesperson {
         if kind == Kind::Commission && owner != subject_id {
@@ -1532,6 +1649,11 @@ pub(crate) fn ensure_settlement_subject_scope(
         }
     }
     Ok(())
+}
+
+/// 受限/裁剪视图的 `paid_cent`/`closing_unpaid_cent` 为 `None`，CSV 对应列留空（与列表 null 同义）。
+fn csv_optional_cent(value: Option<i64>) -> String {
+    value.map_or_else(String::new, |cent| cent.to_string())
 }
 
 /// 结算状态闭集校验（列表与导出同口径，非法值 422）。

@@ -36,7 +36,7 @@ use serde_json::json;
 use tracing::warn;
 
 use crate::collection::{
-    COLLECTION_CONFIRM_SCOPE, collection_json, ensure_finance_scope_with_order,
+    COLLECTION_CONFIRM_SCOPE, collection_json, ensure_finance_scope_with_order, finance_scope_of,
 };
 
 /// 资金用例需要的门面集合（避免逐个传参）。
@@ -1488,6 +1488,11 @@ pub(crate) async fn pay_settlement(
     now: DateTime<Utc>,
     request_id: Option<&str>,
 ) -> Result<(bool, serde_json::Value), AppError> {
+    // B1：空仓库范围 fail-closed，在开资金事务/写库前直接 404 拒绝。
+    let scope = finance_scope_of(session, now)?;
+    if scope.empty_warehouses {
+        return Err(AppError::NotFound);
+    }
     let mut tx = uow.begin_funds().await?;
     let result = async {
         let hash = quote_version_hash(&json!({
@@ -1578,6 +1583,40 @@ pub(crate) async fn pay_settlement(
                 )
             }
         };
+        // B1：写前与详情同源判定仓库/归属交集；无交集按不存在 404 拒绝（不改状态/不写资金）。
+        match kind {
+            crate::settlement::Kind::Commission => {
+                if scope.warehouse_ids.is_some()
+                    && deps
+                        .settlements
+                        .find_commission_by_no_scoped(
+                            tx.handle(),
+                            settlement_no,
+                            scope.warehouse_ids.as_deref(),
+                        )
+                        .await?
+                        .is_none()
+                {
+                    return Err(AppError::NotFound);
+                }
+            }
+            crate::settlement::Kind::DeliveryFee => {
+                if (scope.warehouse_ids.is_some() || scope.owner_salesperson.is_some())
+                    && deps
+                        .settlements
+                        .find_delivery_fee_by_no_scoped(
+                            tx.handle(),
+                            settlement_no,
+                            scope.warehouse_ids.as_deref(),
+                            scope.owner_salesperson,
+                        )
+                        .await?
+                        .is_none()
+                {
+                    return Err(AppError::NotFound);
+                }
+            }
+        }
         crate::settlement::ensure_settlement_subject_scope(
             session,
             deps.shop_tz,
@@ -1586,6 +1625,7 @@ pub(crate) async fn pay_settlement(
             period_end,
             now,
         )?;
+        let closing = closing.ok_or_else(|| AppError::Internal("结算单待付金额缺失".to_owned()))?;
         if status != "confirmed" {
             // 已付款/未确认都不允许再登记付款：重复付款不生成第二笔（U155）。
             let allowed_actions = settlement_allowed_actions(&status);
@@ -1728,7 +1768,11 @@ pub(crate) async fn pay_settlement(
             crate::settlement::Kind::Commission => {
                 let record = deps
                     .settlements
-                    .find_commission_by_no(tx.handle(), settlement_no)
+                    .find_commission_by_no_scoped(
+                        tx.handle(),
+                        settlement_no,
+                        scope.warehouse_ids.as_deref(),
+                    )
                     .await?
                     .ok_or(AppError::NotFound)?;
                 commission_settlement_json(&record)
@@ -1736,7 +1780,12 @@ pub(crate) async fn pay_settlement(
             crate::settlement::Kind::DeliveryFee => {
                 let record = deps
                     .settlements
-                    .find_delivery_fee_by_no(tx.handle(), settlement_no)
+                    .find_delivery_fee_by_no_scoped(
+                        tx.handle(),
+                        settlement_no,
+                        scope.warehouse_ids.as_deref(),
+                        scope.owner_salesperson,
+                    )
                     .await?
                     .ok_or(AppError::NotFound)?;
                 delivery_fee_settlement_json(&record)

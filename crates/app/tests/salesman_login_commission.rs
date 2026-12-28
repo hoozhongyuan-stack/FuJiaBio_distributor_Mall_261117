@@ -164,6 +164,17 @@ async fn seed_group_with_limit(
     permissions: &[&str],
     months_limit: Option<i32>,
 ) -> i64 {
+    seed_group_with_warehouses(pool, tag, label, &[warehouse_id], permissions, months_limit).await
+}
+
+async fn seed_group_with_warehouses(
+    pool: &PgPool,
+    tag: &str,
+    label: &str,
+    warehouse_ids: &[i64],
+    permissions: &[&str],
+    months_limit: Option<i32>,
+) -> i64 {
     sqlx::query_scalar(
         "INSERT INTO permission_groups
            (name, warehouse_ids, all_warehouses, salesperson_scope, customer_scope,
@@ -172,7 +183,7 @@ async fn seed_group_with_limit(
          RETURNING id",
     )
     .bind(format!("SL-{tag}-{label}"))
-    .bind(vec![warehouse_id])
+    .bind(warehouse_ids.to_vec())
     .bind(months_limit)
     .bind(
         permissions
@@ -1587,10 +1598,10 @@ async fn salesman_commission_self_only_reversal_month_boundary_and_empty() {
     assert!(!request_id.trim().is_empty(), "request_id 不得为空");
 }
 
-/// `months_limit` 不作为「我的提成」硬限制：业务员本人仍可查看本人历史月份。
+/// B4（LEO 已定）：`months_limit` 约束「我的提成」——超出时间窗的历史月份被裁剪为空，窗口内仍可见。
 #[tokio::test]
 #[ignore]
-async fn salesman_commission_months_limit_is_not_hard_limit() {
+async fn salesman_commission_months_limit_trims_history() {
     let tag = format!("sll{}", run_suffix());
     let fx = fixture(&tag).await;
     let sales = seed_identity(
@@ -1623,7 +1634,7 @@ async fn salesman_commission_months_limit_is_not_hard_limit() {
     .await;
     let customer_id =
         seed_customer(&fx.pool, &tag, "old", &customer, Some(sales.identity_id)).await;
-    let order = fx
+    let old_order = fx
         .seed_order(
             customer_id,
             customer.user_id,
@@ -1634,6 +1645,17 @@ async fn salesman_commission_months_limit_is_not_hard_limit() {
             Some(utc("2025-01-15T06:00:00Z")),
         )
         .await;
+    let recent_order = fx
+        .seed_order(
+            customer_id,
+            customer.user_id,
+            sales.identity_id,
+            "recent",
+            80,
+            "completed",
+            Some(Utc::now()),
+        )
+        .await;
     let (status, body) = post_anon(
         &fx.router,
         "/api/v1/auth/mini/login",
@@ -1642,6 +1664,8 @@ async fn salesman_commission_months_limit_is_not_hard_limit() {
     .await;
     assert_eq!(status, StatusCode::OK, "业务员登录失败：{body}");
     let token = body["token"].as_str().expect("token").to_owned();
+
+    // 超月数：历史月份被裁剪为空（不泄露历史提成）。
     let (status, body) = get(
         &fx.router,
         "/api/v1/salesman/commission?month=2025-01",
@@ -1649,9 +1673,234 @@ async fn salesman_commission_months_limit_is_not_hard_limit() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "历史月查询失败：{body}");
-    assert_eq!(body["total_cent"], 120);
+    assert_eq!(body["total_cent"], 0, "超月数应被裁剪：{body}");
+    assert_eq!(body["items"], json!([]));
+    assert_eq!(body["reversals"], json!([]));
+
+    // 窗口内：本月仍可见。
+    let today = ShopTimeZone::default_cn().business_date(Utc::now());
+    let month = format!("{:04}-{:02}", today.year(), today.month());
+    let (status, body) = get(
+        &fx.router,
+        &format!("/api/v1/salesman/commission?month={month}"),
+        &token,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "本月查询失败：{body}");
+    assert_eq!(body["total_cent"], 80, "窗口内提成应可见：{body}");
     assert_eq!(body["items"].as_array().expect("items").len(), 1);
-    assert_eq!(body["items"][0]["order_no"], order.order_no.as_str());
+    assert_eq!(body["items"][0]["order_no"], recent_order.order_no.as_str());
+    assert!(
+        !body.to_string().contains(&old_order.order_no),
+        "超月数历史订单不得出现：{body}"
+    );
+}
+
+/// B4（LEO 已定）：`/salesman/commission` 与 `/salesman/performance` 按仓库范围与月份上限裁剪；
+/// 空仓库范围 fail-closed 403。
+#[tokio::test]
+#[ignore]
+async fn b4_salesman_commission_and_performance_trim_by_warehouse_and_fail_closed_on_empty() {
+    let tag = format!("slw{}", run_suffix());
+    let fx = fixture(&tag).await;
+    let other_warehouse_id: i64 = sqlx::query_scalar(
+        "INSERT INTO warehouses (code, name, is_default) VALUES ($1, 'SL 他仓', false) RETURNING id",
+    )
+    .bind(format!("SLWH{tag}B"))
+    .fetch_one(&fx.pool)
+    .await
+    .expect("种他仓");
+
+    let sales = seed_identity(
+        &fx.pool,
+        &tag,
+        "sales",
+        &unique_mobile("134"),
+        "salesperson",
+        "active",
+    )
+    .await;
+    let group_id = seed_group_with_warehouses(
+        &fx.pool,
+        &tag,
+        "sales",
+        &[fx.warehouse_id],
+        &["order.view", "sales.edit"],
+        Some(1),
+    )
+    .await;
+    bind_staff_credentials(&fx.pool, sales.identity_id, &tag, "sales", group_id).await;
+
+    let customer = seed_identity(
+        &fx.pool,
+        &tag,
+        "customer",
+        &unique_mobile("134"),
+        "customer",
+        "active",
+    )
+    .await;
+    let customer_id = seed_customer(
+        &fx.pool,
+        &tag,
+        "allowed",
+        &customer,
+        Some(sales.identity_id),
+    )
+    .await;
+    let customer_cross = seed_identity(
+        &fx.pool,
+        &tag,
+        "customercross",
+        &unique_mobile("134"),
+        "customer",
+        "active",
+    )
+    .await;
+    let customer_cross_id = seed_customer(
+        &fx.pool,
+        &tag,
+        "cross",
+        &customer_cross,
+        Some(sales.identity_id),
+    )
+    .await;
+
+    let recent = Utc::now();
+    let allowed_order = fx
+        .seed_order(
+            customer_id,
+            customer.user_id,
+            sales.identity_id,
+            "allow",
+            300,
+            "completed",
+            Some(recent),
+        )
+        .await;
+    let cross_order = fx
+        .seed_order(
+            customer_id,
+            customer.user_id,
+            sales.identity_id,
+            "cross",
+            500,
+            "completed",
+            Some(recent),
+        )
+        .await;
+    let cross_only_order = fx
+        .seed_order(
+            customer_cross_id,
+            customer_cross.user_id,
+            sales.identity_id,
+            "cross2",
+            700,
+            "completed",
+            Some(recent),
+        )
+        .await;
+    for order_id in [cross_order.order_id, cross_only_order.order_id] {
+        sqlx::query("UPDATE orders SET warehouse_id = $1 WHERE id = $2")
+            .bind(other_warehouse_id)
+            .bind(order_id)
+            .execute(&fx.pool)
+            .await
+            .expect("改订单仓");
+        sqlx::query("UPDATE delivery_tasks SET warehouse_id = $1 WHERE order_id = $2")
+            .bind(other_warehouse_id)
+            .bind(order_id)
+            .execute(&fx.pool)
+            .await
+            .expect("改配送任务仓");
+    }
+
+    let (status, body) = post_anon(
+        &fx.router,
+        "/api/v1/auth/mini/login",
+        json!({"phone": sales.phone}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "业务员登录失败：{body}");
+    let token = body["token"].as_str().expect("token").to_owned();
+    let today = ShopTimeZone::default_cn().business_date(Utc::now());
+    let month = format!("{:04}-{:02}", today.year(), today.month());
+
+    // 提成：只保留允许仓库订单，他仓订单被裁剪。
+    let (status, body) = get(
+        &fx.router,
+        &format!("/api/v1/salesman/commission?month={month}"),
+        &token,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "提成查询失败：{body}");
+    assert_eq!(body["total_cent"], 300, "只应包含允许仓库提成：{body}");
+    let items = body["items"].as_array().expect("items");
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0]["order_no"], allowed_order.order_no.as_str());
+    assert!(
+        !body.to_string().contains(&cross_order.order_no)
+            && !body.to_string().contains(&cross_only_order.order_no),
+        "他仓订单不得出现：{body}"
+    );
+
+    // 业绩：订单仅统计允许仓库；新增客户需存在允许仓库订单（仅他仓客户不计入）。
+    let (status, body) = get(&fx.router, "/api/v1/salesman/performance", &token).await;
+    assert_eq!(status, StatusCode::OK, "业绩查询失败：{body}");
+    assert_eq!(
+        body["today_sales_cent"], 10000,
+        "只统计允许仓库订单：{body}"
+    );
+    assert_eq!(body["today_order_count"], 1);
+    assert_eq!(body["month_sales_cent"], 10000);
+    assert_eq!(body["month_order_count"], 1);
+    assert_eq!(body["today_new_customer_count"], 1);
+    assert_eq!(body["month_new_customer_count"], 1);
+
+    // 空仓库范围 fail-closed：两个端点均 403。
+    let empty_sales = seed_identity(
+        &fx.pool,
+        &tag,
+        "empty",
+        &unique_mobile("134"),
+        "salesperson",
+        "active",
+    )
+    .await;
+    let empty_group = seed_group_with_warehouses(
+        &fx.pool,
+        &tag,
+        "empty",
+        &[],
+        &["order.view", "sales.edit"],
+        Some(1),
+    )
+    .await;
+    bind_staff_credentials(
+        &fx.pool,
+        empty_sales.identity_id,
+        &tag,
+        "empty",
+        empty_group,
+    )
+    .await;
+    let (status, body) = post_anon(
+        &fx.router,
+        "/api/v1/auth/mini/login",
+        json!({"phone": empty_sales.phone}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "空仓业务员登录失败：{body}");
+    let empty_token = body["token"].as_str().expect("token").to_owned();
+    let (status, body) = get(
+        &fx.router,
+        &format!("/api/v1/salesman/commission?month={month}"),
+        &empty_token,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "空仓提成必须 403：{body}");
+    let (status, body) = get(&fx.router, "/api/v1/salesman/performance", &empty_token).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "空仓业绩必须 403：{body}");
 }
 
 /// B-02：业务员业绩汇总（仅本人、聚合口径与来源行一致、权限 403 + access.denied）。

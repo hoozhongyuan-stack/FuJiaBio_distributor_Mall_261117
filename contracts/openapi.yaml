@@ -4434,7 +4434,9 @@ paths:
         无成功退款时再退回售后关闭/收货/审核/创建时间）归入其生效月，与结算单「冲减计入
         后续结算期」一致，历史签收月不因后续退货变化。`total_cent = accrual_cent - reversal_cent`；金额单位均为分
         （`*_cent`），无数据返回 `items=[]`、`reversals=[]` 且合计 0。
-        `months_limit` 不作为本接口硬限制（业务员仅可读本人历史月份提成）。
+        B4（LEO 已定）：按权限组 `warehouse_ids` 与 `months_limit` 裁剪——计提/冲减仅保留允许仓库订单且
+        时间不早于 `now - months_limit`；仓库范围为空（`all_warehouses=false` 且 `warehouse_ids=[]`）
+        fail-closed 返回 403。
       parameters:
         - name: month
           in: query
@@ -4515,7 +4517,7 @@ paths:
                           type: boolean
                           description: 原计提是否已进入 confirmed/paid 结算单（非冲减捕获状态）
         '403':
-          description: 非业务员身份或缺少 `sales.edit`（`FORBIDDEN`，写 `access.denied`）或业务员身份已停用（`IDENTITY_DISABLED`）
+          description: 非业务员身份或缺少 `sales.edit`（`FORBIDDEN`，写 `access.denied`）、业务员身份已停用（`IDENTITY_DISABLED`），或仓库范围为空 fail-closed（`FORBIDDEN`）
           content:
             application/json:
               schema:
@@ -4534,6 +4536,9 @@ paths:
         销售额 = Σ `orders.payable_cent`；今日/本月按店铺时区（`SHOP_TZ_OFFSET_MINUTES`）自然日/自然月；
         新增客户 = `customers.salesperson_id=本人` 且 `customers.created_at` 落在区间的客户数；
         金额单位分（`*_cent`），无数据返回 0。
+        B4（LEO 已定）：按权限组 `warehouse_ids` 与 `months_limit` 裁剪——订单仅统计允许仓库，
+        新增客户需存在允许仓库订单，且时间窗不早于 `now - months_limit`；
+        仓库范围为空（`all_warehouses=false` 且 `warehouse_ids=[]`）fail-closed 返回 403。
       responses:
         '200':
           description: OK
@@ -4544,7 +4549,7 @@ paths:
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
-          description: 非业务员身份或缺少 `sales.edit`（`FORBIDDEN`，写 `access.denied`）
+          description: 非业务员身份或缺少 `sales.edit`（`FORBIDDEN`，写 `access.denied`），或仓库范围为空 fail-closed（`FORBIDDEN`）
           content:
             application/json:
               schema:
@@ -8397,8 +8402,9 @@ paths:
       description: |
         四维数据范围（仓库 / 客户归属 / 近 N 月）：仓库范围受限时仅返回与允许仓库有交集的结算单，
         且每张结算单 `items` 只保留允许仓库的明细行，`accrual_cent`/`reversal_cent`/`adjustment_cent`
-        与 `closing_unpaid_cent` 按裁剪后明细重算；`paid_cent` 与 `payments` 为结算单级付款，不按仓库拆分。
-        空仓库集合 fail-closed 返回空页。
+        按裁剪后明细重算，`status` 保留；受限/裁剪视图 `paid_cent`/`closing_unpaid_cent`/`payments`
+        恒为 null（彻底断开已付反推通道），全范围视图保持原口径。空仓库集合 fail-closed 返回空页。
+        仓库范围同时约束详情与 create/confirm/pay/void 写接口（空范围或无交集 404，裁剪口径全接口一致）。
       parameters:
         - name: subject_id
           in: query
@@ -8429,6 +8435,11 @@ paths:
     post:
       tags: [finance, admin]
       summary: 生成提成结算单（M4，commission.settle；同期重复生成 409 SETTLEMENT_PERIOD_OVERLAP）
+      description: |
+        写前范围 fail-closed：仓库范围受限时，待结算计提/冲减只纳入允许仓库的订单行；
+        空仓库范围或期间内允许仓库无待结算明细返回 404（不取号、不落结算单、不占订单行）。
+        写后响应按请求方范围走 scoped 查询：受限视图只返回允许仓库明细、金额按裁剪后重算，
+        `paid_cent`/`closing_unpaid_cent`/`payments` 为 null。
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
@@ -8465,8 +8476,8 @@ paths:
       description: |
         四维数据范围（仓库 / 客户归属 / 近 N 月）：与允许仓库无交集（含空仓库集合）返回 404，
         不泄露跨仓结算单存在性；有交集时 `items` 只保留允许仓库的明细行，
-        `accrual_cent`/`reversal_cent`/`adjustment_cent` 与 `closing_unpaid_cent` 按裁剪后明细重算；
-        `paid_cent` 与 `payments` 为结算单级付款，不按仓库拆分。
+        `accrual_cent`/`reversal_cent`/`adjustment_cent` 按裁剪后明细重算，`status` 保留；
+        受限/裁剪视图 `paid_cent`/`closing_unpaid_cent`/`payments` 恒为 null，全范围视图保持原口径。
       parameters:
         - name: settlement_no
           in: path
@@ -8486,6 +8497,9 @@ paths:
     post:
       tags: [finance, admin]
       summary: 确认提成结算（M4，commission.settle）
+      description: |
+        写前与详情同源判定仓库交集：空仓库范围或无交集返回 404，不改状态；
+        响应按请求方范围裁剪（受限视图 items 只保留允许仓库行、合计重算、paid/closing/payments 为 null）。
       parameters:
         - name: settlement_no
           in: path
@@ -8508,6 +8522,9 @@ paths:
     post:
       tags: [finance, admin]
       summary: 登记提成结算付款（M4，commission.settle；缺省按待付全额结清，重复付款 409；负向/零待付只允许 0 元结清）
+      description: |
+        资金事务写前与详情同源判定仓库交集：空仓库范围或无交集返回 404，不写状态、不写付款记录、不写资金台账；
+        响应按请求方范围裁剪（受限视图 paid/closing/payments 为 null，仍附本次 payment 结果）。
       parameters:
         - name: settlement_no
           in: path
@@ -8551,6 +8568,8 @@ paths:
     post:
       tags: [finance, admin]
       summary: 作废提成结算草稿（M4，commission.settle；仅 draft 可作废，confirmed/paid 409）
+      description: |
+        写前与详情同源判定仓库交集：空仓库范围或无交集返回 404，不删除结算单、不改状态。
       parameters:
         - name: settlement_no
           in: path
@@ -8626,10 +8645,12 @@ paths:
       tags: [finance, admin]
       summary: 配送费结算列表（M4，delivery_fee.settle）
       description: |
-        四维数据范围（仓库 / 客户归属 / 近 N 月）：仓库范围受限时仅返回与允许仓库有交集的结算单，
-        且每张结算单 `items` 只保留允许仓库的明细行，`accrual_cent`/`reversal_cent`/`adjustment_cent`
-        与 `closing_unpaid_cent` 按裁剪后明细重算；`paid_cent` 与 `payments` 为结算单级付款，不按仓库拆分。
-        空仓库集合 fail-closed 返回空页。
+        四维数据范围（仓库 / 客户归属 / 近 N 月）：配送费归属维度统一取客户当前归属
+        `customers.salesperson_id`（经明细→配送任务→订单→客户），与仓库范围在同一谓词取交集；
+        仅返回与允许范围有交集的结算单，且 `items` 只保留同时命中仓库与客户当前归属的明细行，
+        `accrual_cent`/`reversal_cent`/`adjustment_cent` 按裁剪后明细重算，`status` 保留；
+        受限/裁剪视图 `paid_cent`/`closing_unpaid_cent`/`payments` 恒为 null，全范围视图保持原口径。
+        空仓库集合 fail-closed 返回空页；范围同时约束详情与 create/confirm/pay/void 写接口（空范围或无交集 404）。
       parameters:
         - name: subject_id
           in: query
@@ -8660,6 +8681,10 @@ paths:
     post:
       tags: [finance, admin]
       summary: 生成配送费结算单（M4，delivery_fee.settle；同期重复生成 409 SETTLEMENT_PERIOD_OVERLAP）
+      description: |
+        写前范围 fail-closed：待结算配送费明细只纳入允许仓库且客户当前归属命中的任务；
+        空仓库范围或无交集返回 404（不取号、不落结算单）。写后响应按请求方范围走 scoped 查询，
+        受限/裁剪视图 items 只保留命中行、合计重算、paid/closing/payments 为 null。
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
@@ -8694,10 +8719,12 @@ paths:
       tags: [finance, admin]
       summary: 配送费结算详情（M4，delivery_fee.settle）
       description: |
-        四维数据范围（仓库 / 客户归属 / 近 N 月）：与允许仓库无交集（含空仓库集合）返回 404，
-        不泄露跨仓结算单存在性；有交集时 `items` 只保留允许仓库的明细行，
-        `accrual_cent`/`reversal_cent`/`adjustment_cent` 与 `closing_unpaid_cent` 按裁剪后明细重算；
-        `paid_cent` 与 `payments` 为结算单级付款，不按仓库拆分。
+        四维数据范围（仓库 / 客户归属 / 近 N 月）：配送费归属维度统一取客户当前归属
+        `customers.salesperson_id`，与仓库范围在同一谓词取交集；与允许范围无交集（含空仓库集合或
+        归属维度无交集）返回 404，不泄露跨仓结算单存在性；有交集时 `items` 只保留同时命中仓库与
+        客户当前归属的明细行，`accrual_cent`/`reversal_cent`/`adjustment_cent` 按裁剪后明细重算，
+        `status` 保留；受限/裁剪视图 `paid_cent`/`closing_unpaid_cent`/`payments` 恒为 null，
+        全范围视图保持原口径。
       parameters:
         - name: settlement_no
           in: path
@@ -8717,6 +8744,9 @@ paths:
     post:
       tags: [finance, admin]
       summary: 确认配送费结算（M4，delivery_fee.settle）
+      description: |
+        写前与详情同源判定仓库/客户当前归属交集：空范围或无交集返回 404，不改状态；
+        响应按请求方范围裁剪（受限视图 items 只保留命中行、合计重算、paid/closing/payments 为 null）。
       parameters:
         - name: settlement_no
           in: path
@@ -8739,6 +8769,9 @@ paths:
     post:
       tags: [finance, admin]
       summary: 登记配送费结算付款（M4，delivery_fee.settle；缺省按待付全额结清，重复付款 409；负向/零待付只允许 0 元结清）
+      description: |
+        资金事务写前与详情同源判定仓库/客户当前归属交集：空范围或无交集返回 404，不写状态、不写付款记录、
+        不写资金台账；响应按请求方范围裁剪（受限视图 paid/closing/payments 为 null，仍附本次 payment 结果）。
       parameters:
         - name: settlement_no
           in: path
@@ -8782,6 +8815,8 @@ paths:
     post:
       tags: [finance, admin]
       summary: 作废配送费结算草稿（M4，delivery_fee.settle；仅 draft 可作废，confirmed/paid 409）
+      description: |
+        写前与详情同源判定仓库/客户当前归属交集：空范围或无交集返回 404，不删除结算单、不改状态。
       parameters:
         - name: settlement_no
           in: path
@@ -10681,8 +10716,9 @@ paths:
       description: |
         按 page/page_size 显式分页导出（缺省 page_size=1000，上限 1000，超限 422），
         不做静默截断；内容受四维数据范围约束（空仓库集合 403），导出写审计。
-        与列表同源按仓库范围裁剪：仓库受限时每行 `items` 仅保留允许仓库明细，
-        `accrual_cent`/`reversal_cent`/`adjustment_cent` 与 `closing_unpaid_cent` 按裁剪后明细重算。
+        与列表同源按仓库范围裁剪：仓库受限时每行 `accrual_cent`/`reversal_cent`/`adjustment_cent`
+        按裁剪后明细重算，`paid_cent`/`closing_unpaid_cent` 列留空（与列表 null 同义），
+        逐字段与列表/详情一致。
       parameters:
         - name: subject_id
           in: query
@@ -10713,8 +10749,9 @@ paths:
       description: |
         按 page/page_size 显式分页导出（缺省 page_size=1000，上限 1000，超限 422），
         不做静默截断；内容受四维数据范围约束（空仓库集合 403），导出写审计。
-        与列表同源按仓库范围裁剪：仓库受限时每行 `items` 仅保留允许仓库明细，
-        `accrual_cent`/`reversal_cent`/`adjustment_cent` 与 `closing_unpaid_cent` 按裁剪后明细重算。
+        与列表同源按仓库/客户当前归属统一谓词裁剪：每行 `accrual_cent`/`reversal_cent`/`adjustment_cent`
+        按裁剪后明细重算，`paid_cent`/`closing_unpaid_cent` 列留空（与列表 null 同义），
+        逐字段与列表/详情一致。
       parameters:
         - name: subject_id
           in: query
@@ -15236,9 +15273,11 @@ components:
     CommissionSettlement:
       type: object
       description: |
-        提成结算单。仓库范围受限时（列表/详情/导出）：`items` 仅保留允许仓库的明细行，
-        `accrual_cent`/`reversal_cent`/`adjustment_cent` 与 `closing_unpaid_cent` 按裁剪后明细重算；
-        `paid_cent` 与 `payments` 为结算单级付款，不按仓库拆分。
+        提成结算单。全范围视图（无仓库/归属裁剪）保持原口径：`paid_cent`、`closing_unpaid_cent`
+        与 `payments` 返回完整结算单级付款事实。
+        受限/裁剪视图（含列表/详情/导出及 create/confirm/pay 写后响应）：`items` 仅保留允许仓库的
+        明细行，`accrual_cent`/`reversal_cent`/`adjustment_cent` 按裁剪后明细重算，`status` 保留；
+        `paid_cent`/`closing_unpaid_cent`/`payments` 恒为 null（彻底断开已付反推通道）。
       required: [settlement_no, salesperson_id, period_start, period_end, status]
       properties:
         settlement_no: { type: string }
@@ -15249,20 +15288,27 @@ components:
         accrual_cent: { type: integer, format: int64 }
         reversal_cent: { type: integer, format: int64 }
         adjustment_cent: { type: integer, format: int64 }
-        paid_cent: { type: integer, format: int64 }
-        closing_unpaid_cent: { type: integer, format: int64 }
+        paid_cent:
+          type: [integer, 'null']
+          format: int64
+          description: 已付合计（分）；受限/裁剪视图恒为 null，全范围视图为实际已付合计
+        closing_unpaid_cent:
+          type: [integer, 'null']
+          format: int64
+          description: 待付（`accrual − reversal + adjustment − paid`）；受限/裁剪视图恒为 null，全范围视图保持恒等式
         items: { type: array, items: { type: object } }
         payments:
-          type: array
-          description: 付款记录（Σ amount_cent 与 paid_cent 恒等；method=legacy 为 0017 回填行）
+          type: [array, 'null']
+          description: 付款记录（Σ amount_cent 与 paid_cent 恒等；method=legacy 为 0017 回填行）；受限/裁剪视图恒为 null
           items: { $ref: '#/components/schemas/SettlementPayment' }
 
     DeliveryFeeSettlement:
       type: object
       description: |
-        配送费结算单。仓库范围受限时（列表/详情/导出）：`items` 仅保留允许仓库的明细行，
-        `accrual_cent`/`reversal_cent`/`adjustment_cent` 与 `closing_unpaid_cent` 按裁剪后明细重算；
-        `paid_cent` 与 `payments` 为结算单级付款，不按仓库拆分。
+        配送费结算单。全范围视图保持原口径；受限/裁剪视图（仓库范围或配送费归属维度受限，含列表/详情/
+        导出及 create/confirm/pay 写后响应）：`items` 仅保留同时命中仓库与客户当前归属的明细行，
+        `accrual_cent`/`reversal_cent`/`adjustment_cent` 按裁剪后明细重算，`status` 保留；
+        `paid_cent`/`closing_unpaid_cent`/`payments` 恒为 null（彻底断开已付反推通道）。
       required: [settlement_no, courier_id, period_start, period_end, status]
       properties:
         settlement_no: { type: string }
@@ -15273,12 +15319,18 @@ components:
         accrual_cent: { type: integer, format: int64 }
         reversal_cent: { type: integer, format: int64 }
         adjustment_cent: { type: integer, format: int64 }
-        paid_cent: { type: integer, format: int64 }
-        closing_unpaid_cent: { type: integer, format: int64 }
+        paid_cent:
+          type: [integer, 'null']
+          format: int64
+          description: 已付合计（分）；受限/裁剪视图恒为 null，全范围视图为实际已付合计
+        closing_unpaid_cent:
+          type: [integer, 'null']
+          format: int64
+          description: 待付（`accrual − reversal + adjustment − paid`）；受限/裁剪视图恒为 null，全范围视图保持恒等式
         items: { type: array, items: { type: object } }
         payments:
-          type: array
-          description: 付款记录（Σ amount_cent 与 paid_cent 恒等；method=legacy 为 0017 回填行）
+          type: [array, 'null']
+          description: 付款记录（Σ amount_cent 与 paid_cent 恒等；method=legacy 为 0017 回填行）；受限/裁剪视图恒为 null
           items: { $ref: '#/components/schemas/SettlementPayment' }
 
     SettlementPayment:

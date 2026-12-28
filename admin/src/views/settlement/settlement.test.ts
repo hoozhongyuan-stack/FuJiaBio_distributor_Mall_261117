@@ -55,8 +55,9 @@ describe('结算与对账视图逻辑', () => {
     expect(settlementActionEnabled('confirmed', 'pay_settlement', false)).toBe(false)
   })
 
-  it('待付金额走 formatCent，缺失显示 —', () => {
+  it('待付金额走 formatCent，缺失或受限视图 null 显示 —', () => {
     expect(closingText({ closing_unpaid_cent: 12_345 })).toBe('123.45')
+    expect(closingText({ closing_unpaid_cent: null })).toBe('—')
     expect(closingText({})).toBe('—')
   })
 

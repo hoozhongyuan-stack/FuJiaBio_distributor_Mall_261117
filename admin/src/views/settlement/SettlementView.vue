@@ -1103,7 +1103,8 @@ onMounted(load)
         </el-table>
 
         <div class="detail-title">付款记录</div>
-        <el-table :data="detail.payments ?? []" size="small" data-test="settlement-payments">
+        <div v-if="detail.payments === null" data-test="settlement-payments-hidden">—</div>
+        <el-table v-else :data="detail.payments ?? []" size="small" data-test="settlement-payments">
           <el-table-column prop="payment_no" label="付款单号" min-width="150" />
           <el-table-column label="金额" min-width="110" align="right">
             <template #default="{ row }"><span class="num">{{ money(row.amount_cent) }}</span></template>

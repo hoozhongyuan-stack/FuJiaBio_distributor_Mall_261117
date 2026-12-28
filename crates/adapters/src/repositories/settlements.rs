@@ -80,17 +80,23 @@ async fn load_delivery_fee_items(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     settlement_id: i64,
     warehouse_ids: Option<&[i64]>,
+    owner_salesperson: Option<i64>,
 ) -> Result<Vec<SettlementItemRecord>, AppError> {
+    // 配送费归属维度统一取客户当前归属 `customers.salesperson_id`（与列表 EXISTS / 详情判定同谓词）。
     let rows = sqlx::query(
         "SELECT dsi.kind, dsi.amount_cent, dsi.note, dsi.task_id, dsi.qty_received_base
            FROM delivery_fee_settlement_items dsi
            JOIN delivery_tasks dt ON dt.id = dsi.task_id
+           JOIN orders o ON o.id = dt.order_id
+           JOIN customers cu ON cu.id = o.customer_id
           WHERE dsi.settlement_id = $1
             AND ($2::bigint[] IS NULL OR dt.warehouse_id = ANY($2))
+            AND ($3::bigint IS NULL OR cu.salesperson_id = $3)
           ORDER BY dsi.id",
     )
     .bind(settlement_id)
     .bind(warehouse_ids.map(|ids| ids.to_vec()))
+    .bind(owner_salesperson)
     .fetch_all(&mut **tx)
     .await
     .map_err(map_sqlx_error)?;
@@ -146,7 +152,10 @@ fn map_commission_settlement(
     row: &sqlx::postgres::PgRow,
     items: Vec<SettlementItemRecord>,
     payments: Vec<SettlementPaymentRecord>,
+    restricted: bool,
 ) -> Result<CommissionSettlementRecord, AppError> {
+    let paid_cent: i64 = row.try_get("paid_cent").map_err(map_sqlx_error)?;
+    let closing_unpaid_cent: i64 = row.try_get("closing_unpaid_cent").map_err(map_sqlx_error)?;
     Ok(CommissionSettlementRecord {
         settlement_id: row.try_get("settlement_id").map_err(map_sqlx_error)?,
         settlement_no: row.try_get("settlement_no").map_err(map_sqlx_error)?,
@@ -157,10 +166,10 @@ fn map_commission_settlement(
         accrual_cent: row.try_get("accrual_cent").map_err(map_sqlx_error)?,
         reversal_cent: row.try_get("reversal_cent").map_err(map_sqlx_error)?,
         adjustment_cent: row.try_get("adjustment_cent").map_err(map_sqlx_error)?,
-        paid_cent: row.try_get("paid_cent").map_err(map_sqlx_error)?,
-        closing_unpaid_cent: row.try_get("closing_unpaid_cent").map_err(map_sqlx_error)?,
+        paid_cent: (!restricted).then_some(paid_cent),
+        closing_unpaid_cent: (!restricted).then_some(closing_unpaid_cent),
         items,
-        payments,
+        payments: (!restricted).then_some(payments),
     })
 }
 
@@ -168,7 +177,10 @@ fn map_delivery_fee_settlement(
     row: &sqlx::postgres::PgRow,
     items: Vec<SettlementItemRecord>,
     payments: Vec<SettlementPaymentRecord>,
+    restricted: bool,
 ) -> Result<DeliveryFeeSettlementRecord, AppError> {
+    let paid_cent: i64 = row.try_get("paid_cent").map_err(map_sqlx_error)?;
+    let closing_unpaid_cent: i64 = row.try_get("closing_unpaid_cent").map_err(map_sqlx_error)?;
     Ok(DeliveryFeeSettlementRecord {
         settlement_id: row.try_get("settlement_id").map_err(map_sqlx_error)?,
         settlement_no: row.try_get("settlement_no").map_err(map_sqlx_error)?,
@@ -179,15 +191,15 @@ fn map_delivery_fee_settlement(
         accrual_cent: row.try_get("accrual_cent").map_err(map_sqlx_error)?,
         reversal_cent: row.try_get("reversal_cent").map_err(map_sqlx_error)?,
         adjustment_cent: row.try_get("adjustment_cent").map_err(map_sqlx_error)?,
-        paid_cent: row.try_get("paid_cent").map_err(map_sqlx_error)?,
-        closing_unpaid_cent: row.try_get("closing_unpaid_cent").map_err(map_sqlx_error)?,
+        paid_cent: (!restricted).then_some(paid_cent),
+        closing_unpaid_cent: (!restricted).then_some(closing_unpaid_cent),
         items,
-        payments,
+        payments: (!restricted).then_some(payments),
     })
 }
 
-/// 仓库范围裁剪后的金额合计重算：计提/冲减/调整按保留明细求和，
-/// 待付沿用恒等式 `closing = accrual − reversal + adjustment − paid`（`paid_cent` 为结算单级付款，不按仓库拆分）。
+/// 仓库范围裁剪后的金额合计重算：计提/冲减/调整按保留明细求和。
+/// 受限/裁剪视图不返回 `paid_cent`/`closing_unpaid_cent`/`payments`（`None`），彻底断开反推通道。
 fn recompute_commission_totals(record: &mut CommissionSettlementRecord) {
     let accrual_cent: i64 = record
         .items
@@ -210,7 +222,6 @@ fn recompute_commission_totals(record: &mut CommissionSettlementRecord) {
     record.accrual_cent = accrual_cent;
     record.reversal_cent = reversal_cent;
     record.adjustment_cent = adjustment_cent;
-    record.closing_unpaid_cent = accrual_cent - reversal_cent + adjustment_cent - record.paid_cent;
 }
 
 fn recompute_delivery_fee_totals(record: &mut DeliveryFeeSettlementRecord) {
@@ -235,7 +246,6 @@ fn recompute_delivery_fee_totals(record: &mut DeliveryFeeSettlementRecord) {
     record.accrual_cent = accrual_cent;
     record.reversal_cent = reversal_cent;
     record.adjustment_cent = adjustment_cent;
-    record.closing_unpaid_cent = accrual_cent - reversal_cent + adjustment_cent - record.paid_cent;
 }
 
 impl SettlementRepository for PgSettlements {
@@ -336,12 +346,14 @@ impl SettlementRepository for PgSettlements {
         salesperson_id: i64,
         signed_from: DateTime<Utc>,
         signed_to: DateTime<Utc>,
+        warehouse_ids: Option<&'a [i64]>,
     ) -> BoxFuture<'a, Result<Vec<SalespersonCommissionItemView>, AppError>> {
         Box::pin(async move {
             let tx = downcast_tx(tx)?;
             // 口径：已签收（delivery_tasks.status='completed'）的订单行，按签收时间归入
             // 店铺时区自然月；归属人取订单快照 orders.salesperson_id（客户转移不改历史提成）。
             // 退货冲减不在此处扣减，由 list_salesperson_commission_reversals 按生效月单列。
+            // 仓库范围受限（warehouse_ids=Some）时仅保留允许仓库订单。
             let sql = format!(
                 r#"
                 SELECT oi.id AS order_item_id,
@@ -366,6 +378,7 @@ impl SettlementRepository for PgSettlements {
                    AND dt.signed_at IS NOT NULL
                    AND dt.signed_at >= $2 AND dt.signed_at < $3
                    AND oi.commission_cent > 0
+                   AND ($4::bigint[] IS NULL OR o.warehouse_id = ANY($4))
                  ORDER BY dt.signed_at DESC, oi.id DESC
                 "#
             );
@@ -373,6 +386,7 @@ impl SettlementRepository for PgSettlements {
                 .bind(salesperson_id)
                 .bind(signed_from)
                 .bind(signed_to)
+                .bind(warehouse_ids.map(|ids| ids.to_vec()))
                 .fetch_all(&mut **tx)
                 .await
                 .map_err(map_sqlx_error)?;
@@ -401,6 +415,7 @@ impl SettlementRepository for PgSettlements {
         salesperson_id: i64,
         reversal_from: DateTime<Utc>,
         reversal_to: DateTime<Utc>,
+        warehouse_ids: Option<&'a [i64]>,
     ) -> BoxFuture<'a, Result<Vec<SalespersonCommissionReversalView>, AppError>> {
         Box::pin(async move {
             let tx = downcast_tx(tx)?;
@@ -440,6 +455,7 @@ impl SettlementRepository for PgSettlements {
                  WHERE o.salesperson_id = $1
                    AND asi.commission_reversal_cent > 0
                    AND s.status IN {REVERSAL_EFFECTIVE_STATUSES}
+                   AND ($4::bigint[] IS NULL OR o.warehouse_id = ANY($4))
                    AND COALESCE(
                          (SELECT MAX(r.finished_at)
                             FROM refunds r
@@ -465,6 +481,7 @@ impl SettlementRepository for PgSettlements {
                 .bind(salesperson_id)
                 .bind(reversal_from)
                 .bind(reversal_to)
+                .bind(warehouse_ids.map(|ids| ids.to_vec()))
                 .fetch_all(&mut **tx)
                 .await
                 .map_err(map_sqlx_error)?;
@@ -671,6 +688,7 @@ impl SettlementRepository for PgSettlements {
         salesperson_id: i64,
         signed_from: DateTime<Utc>,
         signed_to: DateTime<Utc>,
+        warehouse_ids: Option<&'a [i64]>,
     ) -> BoxFuture<'a, Result<Vec<PendingCommissionAccrual>, AppError>> {
         Box::pin(async move {
             let tx = downcast_tx(tx)?;
@@ -698,6 +716,7 @@ impl SettlementRepository for PgSettlements {
                   WHERE o.salesperson_id = $1
                     AND dt.signed_at >= $2 AND dt.signed_at < $3
                     AND oi.commission_cent > 0
+                    AND ($4::bigint[] IS NULL OR o.warehouse_id = ANY($4))
                     AND NOT EXISTS (
                           SELECT 1 FROM commission_settlement_items csi
                             JOIN commission_settlements cs ON cs.id = csi.settlement_id
@@ -709,6 +728,7 @@ impl SettlementRepository for PgSettlements {
                 .bind(salesperson_id)
                 .bind(signed_from)
                 .bind(signed_to)
+                .bind(warehouse_ids.map(|ids| ids.to_vec()))
                 .fetch_all(&mut **tx)
                 .await
                 .map_err(map_sqlx_error)?;
@@ -730,6 +750,7 @@ impl SettlementRepository for PgSettlements {
         &'a self,
         tx: &'a mut dyn TransactionHandle,
         salesperson_id: i64,
+        warehouse_ids: Option<&'a [i64]>,
     ) -> BoxFuture<'a, Result<Vec<PendingCommissionReversal>, AppError>> {
         Box::pin(async move {
             let tx = downcast_tx(tx)?;
@@ -752,6 +773,7 @@ impl SettlementRepository for PgSettlements {
                   WHERE o.salesperson_id = $1
                     AND asi.commission_reversal_cent > 0
                     AND s.status IN {REVERSAL_EFFECTIVE_STATUSES}
+                    AND ($2::bigint[] IS NULL OR o.warehouse_id = ANY($2))
                     AND EXISTS (
                           SELECT 1 FROM commission_settlement_items csi
                             JOIN commission_settlements cs ON cs.id = csi.settlement_id
@@ -766,6 +788,7 @@ impl SettlementRepository for PgSettlements {
             );
             let rows = sqlx::query(&sql)
                 .bind(salesperson_id)
+                .bind(warehouse_ids.map(|ids| ids.to_vec()))
                 .fetch_all(&mut **tx)
                 .await
                 .map_err(map_sqlx_error)?;
@@ -792,6 +815,8 @@ impl SettlementRepository for PgSettlements {
         courier_id: i64,
         signed_from: DateTime<Utc>,
         signed_to: DateTime<Utc>,
+        warehouse_ids: Option<&'a [i64]>,
+        owner_salesperson: Option<i64>,
     ) -> BoxFuture<'a, Result<Vec<PendingAmountTriple>, AppError>> {
         Box::pin(async move {
             let tx = downcast_tx(tx)?;
@@ -802,11 +827,15 @@ impl SettlementRepository for PgSettlements {
                                     JOIN sign_records sr ON sr.id = si.sign_id
                                    WHERE sr.task_id = dt.id), 0)::bigint AS qty_received_base
                    FROM delivery_tasks dt
+                   JOIN orders o ON o.id = dt.order_id
+                   JOIN customers cu ON cu.id = o.customer_id
                   WHERE dt.courier_id = $1
                     AND dt.status = 'completed'
                     AND dt.signed_at >= $2 AND dt.signed_at < $3
                     AND dt.courier_fee_cent IS NOT NULL
                     AND dt.courier_fee_cent > 0
+                    AND ($4::bigint[] IS NULL OR dt.warehouse_id = ANY($4))
+                    AND ($5::bigint IS NULL OR cu.salesperson_id = $5)
                     AND NOT EXISTS (
                           SELECT 1 FROM delivery_fee_settlement_items dsi
                             JOIN delivery_fee_settlements ds ON ds.id = dsi.settlement_id
@@ -817,6 +846,8 @@ impl SettlementRepository for PgSettlements {
             .bind(courier_id)
             .bind(signed_from)
             .bind(signed_to)
+            .bind(warehouse_ids.map(|ids| ids.to_vec()))
+            .bind(owner_salesperson)
             .fetch_all(&mut **tx)
             .await
             .map_err(map_sqlx_error)?;
@@ -962,7 +993,9 @@ impl SettlementRepository for PgSettlements {
             let items = load_commission_items(tx, settlement_id, None).await?;
             let payments =
                 load_settlement_payments(tx, "commission_settlement", settlement_id).await?;
-            Ok(Some(map_commission_settlement(&row, items, payments)?))
+            Ok(Some(map_commission_settlement(
+                &row, items, payments, false,
+            )?))
         })
     }
 
@@ -986,7 +1019,9 @@ impl SettlementRepository for PgSettlements {
             let items = load_commission_items(tx, settlement_id, None).await?;
             let payments =
                 load_settlement_payments(tx, "commission_settlement", settlement_id).await?;
-            Ok(Some(map_commission_settlement(&row, items, payments)?))
+            Ok(Some(map_commission_settlement(
+                &row, items, payments, false,
+            )?))
         })
     }
 
@@ -1007,10 +1042,12 @@ impl SettlementRepository for PgSettlements {
                 return Ok(None);
             };
             let settlement_id: i64 = row.try_get("settlement_id").map_err(map_sqlx_error)?;
-            let items = load_delivery_fee_items(tx, settlement_id, None).await?;
+            let items = load_delivery_fee_items(tx, settlement_id, None, None).await?;
             let payments =
                 load_settlement_payments(tx, "delivery_fee_settlement", settlement_id).await?;
-            Ok(Some(map_delivery_fee_settlement(&row, items, payments)?))
+            Ok(Some(map_delivery_fee_settlement(
+                &row, items, payments, false,
+            )?))
         })
     }
 
@@ -1032,10 +1069,12 @@ impl SettlementRepository for PgSettlements {
                 return Ok(None);
             };
             let settlement_id: i64 = row.try_get("settlement_id").map_err(map_sqlx_error)?;
-            let items = load_delivery_fee_items(tx, settlement_id, None).await?;
+            let items = load_delivery_fee_items(tx, settlement_id, None, None).await?;
             let payments =
                 load_settlement_payments(tx, "delivery_fee_settlement", settlement_id).await?;
-            Ok(Some(map_delivery_fee_settlement(&row, items, payments)?))
+            Ok(Some(map_delivery_fee_settlement(
+                &row, items, payments, false,
+            )?))
         })
     }
 
@@ -1057,15 +1096,19 @@ impl SettlementRepository for PgSettlements {
                 return Ok(None);
             };
             let settlement_id: i64 = row.try_get("settlement_id").map_err(map_sqlx_error)?;
+            let restricted = warehouse_ids.is_some();
             let items = load_commission_items(tx, settlement_id, warehouse_ids).await?;
             // 仓库范围受限且与结算单明细无交集：按不存在处理（404，不泄露跨仓单据存在性）。
-            if warehouse_ids.is_some() && items.is_empty() {
+            if restricted && items.is_empty() {
                 return Ok(None);
             }
-            let payments =
-                load_settlement_payments(tx, "commission_settlement", settlement_id).await?;
-            let mut record = map_commission_settlement(&row, items, payments)?;
-            if warehouse_ids.is_some() {
+            let payments = if restricted {
+                Vec::new()
+            } else {
+                load_settlement_payments(tx, "commission_settlement", settlement_id).await?
+            };
+            let mut record = map_commission_settlement(&row, items, payments, restricted)?;
+            if restricted {
                 recompute_commission_totals(&mut record);
             }
             Ok(Some(record))
@@ -1077,6 +1120,7 @@ impl SettlementRepository for PgSettlements {
         tx: &'a mut dyn TransactionHandle,
         settlement_no: &'a str,
         warehouse_ids: Option<&'a [i64]>,
+        owner_salesperson: Option<i64>,
     ) -> BoxFuture<'a, Result<Option<DeliveryFeeSettlementRecord>, AppError>> {
         Box::pin(async move {
             let tx = downcast_tx(tx)?;
@@ -1090,14 +1134,20 @@ impl SettlementRepository for PgSettlements {
                 return Ok(None);
             };
             let settlement_id: i64 = row.try_get("settlement_id").map_err(map_sqlx_error)?;
-            let items = load_delivery_fee_items(tx, settlement_id, warehouse_ids).await?;
-            if warehouse_ids.is_some() && items.is_empty() {
+            let restricted = warehouse_ids.is_some() || owner_salesperson.is_some();
+            let items =
+                load_delivery_fee_items(tx, settlement_id, warehouse_ids, owner_salesperson)
+                    .await?;
+            if restricted && items.is_empty() {
                 return Ok(None);
             }
-            let payments =
-                load_settlement_payments(tx, "delivery_fee_settlement", settlement_id).await?;
-            let mut record = map_delivery_fee_settlement(&row, items, payments)?;
-            if warehouse_ids.is_some() {
+            let payments = if restricted {
+                Vec::new()
+            } else {
+                load_settlement_payments(tx, "delivery_fee_settlement", settlement_id).await?
+            };
+            let mut record = map_delivery_fee_settlement(&row, items, payments, restricted)?;
+            if restricted {
                 recompute_delivery_fee_totals(&mut record);
             }
             Ok(Some(record))
@@ -1156,16 +1206,20 @@ impl SettlementRepository for PgSettlements {
                 .fetch_all(&mut **tx)
                 .await
                 .map_err(map_sqlx_error)?;
+            let restricted = filter.scope_warehouse_ids.is_some();
             let mut items = Vec::with_capacity(rows.len());
             for row in &rows {
                 let settlement_id: i64 = row.try_get("settlement_id").map_err(map_sqlx_error)?;
                 let detail =
                     load_commission_items(tx, settlement_id, filter.scope_warehouse_ids.as_deref())
                         .await?;
-                let payments =
-                    load_settlement_payments(tx, "commission_settlement", settlement_id).await?;
-                let mut record = map_commission_settlement(row, detail, payments)?;
-                if filter.scope_warehouse_ids.is_some() {
+                let payments = if restricted {
+                    Vec::new()
+                } else {
+                    load_settlement_payments(tx, "commission_settlement", settlement_id).await?
+                };
+                let mut record = map_commission_settlement(row, detail, payments, restricted)?;
+                if restricted {
                     recompute_commission_totals(&mut record);
                 }
                 items.push(record);
@@ -1186,18 +1240,14 @@ impl SettlementRepository for PgSettlements {
                 WHERE ($1::bigint IS NULL OR courier_id = $1)
                   AND ($2::text IS NULL OR status = $2)
                   AND ($5::date IS NULL OR period_end >= $5)
-                  AND ($6::bigint[] IS NULL OR EXISTS (
-                        SELECT 1 FROM delivery_fee_settlement_items dsi
-                          JOIN delivery_tasks dt ON dt.id = dsi.task_id
-                         WHERE dsi.settlement_id = delivery_fee_settlements.id
-                           AND dt.warehouse_id = ANY($6)))
-                  AND ($7::bigint IS NULL OR EXISTS (
+                  AND (($6::bigint[] IS NULL AND $7::bigint IS NULL) OR EXISTS (
                         SELECT 1 FROM delivery_fee_settlement_items dsi
                           JOIN delivery_tasks dt ON dt.id = dsi.task_id
                           JOIN orders o ON o.id = dt.order_id
                           JOIN customers cu ON cu.id = o.customer_id
                          WHERE dsi.settlement_id = delivery_fee_settlements.id
-                           AND cu.salesperson_id = $7))
+                           AND ($6::bigint[] IS NULL OR dt.warehouse_id = ANY($6))
+                           AND ($7::bigint IS NULL OR cu.salesperson_id = $7)))
             "#;
             let count_sql = format!("SELECT count(*) FROM delivery_fee_settlements {WHERE_CLAUSE}");
             let total: i64 = sqlx::query_scalar(&count_sql)
@@ -1231,6 +1281,8 @@ impl SettlementRepository for PgSettlements {
                 .fetch_all(&mut **tx)
                 .await
                 .map_err(map_sqlx_error)?;
+            let restricted =
+                filter.scope_warehouse_ids.is_some() || filter.scope_owner_salesperson.is_some();
             let mut items = Vec::with_capacity(rows.len());
             for row in &rows {
                 let settlement_id: i64 = row.try_get("settlement_id").map_err(map_sqlx_error)?;
@@ -1238,12 +1290,16 @@ impl SettlementRepository for PgSettlements {
                     tx,
                     settlement_id,
                     filter.scope_warehouse_ids.as_deref(),
+                    filter.scope_owner_salesperson,
                 )
                 .await?;
-                let payments =
-                    load_settlement_payments(tx, "delivery_fee_settlement", settlement_id).await?;
-                let mut record = map_delivery_fee_settlement(row, detail, payments)?;
-                if filter.scope_warehouse_ids.is_some() {
+                let payments = if restricted {
+                    Vec::new()
+                } else {
+                    load_settlement_payments(tx, "delivery_fee_settlement", settlement_id).await?
+                };
+                let mut record = map_delivery_fee_settlement(row, detail, payments, restricted)?;
+                if restricted {
                     recompute_delivery_fee_totals(&mut record);
                 }
                 items.push(record);

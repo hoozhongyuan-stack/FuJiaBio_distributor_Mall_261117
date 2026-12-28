@@ -11,7 +11,7 @@ use std::sync::Arc;
 use b2b_core::ports::UnitOfWork;
 use b2b_core::{AppError, Clock, FieldError, ShopTimeZone};
 use b2b_modules::{IdentityKind, SessionView, SettlementFacade, TradeFacade};
-use chrono::{Datelike, Days, NaiveDate};
+use chrono::{Datelike, Days, Months, NaiveDate};
 use serde_json::{Value, json};
 
 /// 业务员本人提成与业绩用例。
@@ -53,6 +53,9 @@ impl SalesmanCommissionWorkflow {
             return Err(AppError::Forbidden);
         }
         let now = self.clock.now();
+        // B4（LEO 已定）：本人业绩按权限组仓库范围与月份上限裁剪；空仓库范围 fail-closed 403。
+        let warehouse_ids = salesman_warehouse_scope(session)?;
+        let months_after = salesman_months_after(session, now);
         let today = self.shop_tz.business_date(now);
         let today_from_date = today;
         let today_to_date = today
@@ -72,9 +75,9 @@ impl SalesmanCommissionWorkflow {
                 .business_day_start_utc(date)
                 .ok_or_else(|| AppError::Internal("业务日无法换算为 UTC".to_owned()))
         };
-        let today_from = to_utc(today_from_date)?;
+        let today_from = clamp_from(to_utc(today_from_date)?, months_after);
         let today_to = to_utc(today_to_date)?;
-        let month_from = to_utc(month_start)?;
+        let month_from = clamp_from(to_utc(month_start)?, months_after);
         let month_to = to_utc(next_month_start)?;
 
         let mut tx = self.uow.begin().await?;
@@ -87,6 +90,7 @@ impl SalesmanCommissionWorkflow {
                 today_to,
                 month_from,
                 month_to,
+                warehouse_ids.as_deref(),
             )
             .await;
         match result {
@@ -119,11 +123,17 @@ impl SalesmanCommissionWorkflow {
         if session.session.identity_kind != IdentityKind::Salesperson {
             return Err(AppError::Forbidden);
         }
+        // B4（LEO 已定）：本人提成按权限组仓库范围与月份上限裁剪；空仓库范围 fail-closed 403。
+        let warehouse_ids = salesman_warehouse_scope(session)?;
+        let now = self.clock.now();
+        let months_after = salesman_months_after(session, now);
         let (start_date, end_date) = parse_month_range(month)?;
-        let from = self
-            .shop_tz
-            .business_day_start_utc(start_date)
-            .ok_or_else(|| AppError::Internal("月份起始日非法".to_owned()))?;
+        let from = clamp_from(
+            self.shop_tz
+                .business_day_start_utc(start_date)
+                .ok_or_else(|| AppError::Internal("月份起始日非法".to_owned()))?,
+            months_after,
+        );
         let to = self
             .shop_tz
             .business_day_start_utc(end_date)
@@ -138,6 +148,7 @@ impl SalesmanCommissionWorkflow {
                     session.session.identity_id.get(),
                     from,
                     to,
+                    warehouse_ids.as_deref(),
                 )
                 .await?;
             let reversals = self
@@ -147,6 +158,7 @@ impl SalesmanCommissionWorkflow {
                     session.session.identity_id.get(),
                     from,
                     to,
+                    warehouse_ids.as_deref(),
                 )
                 .await?;
             let accrual_cent: i64 = items.iter().map(|item| item.commission_cent).sum();
@@ -202,6 +214,36 @@ impl SalesmanCommissionWorkflow {
                 Err(err)
             }
         }
+    }
+}
+
+/// 权限组仓库范围：`all_warehouses=true` 返回 `None`（不限）；受限但仓库集合为空 fail-closed 403。
+fn salesman_warehouse_scope(session: &SessionView) -> Result<Option<Vec<i64>>, AppError> {
+    match session.group.data.visible_warehouses() {
+        Some([]) => Err(AppError::Forbidden),
+        Some(ids) => Ok(Some(ids.to_vec())),
+        None => Ok(None),
+    }
+}
+
+/// 权限组 `months_limit` 换算出的时间下限（None = 不限）。
+fn salesman_months_after(
+    session: &SessionView,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Option<chrono::DateTime<chrono::Utc>> {
+    let months = session.group.data.months_limit?;
+    let limit = u32::try_from(months).unwrap_or(u32::MAX);
+    now.checked_sub_months(Months::new(limit))
+}
+
+/// 将区间起点裁剪到月份下限（不早于 `months_after`）。
+fn clamp_from(
+    from: chrono::DateTime<chrono::Utc>,
+    months_after: Option<chrono::DateTime<chrono::Utc>>,
+) -> chrono::DateTime<chrono::Utc> {
+    match months_after {
+        Some(after) if after > from => after,
+        _ => from,
     }
 }
 

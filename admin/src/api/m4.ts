@@ -1287,10 +1287,13 @@ export interface Settlement {
   accrual_cent: number
   reversal_cent: number
   adjustment_cent: number
-  paid_cent: number
-  closing_unpaid_cent: number
+  /** 受限/裁剪视图恒为 null（全范围视图为实际已付合计），前端显示「—」且不得当 0 参与计算。 */
+  paid_cent: number | null
+  /** 受限/裁剪视图恒为 null（全范围视图为待付），前端显示「—」且不得当 0 参与计算。 */
+  closing_unpaid_cent: number | null
   items: SettlementItem[]
-  payments?: SettlementPayment[]
+  /** 受限/裁剪视图恒为 null；全范围视图为付款记录数组。 */
+  payments?: SettlementPayment[] | null
 }
 
 export type SettlementKind = 'commission' | 'delivery-fee'
