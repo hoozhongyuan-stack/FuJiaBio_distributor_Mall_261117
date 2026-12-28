@@ -1,0 +1,160 @@
+<view class="page-plain {{reduceMotion ? 'reduce-motion' : ''}}">
+  <!-- 首屏骨架：CARD 指标 4 格（标题行 + 4 等宽方格 + 入口占位），与真实首屏同构 -->
+  <view
+    class="skeleton-host {{skeletonState === 'loading' ? 'skeleton-host--loading' : ''}} {{skeletonState === 'exiting' ? 'skeleton-host--exiting' : ''}}"
+    wx:if="{{!loaded && !timedOut && !forbidden && !errorMessage && skeletonState !== 'done'}}"
+    data-skeleton-slow="{{skeletonSlow}}"
+  >
+    <view class="card">
+      <view class="row sales-head">
+        <view class="sk-line-wrap sk-sales-title"><view class="skeleton sk-sales-title-bar"></view></view>
+        <view class="skeleton sk-sales-tag"></view>
+      </view>
+      <view class="skeleton-card__metrics metrics">
+        <view class="skeleton-card__metric" wx:for="{{[1, 2, 3, 4]}}" wx:key="*this">
+          <view class="skeleton skeleton-card__metric-value"></view>
+          <view class="skeleton skeleton-card__metric-label"></view>
+        </view>
+      </view>
+    </view>
+    <view class="entry" wx:for="{{[1, 2, 3]}}" wx:key="*this">
+      <view class="sk-line-wrap sk-entry-title"><view class="skeleton sk-sales-title-bar"></view></view>
+      <view class="sk-line-wrap sk-entry-desc"><view class="skeleton sk-entry-desc-bar"></view></view>
+    </view>
+  </view>
+
+  <!-- E6：8s 超时 / 加载失败（保持到重试，不翻内容态） -->
+  <view class="empty" wx:elif="{{!loaded && (timedOut || errorMessage)}}">
+    <image class="empty__icon" src="/assets/empty/empty-network@3x.png" mode="aspectFit" />
+    <view class="empty__title">内容没加载出来</view>
+    <view class="empty__desc">网络正常时重试一次通常能恢复</view>
+    <view class="empty__action" bindtap="retryLoad">重新加载</view>
+    <view class="muted load-error-detail" wx:if="{{errorMessage}}">{{errorMessage}}</view>
+    <view class="empty__link" wx:if="{{requestId}}" bindtap="copyRequestId">复制 request_id：{{requestId}}</view>
+  </view>
+
+  <!-- E3：身份停用 / 无代客权限 -->
+  <view class="empty" wx:elif="{{forbidden}}">
+    <image class="empty__icon" src="/assets/empty/empty-permission@3x.png" mode="aspectFit" />
+    <view class="empty__title">当前身份不能代客下单</view>
+    <view class="empty__desc">该身份已停用或没有代客权限，请切换账号后重试</view>
+    <view class="empty__action" bindtap="goIndex">回到首页</view>
+  </view>
+
+  <block wx:elif="{{loaded}}">
+    <!-- 有缓存内容时静默刷新失败：保留内容 + 顶部提示条 -->
+    <view class="notice-bar" wx:if="{{errorMessage}}">
+      <view class="notice-bar__text">刷新失败：{{errorMessage}}</view>
+      <view class="notice-bar__action" bindtap="retryLoad">重试</view>
+    </view>
+
+    <view class="card">
+      <view class="row sales-head">
+        <view class="sales-title">业务员工作台</view>
+        <view class="tag" wx:if="{{canAssist}}">可代客下单</view>
+      </view>
+      <block wx:if="{{perfAvailable}}">
+        <view class="muted perf-label">{{perfMonth}} 本月业绩</view>
+        <view class="perf-total price num">{{monthSalesText}}</view>
+        <view class="metrics">
+          <view class="metric">
+            <view class="metric-value num">{{todaySalesText}}</view>
+            <view class="metric-label">今日销售</view>
+          </view>
+          <view class="metric">
+            <view class="metric-value num">{{monthOrderCount}}</view>
+            <view class="metric-label">订单数量</view>
+          </view>
+          <view class="metric">
+            <view class="metric-value num">{{monthNewCustomerCount}}</view>
+            <view class="metric-label">新增客户</view>
+          </view>
+          <view class="metric">
+            <view class="metric-value num">{{todayOrderCount}}</view>
+            <view class="metric-label">今日订单</view>
+          </view>
+        </view>
+      </block>
+      <view class="muted perf-placeholder" wx:else>业绩汇总暂未获取，下拉刷新后重试；下方功能入口不受影响。</view>
+      <view class="muted identity-line">{{identityCode || '—'}} · {{groupName || '—'}}<text wx:if="{{actingCompany}}"> · 当前代客：{{actingCompany}}</text></view>
+    </view>
+
+    <view class="acting-bar" wx:if="{{actingCompany}}">
+      <view class="acting-text">代客下单：{{actingCompany}}</view>
+      <view class="btn btn-plain btn-small" bindtap="onEndActing">结束代客</view>
+    </view>
+
+    <view class="entry entry-link" bindtap="goCustomers">
+      <image class="entry-icon" src="/packages/salesman/assets/icons/neutral/users@3x.png" mode="aspectFit" />
+      <view class="col entry-body">
+        <view class="entry-title">我的客户</view>
+        <view class="muted">查看客户资料、客户订单与拜访跟进</view>
+      </view>
+      <image class="entry-chevron" src="/packages/salesman/assets/icons/neutral/chevron-right@3x.png" mode="aspectFit" />
+    </view>
+
+    <view class="entry entry-link" wx:if="{{isSalesman}}" bindtap="goVisit">
+      <image class="entry-icon" src="/packages/salesman/assets/icons/neutral/visit@3x.png" mode="aspectFit" />
+      <view class="col entry-body">
+        <view class="entry-title">拜访打卡</view>
+        <view class="muted">现场定位 + 仅现场拍照打卡，查看拜访记录</view>
+      </view>
+      <image class="entry-chevron" src="/packages/salesman/assets/icons/neutral/chevron-right@3x.png" mode="aspectFit" />
+    </view>
+
+    <view class="entry entry-link" wx:if="{{isSalesman}}" bindtap="goFollowUp">
+      <image class="entry-icon" src="/packages/salesman/assets/icons/neutral/chat@3x.png" mode="aspectFit" />
+      <view class="col entry-body">
+        <view class="entry-title">跟进记录</view>
+        <view class="muted">按客户记录文字跟进（≤500 字）与历史</view>
+      </view>
+      <image class="entry-chevron" src="/packages/salesman/assets/icons/neutral/chevron-right@3x.png" mode="aspectFit" />
+    </view>
+
+    <view class="entry entry-link" wx:if="{{isSalesman}}" bindtap="goInvite">
+      <image class="entry-icon" src="/packages/salesman/assets/icons/neutral/user-plus@3x.png" mode="aspectFit" />
+      <view class="col entry-body">
+        <view class="entry-title">邀请客户</view>
+        <view class="muted">生成邀请口令与分享参数</view>
+      </view>
+      <image class="entry-chevron" src="/packages/salesman/assets/icons/neutral/chevron-right@3x.png" mode="aspectFit" />
+    </view>
+
+    <view class="entry entry-link" wx:if="{{isSalesman}}" bindtap="goPerformance">
+      <image class="entry-icon" src="/packages/salesman/assets/icons/neutral/chart@3x.png" mode="aspectFit" />
+      <view class="col entry-body">
+        <view class="entry-title">销售业绩</view>
+        <view class="muted">今日/本月销售、订单数量与新增客户</view>
+      </view>
+      <image class="entry-chevron" src="/packages/salesman/assets/icons/neutral/chevron-right@3x.png" mode="aspectFit" />
+    </view>
+
+    <view class="entry entry-link" bindtap="goAssistCustomers">
+      <image class="entry-icon" src="/packages/salesman/assets/icons/neutral/user-switch@3x.png" mode="aspectFit" />
+      <view class="col entry-body">
+        <view class="entry-title">代客下单</view>
+        <view class="muted">选择客户后以其身份下单，价格、券、地址按客户口径计算</view>
+      </view>
+      <image class="entry-chevron" src="/packages/salesman/assets/icons/neutral/chevron-right@3x.png" mode="aspectFit" />
+    </view>
+
+    <view class="entry entry-link" wx:if="{{isSalesman}}" bindtap="goCommission">
+      <image class="entry-icon" src="/packages/salesman/assets/icons/neutral/coins@3x.png" mode="aspectFit" />
+      <view class="col entry-body">
+        <view class="entry-title">我的提成</view>
+        <view class="muted">按已签收订单、扣除退货后按月结算</view>
+      </view>
+      <image class="entry-chevron" src="/packages/salesman/assets/icons/neutral/chevron-right@3x.png" mode="aspectFit" />
+    </view>
+
+    <view class="entry entry-link" bindtap="goOrders">
+      <image class="entry-icon" src="/packages/salesman/assets/icons/neutral/receipt@3x.png" mode="aspectFit" />
+      <view class="col entry-body">
+        <view class="entry-title">客户订单</view>
+        <!-- 副标题随代客态：代客时带客户公司名标记；非代客回退默认文案 -->
+        <view class="muted">{{actingCompany !== '' ? '代客订单 · ' + actingCompany : '查看名下客户的订单'}}</view>
+      </view>
+      <image class="entry-chevron" src="/packages/salesman/assets/icons/neutral/chevron-right@3x.png" mode="aspectFit" />
+    </view>
+  </block>
+</view>

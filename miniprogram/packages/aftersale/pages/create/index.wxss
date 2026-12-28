@@ -1,0 +1,81 @@
+.warn {
+  margin-top: 12rpx;
+  color: var(--color-text-warning);
+}
+
+.loading-hint {
+  margin-top: 16rpx;
+}
+
+.line {
+  padding: 20rpx 0;
+  border-bottom: 1rpx solid var(--color-border-hairline);
+}
+
+.line:last-child {
+  border-bottom: none;
+}
+
+.line-name {
+  font-size: var(--font-body-size);
+  line-height: var(--font-body-line-height);
+  margin-bottom: 6rpx;
+}
+
+.field {
+  margin-top: 16rpx;
+}
+
+.field-label {
+  font-size: var(--font-caption-size);
+  line-height: var(--font-caption-line-height);
+  color: var(--color-text-secondary);
+  margin-bottom: 8rpx;
+}
+
+.field-error {
+  margin-top: 8rpx;
+  color: var(--color-text-danger);
+  font-size: var(--font-caption-size);
+  line-height: var(--font-caption-line-height);
+}
+
+.proofs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16rpx;
+  margin-bottom: 16rpx;
+}
+
+.proof {
+  width: 180rpx;
+}
+
+.proof-image {
+  width: 180rpx;
+  height: 180rpx;
+  border-radius: var(--radius-input);
+  background: var(--color-bg-inset);
+}
+
+.proof-remove {
+  margin-top: 8rpx;
+  text-align: center;
+  font-size: var(--font-caption-size);
+  line-height: var(--font-caption-line-height);
+  color: var(--color-text-link);
+}
+
+.proof-pending-error {
+  margin-top: 8rpx;
+  color: var(--color-text-danger);
+  font-size: var(--font-micro-size);
+  line-height: var(--font-micro-line-height);
+  word-break: break-all;
+}
+
+.total {
+  font-size: var(--font-price-size);
+  line-height: var(--font-price-line-height);
+  font-weight: var(--font-price-weight);
+}

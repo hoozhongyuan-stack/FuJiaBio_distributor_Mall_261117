@@ -1,0 +1,405 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>M3 三联送货单纸样 · 241mm 连续纸（财务联 / 回单联 / 客户联）</title>
+<style>
+  :root{
+    --page-w: 241mm;
+    --page-h: 140mm;
+    --pad-x: 7mm;
+    --pad-top: 5mm;
+    --pad-bottom: 5mm;
+    --row-h: 5.5mm;
+    --ink: #000;
+  }
+  *{ box-sizing: border-box; }
+  html, body{ margin:0; padding:0; }
+  body{
+    background:#e9ecf0;
+    font-family:"SimSun","宋体","Songti SC",serif;
+    color:var(--ink);
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  .screen{ background:#232a33; color:#e8edf3; font-family:"PingFang SC","Microsoft YaHei",sans-serif; font-size:13px; }
+  .screen-inner{ max-width:1180px; margin:0 auto; padding:14px 20px; display:flex; flex-wrap:wrap; gap:8px 22px; align-items:center; }
+  .screen h1{ font-size:15px; margin:0 12px 0 0; font-weight:600; letter-spacing:.5px; }
+  .screen .tip{ color:#93a2b4; font-size:12px; }
+  .stage{ padding:10mm 6mm 16mm; }
+  .stage-head{ max-width:1180px; margin:0 auto 6mm; font-family:"PingFang SC","Microsoft YaHei",sans-serif; font-size:12px; color:#5b6674; display:flex; gap:10px; align-items:center; }
+  .chip{ border:1px solid #c3ccd8; background:#fff; border-radius:99px; padding:2px 10px; }
+  .sheet{
+    position:relative;
+    background:#fff;
+    width:var(--page-w);
+    height:var(--page-h);
+    margin:0 auto 10mm;
+    padding:var(--pad-top) var(--pad-x) var(--pad-bottom);
+    box-shadow:0 2px 10px rgba(16,26,40,.16);
+    overflow:hidden;
+    display:flex;
+    flex-direction:column;
+  }
+  .sheet > *{ flex:0 0 auto; }
+  .hd{ display:flex; justify-content:space-between; align-items:flex-start; border-bottom:1.2pt solid #000; padding-bottom:1mm; }
+  .shop{ font-size:15pt; font-weight:700; letter-spacing:1pt; line-height:1.15; }
+  .shop small{ display:block; font-size:7.5pt; font-weight:400; letter-spacing:0; margin-top:.6mm; }
+  .copy-tag{ border:1pt solid #000; padding:.6mm 2mm; font-size:10.5pt; font-weight:700; letter-spacing:1pt; white-space:nowrap; }
+  .copy-tag span{ display:block; font-size:6.5pt; font-weight:400; letter-spacing:0; text-align:center; }
+  .meta{ display:flex; flex-wrap:wrap; gap:0 7mm; font-size:8.5pt; line-height:1.7; margin-top:.8mm; }
+  .meta b{ font-weight:700; }
+  .meta .grow{ flex:1; }
+  .u{ display:inline-block; border-bottom:.6pt solid #000; min-width:16mm; padding:0 1mm; }
+  .u.s{ min-width:9mm; } .u.l{ min-width:52mm; } .u.xl{ min-width:96mm; }
+  .cust{ font-size:8.5pt; line-height:1.55; margin-top:1.2mm; padding-bottom:1mm; border-bottom:.6pt solid #000; }
+  .cust .row{ display:flex; gap:5mm; }
+  .cust .row > div{ display:flex; }
+  .cust .k{ white-space:nowrap; }
+  .pay-flag{ font-size:9.5pt; font-weight:700; border:1pt solid #000; padding:.4mm 2mm; white-space:nowrap; }
+  .pay-flag.solid{ background:#000; color:#fff; }
+  table.items{ width:100%; border-collapse:collapse; table-layout:fixed; font-size:8.5pt; margin-top:1.2mm; }
+  table.items th, table.items td{ border:.6pt solid #000; padding:0 .8mm; height:var(--row-h); line-height:1.05; vertical-align:middle; }
+  table.items th{ font-weight:700; text-align:center; background:#fff; font-size:8pt; height:5.5mm; }
+  table.items td.n{ text-align:right; font-variant-numeric:tabular-nums; }
+  table.items td.c{ text-align:center; }
+  table.items td.name{ overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+  .unit-box{ border:1pt solid #000; padding:0 1mm; font-weight:700; }
+  .sum{ margin-top:1.2mm; border:.8pt solid #000; display:grid; grid-template-columns:1fr 1fr; font-size:8.5pt; }
+  .sum .cell{ display:flex; justify-content:space-between; gap:2mm; padding:.5mm 1.6mm; border-right:.4pt solid #000; border-bottom:.4pt solid #000; line-height:1.5; }
+  .sum .cell:nth-child(2n){ border-right:0; }
+  .sum .cell.last-row{ border-bottom:0; }
+  .sum .k{ white-space:nowrap; }
+  .sum .v{ font-weight:700; font-variant-numeric:tabular-nums; text-align:right; }
+  .sum .v.big{ font-size:10.5pt; }
+  .sum .memo{ grid-column:1 / -1; display:flex; gap:3mm; padding:.5mm 1.6mm; border-top:.4pt solid #000; }
+  .hand{ display:inline-block; border-bottom:.6pt solid #000; min-width:20mm; }
+  .sign{ display:flex; flex-wrap:nowrap; justify-content:space-between; gap:3mm; font-size:8pt; margin-top:1.4mm; line-height:1.6; }
+  .sign .item{ display:flex; gap:1mm; align-items:baseline; white-space:nowrap; }
+  .sign .line{ display:inline-block; border-bottom:.6pt solid #000; min-width:22mm; }
+  .sign .line.long{ min-width:34mm; }
+  .foot{ display:flex; flex-wrap:wrap; gap:.6mm 4mm; justify-content:space-between; align-items:flex-end; font-size:7pt; line-height:1.35; margin-top:auto; padding-top:.8mm; padding-bottom:2.2mm; border-top:.6pt dashed #000; }
+  .foot .copies{ display:flex; flex-wrap:wrap; gap:0 4mm; flex:1 1 auto; min-width:0; }
+  .foot .copies b{ font-weight:700; }
+  .foot .copies .mine{ text-decoration:underline; }
+  .foot .page-no{ flex:0 0 auto; margin-left:auto; white-space:nowrap; font-variant-numeric:tabular-nums; }
+  .tear{ position:absolute; left:0; right:0; bottom:0.8mm; border-top:.4pt dotted #000; }
+  .tear::after{ content:"✂ 撕纸线"; position:absolute; right:var(--pad-x); top:-3.2mm; font-size:6pt; background:#fff; padding:0 1mm; }
+  .mark{ position:absolute; inset:0; display:grid; place-items:center; pointer-events:none; z-index:3; }
+  .mark span{
+    font-family:"PingFang SC","Microsoft YaHei",sans-serif; font-weight:800; white-space:nowrap;
+    color:rgba(0,0,0,.2); border:3pt solid rgba(0,0,0,.2);
+    padding:1.5mm 6mm; letter-spacing:8pt; text-indent:8pt; transform:rotate(-16deg);
+  }
+  .mark.reprint span{ font-size:30pt; letter-spacing:6pt; text-indent:6pt; }
+  .mark.void span{ font-size:38pt; letter-spacing:10pt; text-indent:10pt; color:rgba(0,0,0,.26); border-color:rgba(0,0,0,.26); }
+  .note{ max-width:1180px; margin:0 auto 5mm; font-family:"PingFang SC","Microsoft YaHei",sans-serif; font-size:12px; color:#4b5666; line-height:1.7; }
+  @page{ size: 241mm 140mm; margin: 0; }
+  @media print{
+    body{ background:#fff; }
+    .screen, .stage-head, .note{ display:none; }
+    .stage{ padding:0; }
+    .sheet{ margin:0; box-shadow:none; page-break-after:always; }
+    .sheet:last-child{ page-break-after:auto; }
+  }
+</style>
+</head>
+<body>
+<div class="screen">
+  <div class="screen-inner">
+    <h1>M3 三联送货单纸样（241mm 连续纸）</h1>
+    <span class="tip">每页 241mm × 140mm · 左右边距 7mm · 上下边距 5mm · 明细行高 5.5mm · 默认每页 12 行</span>
+  </div>
+</div>
+<div class="note">
+  样例数据取自 PRD §15.1 第 2–3 步：客户甲购买「M3啤酒 330ml」10 箱，箱价 50 元（专属价），20 元券抵扣，应付 480 元，COD 应收 480 元；版本 v1、第 1/1 页。三联依次为财务联、回单联、客户联（客户联不计回单应交页）。
+</div>
+
+<!-- 第 1 联：财务联 -->
+<div class="stage">
+  <div class="stage-head">
+    <span class="chip">第 1 联 · 财务联</span>
+    <span class="chip">SH202612200001 · v1 · 1/1</span>
+  </div>
+  <div class="sheet">
+    <div class="hd">
+      <div class="shop">富家生物<small>送货单 · 财务联</small></div>
+      <div class="copy-tag">财务联<span>FINANCE</span></div>
+    </div>
+    <div class="meta">
+      <div><b>单号：</b><span class="u">SH202612200001</span></div>
+      <div><b>订单：</b><span class="u">XS202612200001</span></div>
+      <div><b>出库：</b><span class="u">CK202612200001</span></div>
+      <div><b>日期：</b><span class="u">2026-12-20</span></div>
+      <div class="grow"><b>仓库：</b><span class="u l">深圳仓</span></div>
+    </div>
+    <div class="cust">
+      <div class="row">
+        <div><span class="k">客户：</span><span class="u xl">客户甲</span></div>
+        <div><span class="k">收货人：</span><span class="u">客户甲收货人</span></div>
+        <div><span class="k">电话：</span><span class="u">13900001111</span></div>
+        <div class="pay-flag">货到付款（COD）</div>
+      </div>
+      <div class="row">
+        <div><span class="k">地址：</span><span class="u xl">深圳市南山区 M3 路 15 号</span></div>
+      </div>
+    </div>
+    <table class="items">
+      <colgroup>
+        <col style="width:8mm"><col><col style="width:16mm"><col style="width:16mm"><col style="width:12mm"><col style="width:18mm"><col style="width:20mm">
+      </colgroup>
+      <thead>
+        <tr>
+          <th>序</th><th>品名 / 规格</th><th>包装</th><th>单位</th><th>数量</th><th>单价</th><th>金额</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td class="c">1</td>
+          <td class="name">M3啤酒 330ml（330ml×12）</td>
+          <td class="c">12瓶/箱</td>
+          <td class="c"><span class="unit-box">箱</span></td>
+          <td class="n">10</td>
+          <td class="n">50.00</td>
+          <td class="n">500.00</td>
+        </tr>
+      </tbody>
+    </table>
+    <div class="sum">
+      <div class="cell"><span class="k">商品合计</span><span class="v">¥500.00</span></div>
+      <div class="cell"><span class="k">优惠抵扣</span><span class="v">-¥20.00</span></div>
+      <div class="cell"><span class="k">应付金额</span><span class="v">¥480.00</span></div>
+      <div class="cell"><span class="k">已付金额</span><span class="v">¥0.00</span></div>
+      <div class="cell last-row"><span class="k">代收金额</span><span class="v big">¥480.00</span></div>
+      <div class="cell last-row"><span class="k">签收合计</span><span class="v big">¥480.00</span></div>
+      <div class="memo"><span><b>备注：</b>无</span></div>
+    </div>
+    <div class="sign">
+      <div class="item"><span>送货人：</span><span class="line">配送员A</span></div>
+      <div class="item"><span>收货人：</span><span class="line long"></span></div>
+      <div class="item"><span>签收日期：</span><span class="line"></span></div>
+    </div>
+    <div class="foot">
+      <div class="copies">
+        <span>联次：</span>
+        <span><b class="mine">财务联</b></span>
+        <span>回单联</span>
+        <span>客户联</span>
+        <span>· 补打/作废以系统打印记录为准</span>
+      </div>
+      <div class="page-no">第 1 / 1 页</div>
+    </div>
+    <div class="tear"></div>
+  </div>
+
+  <!-- 第 2 联：回单联 -->
+  <div class="stage-head">
+    <span class="chip">第 2 联 · 回单联</span>
+    <span class="chip">SH202612200001 · v1 · 1/1</span>
+  </div>
+  <div class="sheet">
+    <div class="hd">
+      <div class="shop">富家生物<small>送货单 · 回单联</small></div>
+      <div class="copy-tag">回单联<span>RETURNED</span></div>
+    </div>
+    <div class="meta">
+      <div><b>单号：</b><span class="u">SH202612200001</span></div>
+      <div><b>订单：</b><span class="u">XS202612200001</span></div>
+      <div><b>出库：</b><span class="u">CK202612200001</span></div>
+      <div><b>日期：</b><span class="u">2026-12-20</span></div>
+      <div class="grow"><b>仓库：</b><span class="u l">深圳仓</span></div>
+    </div>
+    <div class="cust">
+      <div class="row">
+        <div><span class="k">客户：</span><span class="u xl">客户甲</span></div>
+        <div><span class="k">收货人：</span><span class="u">客户甲收货人</span></div>
+        <div><span class="k">电话：</span><span class="u">13900001111</span></div>
+        <div class="pay-flag">货到付款（COD）</div>
+      </div>
+      <div class="row">
+        <div><span class="k">地址：</span><span class="u xl">深圳市南山区 M3 路 15 号</span></div>
+      </div>
+    </div>
+    <table class="items">
+      <colgroup>
+        <col style="width:8mm"><col><col style="width:16mm"><col style="width:16mm"><col style="width:12mm"><col style="width:18mm"><col style="width:20mm">
+      </colgroup>
+      <thead>
+        <tr>
+          <th>序</th><th>品名 / 规格</th><th>包装</th><th>单位</th><th>数量</th><th>单价</th><th>金额</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td class="c">1</td>
+          <td class="name">M3啤酒 330ml（330ml×12）</td>
+          <td class="c">12瓶/箱</td>
+          <td class="c"><span class="unit-box">箱</span></td>
+          <td class="n">10</td>
+          <td class="n">50.00</td>
+          <td class="n">500.00</td>
+        </tr>
+      </tbody>
+    </table>
+    <div class="sum">
+      <div class="cell"><span class="k">商品合计</span><span class="v">¥500.00</span></div>
+      <div class="cell"><span class="k">优惠抵扣</span><span class="v">-¥20.00</span></div>
+      <div class="cell"><span class="k">应付金额</span><span class="v">¥480.00</span></div>
+      <div class="cell"><span class="k">已付金额</span><span class="v">¥0.00</span></div>
+      <div class="cell last-row"><span class="k">代收金额</span><span class="v big">¥480.00</span></div>
+      <div class="cell last-row"><span class="k">签收合计</span><span class="v big">¥480.00</span></div>
+      <div class="memo"><span><b>备注：</b>无</span></div>
+    </div>
+    <div class="sign">
+      <div class="item"><span>送货人：</span><span class="line">配送员A</span></div>
+      <div class="item"><span>收货人：</span><span class="line long"></span></div>
+      <div class="item"><span>签收日期：</span><span class="line"></span></div>
+    </div>
+    <div class="foot">
+      <div class="copies">
+        <span>联次：</span>
+        <span>财务联</span>
+        <span><b class="mine">回单联</b></span>
+        <span>客户联</span>
+        <span>· 回单联由配送员交回财务登记</span>
+      </div>
+      <div class="page-no">第 1 / 1 页</div>
+    </div>
+    <div class="tear"></div>
+  </div>
+
+  <!-- 第 3 联：客户联 -->
+  <div class="stage-head">
+    <span class="chip">第 3 联 · 客户联</span>
+    <span class="chip">SH202612200001 · v1 · 1/1</span>
+  </div>
+  <div class="sheet">
+    <div class="hd">
+      <div class="shop">富家生物<small>送货单 · 客户联</small></div>
+      <div class="copy-tag">客户联<span>CUSTOMER</span></div>
+    </div>
+    <div class="meta">
+      <div><b>单号：</b><span class="u">SH202612200001</span></div>
+      <div><b>订单：</b><span class="u">XS202612200001</span></div>
+      <div><b>出库：</b><span class="u">CK202612200001</span></div>
+      <div><b>日期：</b><span class="u">2026-12-20</span></div>
+      <div class="grow"><b>仓库：</b><span class="u l">深圳仓</span></div>
+    </div>
+    <div class="cust">
+      <div class="row">
+        <div><span class="k">客户：</span><span class="u xl">客户甲</span></div>
+        <div><span class="k">收货人：</span><span class="u">客户甲收货人</span></div>
+        <div><span class="k">电话：</span><span class="u">13900001111</span></div>
+        <div class="pay-flag">货到付款（COD）</div>
+      </div>
+      <div class="row">
+        <div><span class="k">地址：</span><span class="u xl">深圳市南山区 M3 路 15 号</span></div>
+      </div>
+    </div>
+    <table class="items">
+      <colgroup>
+        <col style="width:8mm"><col><col style="width:16mm"><col style="width:16mm"><col style="width:12mm"><col style="width:18mm"><col style="width:20mm">
+      </colgroup>
+      <thead>
+        <tr>
+          <th>序</th><th>品名 / 规格</th><th>包装</th><th>单位</th><th>数量</th><th>单价</th><th>金额</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td class="c">1</td>
+          <td class="name">M3啤酒 330ml（330ml×12）</td>
+          <td class="c">12瓶/箱</td>
+          <td class="c"><span class="unit-box">箱</span></td>
+          <td class="n">10</td>
+          <td class="n">50.00</td>
+          <td class="n">500.00</td>
+        </tr>
+      </tbody>
+    </table>
+    <div class="sum">
+      <div class="cell"><span class="k">商品合计</span><span class="v">¥500.00</span></div>
+      <div class="cell"><span class="k">优惠抵扣</span><span class="v">-¥20.00</span></div>
+      <div class="cell"><span class="k">应付金额</span><span class="v">¥480.00</span></div>
+      <div class="cell"><span class="k">已付金额</span><span class="v">¥0.00</span></div>
+      <div class="cell last-row"><span class="k">代收金额</span><span class="v big">¥480.00</span></div>
+      <div class="cell last-row"><span class="k">签收合计</span><span class="v big">¥480.00</span></div>
+      <div class="memo"><span><b>备注：</b>无</span></div>
+    </div>
+    <div class="sign">
+      <div class="item"><span>送货人：</span><span class="line">配送员A</span></div>
+      <div class="item"><span>收货人：</span><span class="line long"></span></div>
+      <div class="item"><span>签收日期：</span><span class="line"></span></div>
+    </div>
+    <div class="foot">
+      <div class="copies">
+        <span>联次：</span>
+        <span>财务联</span>
+        <span>回单联</span>
+        <span><b class="mine">客户联</b></span>
+        <span>· 客户联由客户留存，不计回单应交页</span>
+      </div>
+      <div class="page-no">第 1 / 1 页</div>
+    </div>
+    <div class="tear"></div>
+  </div>
+
+  <!-- 标记示例：补打 / 作废（对应 U88 / U89） -->
+  <div class="stage-head">
+    <span class="chip">标记示例 · 补打（U88）</span>
+    <span class="chip">attempt_no=2 · 不升版次</span>
+  </div>
+  <div class="sheet">
+    <div class="mark reprint"><span>补打</span></div>
+    <div class="hd">
+      <div class="shop">富家生物<small>送货单 · 补打标记示例</small></div>
+      <div class="copy-tag">回单联<span>REPRINT</span></div>
+    </div>
+    <div class="meta">
+      <div><b>单号：</b><span class="u">SH202612200001</span></div>
+      <div><b>版本：</b><span class="u s">v1</span></div>
+      <div><b>补打原因：</b><span class="u l">打印机卡纸</span></div>
+    </div>
+    <div class="cust">
+      <div class="row">
+        <div><span class="k">客户：</span><span class="u xl">客户甲</span></div>
+        <div><span class="k">收货人：</span><span class="u">客户甲收货人</span></div>
+      </div>
+    </div>
+    <div class="foot">
+      <div class="copies"><span>补打沿用原单号与原版次，历史 failed 打印任务保留可追溯。</span></div>
+      <div class="page-no">第 1 / 1 页</div>
+    </div>
+    <div class="tear"></div>
+  </div>
+
+  <div class="stage-head">
+    <span class="chip">标记示例 · 作废（U89）</span>
+    <span class="chip">旧版 void · 回收纸单</span>
+  </div>
+  <div class="sheet">
+    <div class="mark void"><span>作废</span></div>
+    <div class="hd">
+      <div class="shop">富家生物<small>送货单 · 作废标记示例</small></div>
+      <div class="copy-tag">客户联<span>VOID</span></div>
+    </div>
+    <div class="meta">
+      <div><b>单号：</b><span class="u">SH202612200001</span></div>
+      <div><b>版本：</b><span class="u s">v1</span></div>
+      <div><b>作废原因：</b><span class="u l">收货地址变更，升版 v2</span></div>
+    </div>
+    <div class="cust">
+      <div class="row">
+        <div><span class="k">客户：</span><span class="u xl">客户甲</span></div>
+        <div><span class="k">收货人：</span><span class="u">客户甲收货人</span></div>
+      </div>
+    </div>
+    <div class="foot">
+      <div class="copies"><span>旧版作废后仅保留快照可追溯；同一送货单任一时刻只有 1 版 active。</span></div>
+      <div class="page-no">第 1 / 1 页</div>
+    </div>
+    <div class="tear"></div>
+  </div>
+</div>
+</body>
+</html>

@@ -1,0 +1,122 @@
+.item-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--space-2) 0;
+  border-bottom: 1rpx solid var(--color-border-hairline);
+}
+
+.item-row:last-child {
+  border-bottom: none;
+}
+
+.item-main {
+  flex: 1;
+  min-width: 0;
+  padding-right: 20rpx;
+}
+
+.item-name {
+  font-size: var(--font-body-size);
+  line-height: var(--font-body-line-height);
+  margin-bottom: 6rpx;
+}
+
+.qty-input {
+  width: 140rpx;
+  text-align: center;
+  padding: 16rpx 12rpx;
+}
+
+.amount-input {
+  width: 200rpx;
+  text-align: right;
+  padding: 12rpx 16rpx;
+}
+
+.input-error {
+  border: 1rpx solid var(--color-border-danger);
+}
+
+.row-error {
+  color: var(--color-text-danger);
+  font-size: var(--font-caption-size);
+  line-height: var(--font-caption-line-height);
+  margin-top: 6rpx;
+}
+
+.empty-inline {
+  padding: 12rpx 0;
+}
+
+.preview-error {
+  margin-top: 12rpx;
+  color: var(--color-text-warning);
+  font-size: var(--font-secondary-size);
+  line-height: var(--font-secondary-line-height);
+}
+
+.picker-value {
+  color: var(--color-text-link);
+  font-size: var(--font-body-size);
+  line-height: var(--font-body-line-height);
+}
+
+.right-value {
+  max-width: 65%;
+  text-align: right;
+  line-height: 1.5;
+}
+
+.result-actions {
+  margin-top: 24rpx;
+  justify-content: flex-end;
+}
+
+.total {
+  font-size: var(--font-price-size);
+  line-height: var(--font-price-line-height);
+  font-weight: var(--font-price-weight);
+}
+
+.load-error-detail {
+  margin-top: var(--space-2);
+  word-break: break-all;
+}
+
+.proofs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16rpx;
+  margin-bottom: 16rpx;
+}
+
+.proof {
+  width: 180rpx;
+}
+
+.proof-image {
+  width: 180rpx;
+  height: 180rpx;
+  border-radius: var(--radius-input);
+  background: var(--color-bg-inset);
+}
+
+.proof-remove {
+  margin-top: 8rpx;
+  text-align: center;
+  font-size: var(--font-caption-size);
+  line-height: var(--font-caption-line-height);
+  color: var(--color-text-link);
+}
+
+.field-error {
+  margin-top: 8rpx;
+  color: var(--color-text-danger);
+  font-size: var(--font-caption-size);
+  line-height: var(--font-caption-line-height);
+}
+
+.retry-proof {
+  margin-top: 12rpx;
+}

@@ -1,0 +1,105 @@
+.search {
+  display: flex;
+  align-items: center;
+  gap: 16rpx;
+  margin-bottom: 16rpx;
+}
+
+.search-input {
+  flex: 1;
+}
+
+.list-count {
+  margin: 0 4rpx 12rpx;
+}
+
+/* P-SAL-P2-6：搜索框内清空关键词（有词时显示），复位结果与分页 */
+.search-clear {
+  color: var(--color-text-link);
+  font-size: var(--font-caption-size);
+  line-height: var(--font-caption-line-height);
+  min-height: var(--layout-tap-target-min);
+  display: flex;
+  align-items: center;
+  flex: none;
+}
+
+.customer-cell {
+  display: block;
+}
+
+.sk-line-wrap {
+  display: flex;
+  align-items: center;
+}
+
+.sk-customer-avatar {
+  width: 72rpx;
+  height: 72rpx;
+  border-radius: 50%;
+  flex: none;
+}
+
+.sk-customer-name {
+  height: 42rpx;
+}
+
+.sk-customer-name-bar {
+  width: 58%;
+  height: 28rpx;
+}
+
+.sk-customer-meta {
+  height: 34rpx;
+  margin-top: 8rpx;
+}
+
+.sk-customer-meta-bar {
+  width: 72%;
+  height: 24rpx;
+}
+
+.sk-customer-meta-bar--short {
+  width: 46%;
+}
+
+.customer-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 20rpx;
+}
+
+.customer-avatar {
+  width: 72rpx;
+  height: 72rpx;
+  border-radius: 50%;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--color-bg-selected);
+  color: var(--color-text-link);
+  font-size: var(--font-body-size);
+  line-height: var(--font-body-line-height);
+  font-weight: var(--font-weight-semibold);
+}
+
+.customer-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.customer-name {
+  font-size: var(--font-body-strong-size);
+  line-height: var(--font-body-strong-line-height);
+  font-weight: var(--font-weight-semibold);
+}
+
+.customer-meta {
+  margin-top: 8rpx;
+}
+
+.list-tip {
+  text-align: center;
+  padding: 24rpx 0;
+}

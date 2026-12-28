@@ -1,0 +1,53 @@
+.empty-inline {
+  padding: 12rpx 0;
+}
+
+.incoming-row {
+  padding: 16rpx 0;
+  border-bottom: 1rpx solid var(--color-border-hairline);
+}
+
+.incoming-row:last-child {
+  border-bottom: none;
+}
+
+.incoming-line {
+  margin-top: 8rpx;
+}
+
+.incoming-actions {
+  margin-top: 16rpx;
+  justify-content: flex-end;
+}
+
+.picker-value {
+  color: var(--color-text-link);
+  font-size: var(--font-body-size);
+  line-height: var(--font-body-line-height);
+}
+
+.reason-input {
+  margin: 16rpx 0;
+}
+
+.apply-btn {
+  margin-top: 8rpx;
+}
+
+.load-error-detail {
+  margin-top: var(--space-2);
+  word-break: break-all;
+}
+
+/* can_transfer 门控——不可转单原因 */
+.transfer-blocked-reason {
+  color: var(--color-text-warning);
+  line-height: 1.6;
+}
+
+/* 提交成功中性结果态 */
+.submit-success-box {
+  padding: var(--space-3);
+  border-radius: var(--radius-card);
+  background: var(--color-bg-inset);
+}

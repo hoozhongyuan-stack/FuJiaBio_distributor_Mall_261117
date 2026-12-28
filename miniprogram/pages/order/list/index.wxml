@@ -1,0 +1,142 @@
+<view class="page-plain list-page {{reduceMotion ? 'reduce-motion' : ''}}">
+  <!-- 页标题统一由导航栏（wx.setNavigationBarTitle）承载，页内不再重复渲染同文案 header，避免双标题。 -->
+  <view class="tabs tabs--pill tabs--six">
+    <view
+      class="tab {{index === activeIndex ? 'tab-active' : ''}}"
+      wx:for="{{tabs}}"
+      wx:key="key"
+      data-index="{{index}}"
+      bindtap="onTabTap"
+    >{{item.label}}</view>
+  </view>
+
+  <!-- 筛选条：下单日期区间 + 关键词（GET /orders 既有能力；设计稿疑点 #15） -->
+  <view class="filter-bar">
+    <view class="filter-row">
+      <picker class="filter-picker" mode="date" value="{{dateFrom}}" bindchange="onDateFromChange">
+        <view class="filter-date">{{dateFrom || '开始日期'}}</view>
+      </picker>
+      <view class="muted">至</view>
+      <picker class="filter-picker" mode="date" value="{{dateTo}}" bindchange="onDateToChange">
+        <view class="filter-date">{{dateTo || '结束日期'}}</view>
+      </picker>
+      <view class="muted filter-clear" wx:if="{{hasActiveFilters}}" bindtap="onClearFilters">清空</view>
+    </view>
+    <view class="filter-row">
+      <input
+        class="input filter-input"
+        placeholder="订单号 / 收货人 / 收货手机号"
+        value="{{keyword}}"
+        bindinput="onKeywordInput"
+        confirm-type="search"
+        bindconfirm="onSearch"
+      />
+      <view class="btn btn-primary btn-small" bindtap="onSearch">查询</view>
+    </view>
+  </view>
+
+  <!-- 首屏骨架：按真实 .cell 分行（接口无商品图字段，不画缩略图） -->
+  <view
+    class="skeleton-host {{skeletonState === 'loading' ? 'skeleton-host--loading' : ''}} {{skeletonState === 'exiting' ? 'skeleton-host--exiting' : ''}}"
+    wx:if="{{loading && skeletonState !== 'done'}}"
+    data-skeleton-slow="{{skeletonSlow}}"
+  >
+    <view class="cell order-cell" wx:for="{{[1, 2, 3]}}" wx:key="*this">
+      <view class="row">
+        <view class="sk-line-wrap sk-order-no"><view class="skeleton sk-order-no-bar"></view></view>
+        <view class="skeleton sk-order-status"></view>
+      </view>
+      <view class="sk-line-wrap sk-order-meta"><view class="skeleton sk-order-meta-bar"></view></view>
+      <view class="row order-foot">
+        <view class="sk-line-wrap sk-order-time"><view class="skeleton sk-order-time-bar"></view></view>
+        <view class="col order-amount">
+          <view class="sk-line-wrap sk-order-amount"><view class="skeleton sk-order-amount-bar"></view></view>
+          <view class="sk-line-wrap sk-order-paid"><view class="skeleton sk-order-paid-bar"></view></view>
+        </view>
+      </view>
+    </view>
+  </view>
+
+  <!-- 8s 超时切 E6（保留 Tab 与筛选） -->
+  <view class="empty" wx:elif="{{timedOut}}">
+    <image class="empty__icon" src="/assets/empty/empty-network@3x.png" mode="aspectFit" />
+    <view class="empty__title">内容没加载出来</view>
+    <view class="empty__desc">网络正常时重试一次通常能恢复</view>
+    <view class="empty__action" bindtap="retry">重新加载</view>
+  </view>
+
+  <!-- 403：当前账号无订单查看权限（描述随 backLabel 切换：无栈时引导回首页） -->
+  <view class="empty" wx:elif="{{errorKind === 'forbidden'}}">
+    <image class="empty__icon" src="/assets/empty/empty-permission@3x.png" mode="aspectFit" />
+    <view class="empty__title">当前账号不能查看订单</view>
+    <view class="empty__desc">{{backLabel === '回到首页' ? '该账号没有查看订单的权限，请回到首页或切换账号后重试' : '该账号没有查看订单的权限，可返回或切换账号后重试'}}</view>
+    <view class="empty__action" bindtap="goBack">{{backLabel}}</view>
+    <view class="empty__link" wx:if="{{requestId}}" bindtap="copyRequestId">复制 request_id：{{requestId}}</view>
+  </view>
+
+  <!-- 404：订单列表不存在或暂不可用（文案随 backLabel 切换：无栈时引导回首页） -->
+  <view class="empty" wx:elif="{{errorKind === 'notFound'}}">
+    <image class="empty__icon" src="/assets/empty/empty-error@3x.png" mode="aspectFit" />
+    <view class="empty__title">订单列表不存在或暂不可用</view>
+    <view class="empty__desc">{{backLabel === '回到首页' ? '未找到可查看的订单列表（可能已失效或暂不可用），请回到首页后重试' : '未找到可查看的订单列表（可能已失效或暂不可用），请返回后重试'}}</view>
+    <view class="empty__action" bindtap="goBack">{{backLabel}}</view>
+    <view class="empty__link" wx:if="{{requestId}}" bindtap="copyRequestId">复制 request_id：{{requestId}}</view>
+  </view>
+
+  <view class="error-box" wx:elif="{{errorMessage && items.length === 0}}">
+    <view>{{errorMessage}}</view>
+    <view class="error-actions">
+      <view bindtap="retry">重新加载</view>
+      <view wx:if="{{requestId}}" bindtap="copyRequestId">复制 request_id：{{requestId}}</view>
+    </view>
+  </view>
+
+  <!-- E2 筛选无结果（保留 Tab 与筛选条） -->
+  <view class="empty" wx:elif="{{filteredEmpty || (items.length === 0 && hasActiveFilters)}}">
+    <image class="empty__icon" src="/assets/empty/empty-filter@3x.png" mode="aspectFit" />
+    <view class="empty__title">没有符合条件的订单</view>
+    <view class="empty__desc">试试调整订单状态或日期范围</view>
+    <view class="empty__action" bindtap="onClearFilters">清空筛选条件</view>
+  </view>
+
+  <!-- E1 正常无数据：各 Tab 共用，按 Tab 微调首句 -->
+  <view class="empty" wx:elif="{{items.length === 0}}">
+    <image class="empty__icon" src="/assets/empty/empty-order@3x.png" mode="aspectFit" />
+    <view class="empty__title">{{emptyText}}</view>
+    <view class="empty__desc">选好商品提交订单后，进度会显示在这里</view>
+    <view class="empty__action" bindtap="goIndex">去下单</view>
+  </view>
+
+  <block wx:else>
+    <!-- 有缓存内容的静默刷新失败：保留列表 + 顶部提示条 -->
+    <view class="notice-bar" wx:if="{{errorMessage}}">
+      <view class="notice-bar__text">刷新失败：{{errorMessage}}</view>
+      <view class="notice-bar__action" bindtap="retry">重试</view>
+    </view>
+
+    <view
+      class="cell order-cell"
+      wx:for="{{items}}"
+      wx:key="order_no"
+      data-no="{{item.order_no}}"
+      bindtap="goDetail"
+    >
+      <view class="row">
+        <view class="order-no mono num">{{item.order_no}}</view>
+        <view class="order-status tag--status status-tone--{{item.status_tone}}">{{item.status_text}}</view>
+      </view>
+      <view class="muted order-meta">{{item.company_name}} · {{item.warehouse_name}} · {{item.channel_text}}</view>
+      <view class="muted order-summary" wx:if="{{item.summary_text}}">{{item.summary_text}}</view>
+      <view class="row order-foot">
+        <view class="muted">{{item.placed_text}}</view>
+        <view class="col order-amount">
+          <view class="price num">¥{{item.payable_text}}</view>
+          <view class="muted num">{{item.payment_text}} · 已付 ¥{{item.paid_text}}</view>
+        </view>
+      </view>
+      <view class="tag tag-warn overdue" wx:if="{{item.cod_overdue}}">货到付款已逾期</view>
+    </view>
+
+    <view class="muted list-tip">{{finished ? '没有更多了' : '上拉加载更多'}}</view>
+  </block>
+</view>

@@ -1,0 +1,173 @@
+.list-page {
+  padding-bottom: 48rpx;
+}
+
+/* 胶囊页签：10 个状态横向滚动（复用全局 .tabs--pill 胶囊视觉，不换行） */
+.tabs--scroll {
+  display: flex;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  overflow-y: hidden;
+  gap: 4rpx;
+  padding: 8rpx;
+  box-sizing: border-box;
+}
+
+.tabs--scroll .tab {
+  flex: none;
+  padding: 0 24rpx;
+}
+
+.order-filter {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: var(--color-bg-selected);
+  border-radius: var(--radius-input);
+  padding: 16rpx 24rpx;
+  margin-bottom: 16rpx;
+}
+
+.order-filter-clear {
+  font-size: var(--font-caption-size);
+  line-height: var(--font-caption-line-height);
+  color: var(--color-text-link);
+}
+
+.after-sale-cell {
+  position: relative;
+}
+
+.after-sale-no {
+  font-size: var(--font-body-strong-size);
+  line-height: var(--font-body-strong-line-height);
+  font-weight: var(--font-weight-semibold);
+}
+
+/* 状态只用文字色（.status-tone--*），不加胶囊：字号/字重由本类提供 */
+.after-sale-status {
+  font-size: var(--font-caption-size);
+  line-height: var(--font-caption-line-height);
+  font-weight: var(--font-weight-medium);
+}
+
+.after-sale-meta {
+  margin-top: 8rpx;
+}
+
+.after-sale-items {
+  margin-top: 12rpx;
+  font-size: var(--font-secondary-size);
+  line-height: 1.5;
+}
+
+.after-sale-foot {
+  margin-top: 12rpx;
+}
+
+/* C9：列表价用主文本色 */
+.after-sale-foot .price {
+  color: var(--color-text-primary);
+}
+
+.after-sale-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 16rpx;
+}
+
+/* 行内右对齐次级控件：与骨架 sk-as-apply（66rpx 高 / 140rpx 最小宽）同位置同尺寸，不抢整行点击主操作 */
+.after-sale-apply {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 140rpx;
+  height: 66rpx;
+  padding: 0 12rpx;
+  border-radius: var(--radius-pill);
+  background: var(--color-action-secondary-bg);
+  color: var(--color-action-secondary-text);
+  font-size: var(--font-caption-size);
+  line-height: 1;
+  font-weight: var(--font-weight-medium);
+  box-sizing: border-box;
+}
+
+/* 骨架与真实 .cell 同构 */
+.sk-line-wrap {
+  display: flex;
+  align-items: center;
+}
+
+.sk-as-no {
+  height: 42rpx;
+}
+
+.sk-as-no-bar {
+  width: 220rpx;
+  height: 28rpx;
+}
+
+.sk-as-status {
+  height: 34rpx;
+}
+
+.sk-as-status-bar {
+  width: 96rpx;
+  height: 24rpx;
+}
+
+.sk-as-meta {
+  height: 34rpx;
+  margin-top: 8rpx;
+}
+
+.sk-as-meta-bar {
+  width: 62%;
+  height: 24rpx;
+}
+
+.sk-as-items {
+  height: 39rpx;
+  margin-top: 12rpx;
+}
+
+.sk-as-items-bar {
+  width: 78%;
+  height: 24rpx;
+}
+
+.sk-as-time {
+  height: 34rpx;
+}
+
+.sk-as-time-bar {
+  width: 160rpx;
+  height: 24rpx;
+}
+
+.sk-as-amount {
+  height: 42rpx;
+}
+
+.sk-as-amount-bar {
+  width: 96rpx;
+  height: 28rpx;
+}
+
+.sk-as-apply {
+  height: 66rpx;
+  margin-top: 16rpx;
+  justify-content: flex-end;
+}
+
+.sk-as-apply-bar {
+  width: 140rpx;
+  height: 66rpx;
+}
+
+.list-tip {
+  text-align: center;
+  padding: 20rpx 0;
+}

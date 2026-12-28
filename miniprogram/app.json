@@ -1,0 +1,109 @@
+{
+  "pages": [
+    "pages/index/index",
+    "pages/category/index",
+    "pages/cart/index",
+    "pages/profile/index",
+    "pages/checkout/index",
+    "pages/product/detail/index",
+    "pages/address/list/index",
+    "pages/address/edit/index",
+    "pages/register/index",
+    "pages/order/result/index",
+    "pages/order/list/index",
+    "pages/order/detail/index",
+    "pages/coupon/list/index",
+    "pages/coupon/center/index",
+    "pages/frequent/index",
+    "pages/invoice/list/index",
+    "pages/marketing/home/index",
+    "pages/marketing/page/index",
+    "pages/notifications/index"
+  ],
+  "tabBar": {
+    "custom": true,
+    "list": [
+      {
+        "pagePath": "pages/index/index",
+        "text": "首页",
+        "iconPath": "assets/tabbar/tab-home-normal.png",
+        "selectedIconPath": "assets/tabbar/tab-home-active.png"
+      },
+      {
+        "pagePath": "pages/category/index",
+        "text": "分类",
+        "iconPath": "assets/tabbar/tab-category-normal.png",
+        "selectedIconPath": "assets/tabbar/tab-category-active.png"
+      },
+      {
+        "pagePath": "pages/cart/index",
+        "text": "购物车",
+        "iconPath": "assets/tabbar/tab-cart-normal.png",
+        "selectedIconPath": "assets/tabbar/tab-cart-active.png"
+      },
+      {
+        "pagePath": "pages/profile/index",
+        "text": "我的",
+        "iconPath": "assets/tabbar/tab-profile-normal.png",
+        "selectedIconPath": "assets/tabbar/tab-profile-active.png"
+      }
+    ]
+  },
+  "subPackages": [
+    {
+      "root": "packages/salesman",
+      "name": "salesman",
+      "pages": [
+        "pages/home/index",
+        "pages/assist/customers/index",
+        "pages/assist/cart/index",
+        "pages/commission/index",
+        "pages/customer/detail/index",
+        "pages/customer-picker/index",
+        "pages/performance/index",
+        "pages/follow-up/index",
+        "pages/visit/index",
+        "pages/invite/index"
+      ]
+    },
+    {
+      "root": "packages/delivery",
+      "name": "delivery",
+      "pages": [
+        "pages/home/index",
+        "pages/pool/index",
+        "pages/pool/detail/index",
+        "pages/tasks/index",
+        "pages/task/detail/index",
+        "pages/sign/index",
+        "pages/transfer/index",
+        "pages/reject/index",
+        "pages/fees/index"
+      ]
+    },
+    {
+      "root": "packages/aftersale",
+      "name": "aftersale",
+      "pages": [
+        "pages/home/index",
+        "pages/create/index",
+        "pages/detail/index"
+      ]
+    }
+  ],
+  "window": {
+    "navigationBarTitleText": "订货",
+    "navigationBarBackgroundColor": "#ffffff",
+    "navigationBarTextStyle": "black",
+    "backgroundColor": "#f5f6f8"
+  },
+  "permission": {
+    "scope.userLocation": {
+      "desc": "用于拜访打卡记录现场位置"
+    }
+  },
+  "requiredPrivateInfos": ["getLocation"],
+  "style": "v2",
+  "lazyCodeLoading": "requiredComponents",
+  "sitemapLocation": "sitemap.json"
+}

@@ -1,0 +1,169 @@
+<view class="page-plain {{reduceMotion ? 'reduce-motion' : ''}}">
+  <!-- 首屏骨架：CARD 指标 4 格（数字条 40rpx + 标签 24rpx）+ 入口占位，与真实首屏同构 -->
+  <view
+    class="skeleton-host {{skeletonState === 'loading' ? 'skeleton-host--loading' : ''}} {{skeletonState === 'exiting' ? 'skeleton-host--exiting' : ''}}"
+    wx:if="{{!loaded && !notCourier && !timedOut && !errorMessage && skeletonState !== 'done'}}"
+    data-skeleton-slow="{{skeletonSlow}}"
+  >
+    <view class="card">
+      <view class="sk-line-wrap sk-card-title"><view class="skeleton sk-title-bar"></view></view>
+      <view class="skeleton-card__metrics metrics">
+        <view class="skeleton-card__metric" wx:for="{{[1, 2, 3, 4]}}" wx:key="*this">
+          <view class="skeleton skeleton-card__metric-value"></view>
+          <view class="skeleton skeleton-card__metric-label"></view>
+        </view>
+      </view>
+    </view>
+    <view class="card">
+      <view class="sk-line-wrap sk-card-title"><view class="skeleton sk-title-bar"></view></view>
+      <view wx:for="{{[1, 2, 3]}}" wx:key="*this">
+        <view class="entry-row">
+          <view class="col entry-main">
+            <view class="sk-line-wrap sk-entry-title"><view class="skeleton sk-entry-title-bar"></view></view>
+            <view class="sk-line-wrap sk-entry-desc"><view class="skeleton sk-entry-desc-bar"></view></view>
+          </view>
+          <view class="skeleton sk-entry-arrow"></view>
+        </view>
+        <view class="divider" wx:if="{{index < 2}}"></view>
+      </view>
+    </view>
+  </view>
+
+  <!-- E6：加载失败 / 8s 超时（整页，保留重试） -->
+  <view class="empty" wx:elif="{{!loaded && !notCourier && (timedOut || (errorMessage && errorKind !== 'offline'))}}">
+    <image class="empty__icon" src="/assets/empty/empty-network@3x.png" mode="aspectFit" />
+    <view class="empty__title">内容没加载出来</view>
+    <view class="empty__desc">网络正常时重试一次通常能恢复</view>
+    <view class="empty__action" bindtap="retry">重新加载</view>
+    <view class="muted load-error-detail" wx:if="{{errorMessage}}">{{errorMessage}}</view>
+    <view class="empty__link" wx:if="{{requestId}}" bindtap="copyRequestId">复制 request_id：{{requestId}}</view>
+  </view>
+
+  <!-- E7：网络断开（顶部条 + 空态，同屏只保留一个「重新加载」动作） -->
+  <block wx:elif="{{!loaded && !notCourier && errorKind === 'offline'}}">
+    <view class="notice-bar">
+      <view class="notice-bar__text">网络已断开</view>
+    </view>
+    <view class="empty">
+      <image class="empty__icon" src="/assets/empty/empty-network@3x.png" mode="aspectFit" />
+      <view class="empty__title">网络已断开</view>
+      <view class="empty__desc">检查网络后下拉刷新，已加载的内容仍可查看</view>
+      <view class="empty__action" bindtap="retry">重新加载</view>
+    </view>
+  </block>
+
+  <!-- E3：非配送员 / 无配送权限（整页，不先展示部分内容） -->
+  <view class="empty" wx:elif="{{notCourier}}">
+    <image class="empty__icon" src="/assets/empty/empty-permission@3x.png" mode="aspectFit" />
+    <view class="empty__title">当前身份不能接单配送</view>
+    <view class="empty__desc">仅配送员可进入配送工作台，请切换配送员身份后重试</view>
+    <view class="empty__action" bindtap="goBack">回到首页</view>
+  </view>
+
+  <block wx:elif="{{loaded}}">
+    <!-- 有缓存内容时静默刷新失败：保留内容 + 顶部提示条 -->
+    <view class="notice-bar" wx:if="{{errorMessage}}">
+      <view class="notice-bar__text" wx:if="{{errorKind === 'offline'}}">网络已断开</view>
+      <view class="notice-bar__text" wx:else>刷新失败：{{errorMessage}}</view>
+      <view class="notice-bar__action" bindtap="retry">重试</view>
+    </view>
+
+    <view class="card">
+      <view class="row hero-head">
+        <view class="muted">本月已赚配送费</view>
+        <view class="hero-link" bindtap="goFees">查看明细 ›</view>
+      </view>
+      <view class="hero-value price num">{{monthTotalText}}</view>
+      <view class="muted hero-sub">今日配送费 {{todayFeeText}} · 今日已签收 {{todaySigned}} 单</view>
+      <view class="card-title overview-title">今日概览</view>
+      <view class="metrics">
+        <view class="metric">
+          <view class="metric-value num">{{todaySigned}}</view>
+          <view class="metric-label">今日签收</view>
+        </view>
+        <view class="metric">
+          <view class="metric-value num">{{pendingDelivery}}</view>
+          <view class="metric-label">待配送</view>
+        </view>
+        <view class="metric">
+          <view class="metric-value num">{{delivering}}</view>
+          <view class="metric-label">配送中</view>
+        </view>
+        <view class="metric">
+          <view class="metric-value num">{{completed}}</view>
+          <view class="metric-label">累计签收</view>
+        </view>
+      </view>
+    </view>
+
+    <view class="card">
+      <view class="card-title">待办入口</view>
+      <view class="entry-row" bindtap="goPool">
+        <image class="entry-icon" src="/packages/delivery/assets/icons/neutral/zap@3x.png" mode="aspectFit" />
+        <view class="col entry-main">
+          <view class="entry-title">抢单大厅</view>
+          <view class="muted entry-desc">查看待抢任务，先到先得</view>
+        </view>
+        <image class="entry-chevron" src="/packages/delivery/assets/icons/neutral/chevron-right@3x.png" mode="aspectFit" />
+      </view>
+      <view class="divider"></view>
+      <view class="entry-row" bindtap="goTasks">
+        <image class="entry-icon" src="/packages/delivery/assets/icons/neutral/receipt@3x.png" mode="aspectFit" />
+        <view class="col entry-main">
+          <view class="entry-title">我的配送</view>
+          <view class="muted entry-desc">{{pendingCount}} 单待处理 · 全部 / 待配送 / 配送中 / 异常 / 已签收</view>
+        </view>
+        <image class="entry-chevron" src="/packages/delivery/assets/icons/neutral/chevron-right@3x.png" mode="aspectFit" />
+      </view>
+      <view class="divider"></view>
+      <view class="entry-row" bindtap="goTransferRequests">
+        <image class="entry-icon" src="/packages/delivery/assets/icons/neutral/transfer@3x.png" mode="aspectFit" />
+        <view class="col entry-main">
+          <view class="entry-title">转单申请</view>
+          <view class="muted entry-desc" wx:if="{{transferLoaded}}">{{transferCountText}} · 申请转单与待我确认</view>
+          <view class="muted entry-desc" wx:elif="{{transferError}}">待确认数量获取失败（{{transferCountText}}）</view>
+          <view class="muted entry-desc" wx:else>{{transferCountText}} · 加载中…</view>
+        </view>
+        <view class="retry-link" wx:if="{{transferError}}" catchtap="retryTransferCount">重试</view>
+        <image class="entry-chevron" wx:else src="/packages/delivery/assets/icons/neutral/chevron-right@3x.png" mode="aspectFit" />
+      </view>
+      <view class="divider"></view>
+      <view class="entry-row" bindtap="goFees">
+        <image class="entry-icon" src="/packages/delivery/assets/icons/neutral/wallet@3x.png" mode="aspectFit" />
+        <view class="col entry-main">
+          <view class="entry-title">我的配送费</view>
+          <view class="muted entry-desc">已结算 / 待结算 / 待签收预估与逐单明细</view>
+        </view>
+        <image class="entry-chevron" src="/packages/delivery/assets/icons/neutral/chevron-right@3x.png" mode="aspectFit" />
+      </view>
+    </view>
+
+    <view class="card">
+      <view class="card-title">代收货款待上交</view>
+      <block wx:if="{{cashLoaded}}">
+        <view class="row cash-total-row">
+          <view class="muted">待上交合计</view>
+          <view class="cash-total price num">{{cashOutstandingText}}</view>
+        </view>
+        <view class="muted inline-state" wx:if="{{cashItems.length === 0}}">没有待上交的代收货款</view>
+        <view class="cash-row" wx:for="{{cashItems}}" wx:key="task_no">
+          <view class="row">
+            <view class="strong mono num">{{item.task_no}}</view>
+            <view class="tag">{{item.status_text}}</view>
+          </view>
+          <view class="muted cash-line">订单号 <text class="mono num">{{item.order_no}}</text></view>
+          <view class="muted cash-line">签收 {{item.signed_at_text}}</view>
+          <view class="row cash-line">
+            <view class="muted">应收 {{item.receivable_text}} · 已交 {{item.confirmed_text}}</view>
+            <view class="num">待上交 {{item.outstanding_text}}</view>
+          </view>
+        </view>
+        <view class="muted cash-note">代收货款交给财务，单独核对，不计入配送收入。</view>
+      </block>
+      <block wx:else>
+        <view class="muted inline-state">代收货款暂未获取<text wx:if="{{cashError}}">：{{cashError}}</text></view>
+        <view class="btn btn-plain btn-small retry-btn" bindtap="retryExtras">重新加载</view>
+      </block>
+    </view>
+  </block>
+</view>

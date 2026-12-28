@@ -1,0 +1,9 @@
+{
+  "desc": "M0 骨架，暂不开放索引",
+  "rules": [
+    {
+      "action": "disallow",
+      "page": "*"
+    }
+  ]
+}

@@ -1,0 +1,650 @@
+//! 「授权变更」用例（③ 权限组四维 + ② 会话失效 + ⑦ 审计 + outbox）。
+//!
+//! 授权项变更必须在**同一事务**里 bump 组内每个身份的 `auth_version`（ADR-003 D2），
+//! 漏 bump 视为缺陷：旧会话会继续拿着变更前的权限跑。审计与 outbox 也走同一事务，
+//! 保证「改了权限但没留痕」不可能发生。
+
+use std::sync::Arc;
+
+use b2b_core::ports::UnitOfWork;
+use b2b_core::{AppError, FieldError};
+use b2b_modules::{
+    AuditEntry, AuditResult, IdentityFacade, NewOutboxEvent, PERMISSION_CODES, PermissionGroupView,
+    PlatformFacade,
+};
+use serde_json::json;
+
+use crate::actor::AuditActor;
+
+/// 操作日志授权项（仅 Staff 管理组，受控引导授予，限制转授）。
+pub const AUDIT_VIEW_PERMISSION: &str = "audit.view";
+
+/// 业务员档案授权项（B3/S3：仅 Staff 管理组，受控引导授予，限制转授）。
+pub const SALESMAN_MANAGE_PERMISSION: &str = "salesman.manage";
+
+/// 后台设置与凭据授权项（B3/S6、S7：仅 Staff 管理组，受控引导授予，限制转授）。
+pub const SETTINGS_MANAGE_PERMISSION: &str = "settings.manage";
+
+/// 协议管理授权项（B3/S10：仅 Staff 管理组，受控引导授予，限制转授）。
+pub const AGREEMENT_MANAGE_PERMISSION: &str = "agreement.manage";
+
+/// 素材与素材分组写授权项（B3/S9：仅 Staff 管理组，受控引导授予，限制转授）。
+pub const MATERIAL_MANAGE_PERMISSION: &str = "material.manage";
+
+/// 可引导授予码：迁移不回填，允许同时持有 `admin.identity` + `admin.permission`
+/// 的引导账号向**任意非本组 Staff 管理组**授予（自身无需先持有该码）。
+///
+/// 当前包含：`audit.view`（S18）、`salesman.manage`（S3）、`settings.manage`（S6/S7）、
+/// `agreement.manage`（S10）、`material.manage`（S9）。
+/// 普通持有者不得转授；目标组含非 Staff 身份时拒绝（防止业务员被配上后 `scope=all` 管全员）。
+/// 新增引导码只改本集合，不再逐条写 `if`。
+pub const BOOTSTRAP_GRANTABLE_PERMISSIONS: &[&str] = &[
+    AUDIT_VIEW_PERMISSION,
+    SALESMAN_MANAGE_PERMISSION,
+    SETTINGS_MANAGE_PERMISSION,
+    AGREEMENT_MANAGE_PERMISSION,
+    MATERIAL_MANAGE_PERMISSION,
+];
+
+/// 敏感授权项：即使满足「子集」也必须额外留痕，且禁止通过改自己所在组获得（H1）。
+pub const SENSITIVE_PERMISSIONS: &[&str] = &[
+    "admin.identity",
+    "admin.permission",
+    "audit.view",
+    "salesman.manage",
+    "settings.manage",
+    "agreement.manage",
+    "material.manage",
+    "cost.view",
+    "export.execute",
+];
+
+/// 委派校验失败原因（对外的统一错误码仍是 403）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DelegationError {
+    /// 不允许修改自己所在的权限组（避免自我提权/自我降权）。
+    OwnGroup,
+    /// 请求授予的授权项超出操作者当前有效授权。
+    Missing(Vec<String>),
+    /// 引导授予码仅允许授予 Staff 管理组（组内含非 Staff 身份时拒绝）。
+    BootstrapPermissionNonStaffGroup,
+}
+
+/// 委派校验：授予集合必须 ⊆ 操作者当前有效授权，且不得修改自己所在组（H1）。
+///
+/// [`BOOTSTRAP_GRANTABLE_PERMISSIONS`] 例外：迁移不回填，允许同时持有
+/// `admin.identity` + `admin.permission` 的引导账号向**任意非本组 Staff 管理组**授予
+/// （即使引导账号自身尚未持有该码）；当前包含 `audit.view`、`salesman.manage`、
+/// `settings.manage`、`agreement.manage`、`material.manage`。注意这不是「仅首次」语义：当前没有一次性标记，
+/// 可重复分发；口径见 `docs/walkthrough/执行批次.md`。其余持有者不得转授（限制转授）。
+/// 单独抽成纯函数，便于单测覆盖提权路径。
+pub fn ensure_delegatable(
+    actor_group_id: Option<i64>,
+    target_group_id: i64,
+    requested: &[String],
+    actor_permissions: &[String],
+) -> Result<(), DelegationError> {
+    if actor_group_id == Some(target_group_id) {
+        return Err(DelegationError::OwnGroup);
+    }
+
+    let is_bootstrap = actor_permissions
+        .iter()
+        .any(|code| code == "admin.identity")
+        && actor_permissions
+            .iter()
+            .any(|code| code == "admin.permission");
+    let missing: Vec<String> = requested
+        .iter()
+        .filter(|code| {
+            if BOOTSTRAP_GRANTABLE_PERMISSIONS.contains(&code.as_str()) {
+                !is_bootstrap
+            } else {
+                !actor_permissions.contains(*code)
+            }
+        })
+        .cloned()
+        .collect();
+    if missing.is_empty() {
+        Ok(())
+    } else {
+        Err(DelegationError::Missing(missing))
+    }
+}
+
+/// 授权变更用例。
+#[derive(Clone)]
+pub struct UpdatePermissionsWorkflow {
+    uow: Arc<dyn UnitOfWork>,
+    identity: Arc<IdentityFacade>,
+    platform: Arc<PlatformFacade>,
+}
+
+/// 授权变更结果。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UpdatePermissionsOutcome {
+    pub group_id: i64,
+    pub permissions: Vec<String>,
+    /// 被 bump 的身份数（= 组内成员数）。
+    pub affected_identities: usize,
+}
+
+impl UpdatePermissionsWorkflow {
+    #[must_use]
+    pub fn new(
+        uow: Arc<dyn UnitOfWork>,
+        identity: Arc<IdentityFacade>,
+        platform: Arc<PlatformFacade>,
+    ) -> Self {
+        Self {
+            uow,
+            identity,
+            platform,
+        }
+    }
+
+    /// 执行授权变更。
+    #[allow(clippy::too_many_arguments)]
+    pub async fn execute(
+        &self,
+        group_id: i64,
+        permissions: Vec<String>,
+        actor_permissions: &[String],
+        actor_group_id: Option<i64>,
+        actor: &AuditActor,
+        request_id: Option<&str>,
+    ) -> Result<UpdatePermissionsOutcome, AppError> {
+        let permissions = normalize_permissions(permissions)?;
+
+        // H1：先做委派校验；拒绝也要留审计（提权尝试必须可追溯）。
+        if let Err(denied) =
+            ensure_delegatable(actor_group_id, group_id, &permissions, actor_permissions)
+        {
+            self.audit_denied(group_id, &permissions, &denied, actor, request_id)
+                .await?;
+            tracing::warn!(
+                target_group = group_id,
+                actor_group = ?actor_group_id,
+                reason = ?denied,
+                "拒绝授权变更：超出操作者可委派范围"
+            );
+            return Err(AppError::Forbidden);
+        }
+
+        // 引导授予码（audit.view / salesman.manage / settings.manage / agreement.manage / material.manage）
+        // 禁止授予非 Staff 管理组
+        // （含非 Staff 身份即拒绝并留痕，防止业务员被配上后 scope=all 管全员）。
+        if permissions
+            .iter()
+            .any(|code| BOOTSTRAP_GRANTABLE_PERMISSIONS.contains(&code.as_str()))
+        {
+            let mut probe = self.uow.begin().await?;
+            match self
+                .identity
+                .group_has_non_staff_identity(&mut *probe, group_id)
+                .await
+            {
+                Ok(true) => {
+                    if let Err(rollback_err) = probe.rollback().await {
+                        tracing::warn!(error = %rollback_err, "引导授予码非 Staff 组探测回滚也失败");
+                    }
+                    let denied = DelegationError::BootstrapPermissionNonStaffGroup;
+                    self.audit_denied(group_id, &permissions, &denied, actor, request_id)
+                        .await?;
+                    tracing::warn!(
+                        target_group = group_id,
+                        reason = ?denied,
+                        "拒绝授予引导授予码：目标权限组含非 Staff 身份"
+                    );
+                    return Err(AppError::Forbidden);
+                }
+                Ok(false) => probe.commit().await?,
+                Err(err) => {
+                    if let Err(rollback_err) = probe.rollback().await {
+                        tracing::warn!(error = %rollback_err, "引导授予码非 Staff 组探测失败后回滚也失败");
+                    }
+                    return Err(err);
+                }
+            }
+        }
+
+        let mut tx = self.uow.begin().await?;
+        let result = self
+            .run(&mut *tx, group_id, permissions, actor, request_id)
+            .await;
+
+        match result {
+            Ok(outcome) => {
+                tx.commit().await?;
+                Ok(outcome)
+            }
+            Err(err) => {
+                if let Err(rollback_err) = tx.rollback().await {
+                    tracing::warn!(error = %rollback_err, "授权变更失败后回滚也失败");
+                }
+                Err(err)
+            }
+        }
+    }
+
+    /// 拒绝提权的审计：独立事务提交，保证「拒绝」也一定留痕。
+    async fn audit_denied(
+        &self,
+        group_id: i64,
+        requested: &[String],
+        denied: &DelegationError,
+        actor: &AuditActor,
+        request_id: Option<&str>,
+    ) -> Result<(), AppError> {
+        let mut tx = self.uow.begin().await?;
+        let mut audit = AuditEntry::ok(
+            "permission.change.denied",
+            "permission_group",
+            Some(group_id),
+        );
+        audit.result = AuditResult::Failed;
+        audit.actor_user_id = actor.user_id;
+        audit.actor_identity = actor.identity.clone();
+        audit.after_data = Some(json!({
+            "requested_permissions": requested,
+            "sensitive_permissions": requested
+                .iter()
+                .filter(|code| SENSITIVE_PERMISSIONS.contains(&code.as_str()))
+                .collect::<Vec<_>>(),
+            "reason": match denied {
+                DelegationError::OwnGroup => "不允许修改自己所在的权限组".to_owned(),
+                DelegationError::Missing(missing) => {
+                    format!("超出操作者当前有效授权：{}", missing.join(", "))
+                }
+                DelegationError::BootstrapPermissionNonStaffGroup => {
+                    "引导授予码仅允许授予 Staff 管理组".to_owned()
+                }
+            },
+        }));
+        audit.request_id = request_id.map(str::to_owned);
+        let result = self.platform.append_audit(&mut *tx, &audit).await;
+        match result {
+            Ok(()) => {
+                tx.commit().await?;
+                Ok(())
+            }
+            Err(err) => {
+                if let Err(rollback_err) = tx.rollback().await {
+                    tracing::warn!(error = %rollback_err, "提权拒绝审计回滚也失败");
+                }
+                Err(err)
+            }
+        }
+    }
+
+    async fn run(
+        &self,
+        tx: &mut dyn b2b_core::TransactionHandle,
+        group_id: i64,
+        permissions: Vec<String>,
+        actor: &AuditActor,
+        request_id: Option<&str>,
+    ) -> Result<UpdatePermissionsOutcome, AppError> {
+        let before = self
+            .identity
+            .group_by_id(tx, group_id)
+            .await?
+            .ok_or(AppError::NotFound)?;
+
+        let affected = self
+            .identity
+            .replace_group_permissions(tx, group_id, &permissions)
+            .await?;
+        if affected == 0 {
+            return Err(AppError::NotFound);
+        }
+
+        let members = self.identity.identities_in_group(tx, group_id).await?;
+        for member in &members {
+            self.identity.bump_auth_version(tx, *member).await?;
+        }
+
+        let mut audit = AuditEntry::ok("permission.change", "permission_group", Some(group_id));
+        audit.actor_user_id = actor.user_id;
+        audit.actor_identity = actor.identity.clone();
+        audit.before_data = Some(group_snapshot(&before));
+        audit.after_data = Some(json!({
+            "name": before.name,
+            "permissions": permissions,
+            "data_scope": data_scope_snapshot(&before),
+            "can_view_cost": before.can_view_cost,
+        }));
+        audit.request_id = request_id.map(str::to_owned);
+        self.platform.append_audit(tx, &audit).await?;
+
+        // 授权状态指纹做去重键：同一状态重复提交不会产生第二个事件。
+        let digest = b2b_core::auth::request_digest(
+            &permissions.iter().map(String::as_str).collect::<Vec<_>>(),
+        );
+        let dedupe_key = format!("permission.changed:{group_id}:{digest}");
+        self.platform
+            .enqueue_event(
+                tx,
+                NewOutboxEvent {
+                    event_type: "permission.changed",
+                    aggregate_type: "permission_group",
+                    aggregate_id: group_id,
+                    payload: json!({
+                        "group_id": group_id,
+                        "permissions": permissions,
+                        "affected_identities": members.len(),
+                    }),
+                    dedupe_key: Some(&dedupe_key),
+                },
+            )
+            .await?;
+
+        Ok(UpdatePermissionsOutcome {
+            group_id,
+            permissions,
+            affected_identities: members.len(),
+        })
+    }
+}
+
+fn group_snapshot(group: &PermissionGroupView) -> serde_json::Value {
+    json!({
+        "name": group.name,
+        "permissions": group.permissions,
+        "data_scope": data_scope_snapshot(group),
+        "can_view_cost": group.can_view_cost,
+    })
+}
+
+fn data_scope_snapshot(group: &PermissionGroupView) -> serde_json::Value {
+    json!({
+        "warehouse_ids": group.data.warehouse_ids,
+        "all_warehouses": group.data.all_warehouses,
+        "salesperson_scope": group.data.salesperson_scope.as_str(),
+        "customer_scope": group.data.customer_scope.as_str(),
+        "months_limit": group.data.months_limit,
+    })
+}
+
+/// 校验并规范化授权项：去重、排序（保证审计与去重键稳定），未知编码直接 422。
+fn normalize_permissions(permissions: Vec<String>) -> Result<Vec<String>, AppError> {
+    let mut unknown: Vec<FieldError> = Vec::new();
+    for code in &permissions {
+        if !PERMISSION_CODES.contains(&code.as_str()) {
+            unknown.push(FieldError::new(
+                "permissions",
+                format!("未知授权项：{code}"),
+            ));
+        }
+    }
+    if !unknown.is_empty() {
+        return Err(AppError::Validation(unknown));
+    }
+
+    let mut permissions = permissions;
+    permissions.sort();
+    permissions.dedup();
+    Ok(permissions)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unknown_permission_codes_are_rejected() {
+        let err = normalize_permissions(vec!["order.view".to_owned(), "root.all".to_owned()])
+            .unwrap_err();
+
+        match err {
+            AppError::Validation(fields) => assert_eq!(fields[0].field, "permissions"),
+            other => panic!("应为 422：{other:?}"),
+        }
+    }
+
+    #[test]
+    fn permissions_are_sorted_and_deduped() {
+        let normalized = normalize_permissions(vec![
+            "order.view".to_owned(),
+            "export.execute".to_owned(),
+            "order.view".to_owned(),
+        ])
+        .unwrap();
+
+        assert_eq!(normalized, vec!["export.execute", "order.view"]);
+    }
+
+    #[test]
+    fn cannot_modify_own_group() {
+        let actor = vec!["admin.permission".to_owned()];
+        assert_eq!(
+            ensure_delegatable(Some(7), 7, &["order.view".to_owned()], &actor),
+            Err(DelegationError::OwnGroup)
+        );
+    }
+
+    #[test]
+    fn cannot_grant_permissions_outside_actor_scope() {
+        let actor = vec!["admin.permission".to_owned(), "order.view".to_owned()];
+        assert_eq!(
+            ensure_delegatable(
+                Some(1),
+                2,
+                &["order.view".to_owned(), "cost.view".to_owned()],
+                &actor
+            ),
+            Err(DelegationError::Missing(vec!["cost.view".to_owned()]))
+        );
+    }
+
+    #[test]
+    fn sensitive_permissions_are_known_and_blocked_when_not_held() {
+        for code in SENSITIVE_PERMISSIONS {
+            assert!(
+                PERMISSION_CODES.contains(code),
+                "敏感授权项必须在已知授权项集合内：{code}"
+            );
+        }
+        for sensitive in SENSITIVE_PERMISSIONS {
+            if *sensitive == "admin.permission" {
+                // 授予方本身持有 admin.permission 才可能走到委派；持有即可转授（仍需留痕）。
+                assert!(
+                    ensure_delegatable(
+                        Some(1),
+                        2,
+                        &["admin.permission".to_owned()],
+                        &["admin.permission".to_owned()]
+                    )
+                    .is_ok()
+                );
+                continue;
+            }
+            assert!(
+                ensure_delegatable(
+                    Some(1),
+                    2,
+                    &[(*sensitive).to_owned()],
+                    &["admin.permission".to_owned()]
+                )
+                .is_err(),
+                "未持有的敏感授权项不得授予：{sensitive}"
+            );
+        }
+    }
+
+    #[test]
+    fn subset_delegation_is_allowed() {
+        let actor = vec!["admin.permission".to_owned(), "order.view".to_owned()];
+        assert_eq!(
+            ensure_delegatable(Some(1), 2, &["order.view".to_owned()], &actor),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn audit_view_bootstrap_can_grant_to_non_own_group_without_holding_it() {
+        let bootstrap = vec!["admin.identity".to_owned(), "admin.permission".to_owned()];
+        assert_eq!(
+            ensure_delegatable(Some(1), 2, &["audit.view".to_owned()], &bootstrap),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn audit_view_cannot_be_redelegated_by_plain_holder() {
+        let holder = vec!["admin.permission".to_owned(), "audit.view".to_owned()];
+        assert_eq!(
+            ensure_delegatable(Some(1), 2, &["audit.view".to_owned()], &holder),
+            Err(DelegationError::Missing(vec!["audit.view".to_owned()]))
+        );
+        let own = vec!["admin.identity".to_owned(), "admin.permission".to_owned()];
+        assert_eq!(
+            ensure_delegatable(Some(2), 2, &["audit.view".to_owned()], &own),
+            Err(DelegationError::OwnGroup)
+        );
+    }
+
+    #[test]
+    fn bootstrap_grantable_codes_are_known_and_cover_audit_and_salesman() {
+        for code in BOOTSTRAP_GRANTABLE_PERMISSIONS {
+            assert!(
+                PERMISSION_CODES.contains(code),
+                "引导授予码必须在已知授权项集合内：{code}"
+            );
+        }
+        assert!(BOOTSTRAP_GRANTABLE_PERMISSIONS.contains(&AUDIT_VIEW_PERMISSION));
+        assert!(BOOTSTRAP_GRANTABLE_PERMISSIONS.contains(&SALESMAN_MANAGE_PERMISSION));
+        assert!(BOOTSTRAP_GRANTABLE_PERMISSIONS.contains(&SETTINGS_MANAGE_PERMISSION));
+        assert!(BOOTSTRAP_GRANTABLE_PERMISSIONS.contains(&AGREEMENT_MANAGE_PERMISSION));
+        assert!(BOOTSTRAP_GRANTABLE_PERMISSIONS.contains(&MATERIAL_MANAGE_PERMISSION));
+    }
+
+    #[test]
+    fn material_manage_bootstrap_can_grant_but_plain_holder_cannot_redelegate() {
+        let bootstrap = vec!["admin.identity".to_owned(), "admin.permission".to_owned()];
+        assert_eq!(
+            ensure_delegatable(Some(1), 2, &["material.manage".to_owned()], &bootstrap),
+            Ok(())
+        );
+        let holder = vec!["admin.permission".to_owned(), "material.manage".to_owned()];
+        assert_eq!(
+            ensure_delegatable(Some(1), 2, &["material.manage".to_owned()], &holder),
+            Err(DelegationError::Missing(vec!["material.manage".to_owned()]))
+        );
+        let own = vec!["admin.identity".to_owned(), "admin.permission".to_owned()];
+        assert_eq!(
+            ensure_delegatable(Some(2), 2, &["material.manage".to_owned()], &own),
+            Err(DelegationError::OwnGroup)
+        );
+        let non_bootstrap = vec!["admin.permission".to_owned()];
+        assert_eq!(
+            ensure_delegatable(Some(1), 2, &["material.manage".to_owned()], &non_bootstrap),
+            Err(DelegationError::Missing(vec!["material.manage".to_owned()]))
+        );
+    }
+
+    #[test]
+    fn manual_stock_in_reuses_stock_operate_and_purchase_view_without_new_codes() {
+        // B3/S13：手工入库不新增授权项，执行复用 stock.operate、查询复用 purchase.view。
+        for code in ["stock.operate", "purchase.view"] {
+            assert!(
+                PERMISSION_CODES.contains(&code),
+                "S13 复用授权项必须在 PERMISSION_CODES 内：{code}"
+            );
+            assert!(
+                !BOOTSTRAP_GRANTABLE_PERMISSIONS.contains(&code),
+                "S13 不新增引导授予码：{code}"
+            );
+            assert!(
+                !SENSITIVE_PERMISSIONS.contains(&code),
+                "S13 不新增敏感授权项：{code}"
+            );
+        }
+        // 非引导授予码：引导账号（仅 admin.identity + admin.permission）不得越权转授。
+        let bootstrap = vec!["admin.identity".to_owned(), "admin.permission".to_owned()];
+        assert_eq!(
+            ensure_delegatable(Some(1), 2, &["stock.operate".to_owned()], &bootstrap),
+            Err(DelegationError::Missing(vec!["stock.operate".to_owned()]))
+        );
+        // 同时持有两个复用码的引导账号可经真实 PUT 委派给其他组。
+        let holder = vec![
+            "admin.identity".to_owned(),
+            "admin.permission".to_owned(),
+            "stock.operate".to_owned(),
+            "purchase.view".to_owned(),
+        ];
+        assert_eq!(
+            ensure_delegatable(
+                Some(1),
+                2,
+                &["stock.operate".to_owned(), "purchase.view".to_owned()],
+                &holder
+            ),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn agreement_manage_bootstrap_can_grant_but_plain_holder_cannot_redelegate() {
+        let bootstrap = vec!["admin.identity".to_owned(), "admin.permission".to_owned()];
+        assert_eq!(
+            ensure_delegatable(Some(1), 2, &["agreement.manage".to_owned()], &bootstrap),
+            Ok(())
+        );
+        let holder = vec!["admin.permission".to_owned(), "agreement.manage".to_owned()];
+        assert_eq!(
+            ensure_delegatable(Some(1), 2, &["agreement.manage".to_owned()], &holder),
+            Err(DelegationError::Missing(vec![
+                "agreement.manage".to_owned()
+            ]))
+        );
+        let own = vec!["admin.identity".to_owned(), "admin.permission".to_owned()];
+        assert_eq!(
+            ensure_delegatable(Some(2), 2, &["agreement.manage".to_owned()], &own),
+            Err(DelegationError::OwnGroup)
+        );
+    }
+
+    #[test]
+    fn settings_manage_bootstrap_can_grant_but_plain_holder_cannot_redelegate() {
+        let bootstrap = vec!["admin.identity".to_owned(), "admin.permission".to_owned()];
+        assert_eq!(
+            ensure_delegatable(Some(1), 2, &["settings.manage".to_owned()], &bootstrap),
+            Ok(())
+        );
+        let holder = vec!["admin.permission".to_owned(), "settings.manage".to_owned()];
+        assert_eq!(
+            ensure_delegatable(Some(1), 2, &["settings.manage".to_owned()], &holder),
+            Err(DelegationError::Missing(vec!["settings.manage".to_owned()]))
+        );
+        let own = vec!["admin.identity".to_owned(), "admin.permission".to_owned()];
+        assert_eq!(
+            ensure_delegatable(Some(2), 2, &["settings.manage".to_owned()], &own),
+            Err(DelegationError::OwnGroup)
+        );
+    }
+
+    #[test]
+    fn salesman_manage_bootstrap_can_grant_but_plain_holder_cannot_redelegate() {
+        let bootstrap = vec!["admin.identity".to_owned(), "admin.permission".to_owned()];
+        assert_eq!(
+            ensure_delegatable(Some(1), 2, &["salesman.manage".to_owned()], &bootstrap),
+            Ok(())
+        );
+        let holder = vec!["admin.permission".to_owned(), "salesman.manage".to_owned()];
+        assert_eq!(
+            ensure_delegatable(Some(1), 2, &["salesman.manage".to_owned()], &holder),
+            Err(DelegationError::Missing(vec!["salesman.manage".to_owned()]))
+        );
+        let own = vec!["admin.identity".to_owned(), "admin.permission".to_owned()];
+        assert_eq!(
+            ensure_delegatable(Some(2), 2, &["salesman.manage".to_owned()], &own),
+            Err(DelegationError::OwnGroup)
+        );
+        let non_bootstrap = vec!["admin.permission".to_owned()];
+        assert_eq!(
+            ensure_delegatable(Some(1), 2, &["salesman.manage".to_owned()], &non_bootstrap),
+            Err(DelegationError::Missing(vec!["salesman.manage".to_owned()]))
+        );
+    }
+}

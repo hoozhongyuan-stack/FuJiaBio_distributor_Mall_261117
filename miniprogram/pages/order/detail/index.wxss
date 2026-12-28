@@ -1,0 +1,330 @@
+.status {
+  font-size: var(--font-section-title-size);
+  line-height: var(--font-section-title-line-height);
+  font-weight: var(--font-weight-semibold);
+}
+
+.order-no {
+  margin-top: 12rpx;
+}
+
+.action-hint {
+  margin-top: 12rpx;
+}
+
+.read-only-bar {
+  background: var(--color-bg-inset);
+  color: var(--color-text-secondary);
+}
+
+.remark-row {
+  align-items: flex-start;
+}
+
+.remark-text {
+  flex: 1;
+  min-width: 0;
+  margin-left: 24rpx;
+  text-align: right;
+  font-size: var(--font-secondary-size);
+  line-height: var(--font-secondary-line-height);
+  color: var(--color-text-primary);
+  word-break: break-all;
+}
+
+.detail-bar-actions {
+  flex: 1;
+  justify-content: flex-end;
+}
+
+.detail-bar-actions .bar-total {
+  flex: 1;
+}
+
+.btn-full {
+  width: 100%;
+}
+
+.invoice-tip {
+  margin-top: 16rpx;
+}
+
+.invoice-title-item {
+  display: flex;
+  align-items: center;
+  gap: 16rpx;
+  min-height: var(--layout-tap-target-min);
+  padding: 12rpx 16rpx;
+  margin-bottom: 12rpx;
+  border-radius: var(--radius-input);
+  background: var(--color-bg-inset);
+  border: 1rpx solid var(--color-border-default);
+  box-sizing: border-box;
+}
+
+.invoice-title-item--active {
+  border-color: var(--color-border-focus);
+  background: var(--color-bg-selected);
+}
+
+.invoice-title-label {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--font-body-size);
+  line-height: var(--font-body-line-height);
+  color: var(--color-text-primary);
+  word-break: break-all;
+}
+
+.invoice-title-add {
+  min-height: var(--layout-tap-target-min);
+  display: flex;
+  align-items: center;
+  color: var(--color-text-link);
+  font-size: var(--font-secondary-size);
+  line-height: var(--font-secondary-line-height);
+}
+
+.inv-type-row {
+  display: flex;
+  gap: 16rpx;
+  margin-bottom: var(--space-3);
+}
+
+.inv-type {
+  flex: 1;
+  min-height: 72rpx;
+  border-radius: var(--radius-pill);
+  background: var(--color-bg-inset);
+  color: var(--color-text-secondary);
+  font-size: var(--font-secondary-size);
+  line-height: 72rpx;
+  text-align: center;
+  border: 1rpx solid var(--color-border-default);
+  box-sizing: border-box;
+}
+
+.inv-type--active {
+  background: var(--color-bg-selected);
+  color: var(--color-text-selected);
+  border-color: var(--color-border-focus);
+}
+
+.invoice-actions {
+  justify-content: flex-start;
+  margin-bottom: var(--space-3);
+}
+
+/* 骨架按真实首屏卡片结构：状态卡 / 商品明细卡 / 金额卡逐项同构 */
+.sk-line-wrap {
+  display: flex;
+  align-items: center;
+}
+
+.sk-status-line {
+  height: 44rpx;
+}
+
+.sk-status-bar {
+  width: 128rpx;
+  height: 32rpx;
+}
+
+.sk-meta-line {
+  height: 34rpx;
+}
+
+.sk-meta-bar {
+  width: 220rpx;
+  height: 24rpx;
+}
+
+.sk-row-first {
+  margin-top: 12rpx;
+}
+
+.sk-label-line {
+  height: 42rpx;
+}
+
+.sk-label-bar {
+  width: 96rpx;
+  height: 24rpx;
+}
+
+.sk-label-bar--short {
+  width: 72rpx;
+}
+
+.sk-value-line {
+  height: 42rpx;
+  justify-content: flex-end;
+}
+
+.sk-row-price .sk-value-line {
+  height: 52rpx;
+}
+
+.sk-value-bar {
+  width: 180rpx;
+  height: 28rpx;
+}
+
+.sk-value-bar--1 {
+  width: 200rpx;
+}
+
+.sk-value-bar--2 {
+  width: 132rpx;
+}
+
+.sk-value-bar--3 {
+  width: 156rpx;
+}
+
+.sk-card-title {
+  height: 44rpx;
+  margin-bottom: 16rpx;
+}
+
+.sk-title-bar {
+  width: 160rpx;
+  height: 32rpx;
+}
+
+.sk-goods-name {
+  height: 42rpx;
+  margin-bottom: 6rpx;
+}
+
+.sk-goods-name-bar {
+  width: 60%;
+  height: 28rpx;
+}
+
+.sk-goods-line {
+  height: 34rpx;
+}
+
+.sk-goods-line-bar {
+  width: 76%;
+  height: 24rpx;
+}
+
+.sk-goods-line-bar--short {
+  width: 56%;
+}
+
+.sk-goods-amount {
+  height: 38rpx;
+  justify-content: flex-end;
+}
+
+.sk-goods-amount-bar {
+  width: 96rpx;
+  height: 28rpx;
+}
+
+.sk-goods-amount-bar--short {
+  width: 76rpx;
+  height: 24rpx;
+}
+
+.load-error-detail {
+  margin-top: var(--space-2);
+  word-break: break-all;
+}
+
+.goods-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  padding: 14rpx 0;
+  border-bottom: 1rpx solid var(--color-border-hairline);
+}
+
+.goods-row:last-child {
+  border-bottom: none;
+}
+
+.goods-main {
+  flex: 1;
+  min-width: 0;
+  padding-right: 20rpx;
+}
+
+.goods-name {
+  font-size: var(--font-body-size);
+  line-height: var(--font-body-line-height);
+  margin-bottom: 6rpx;
+}
+
+.goods-amount {
+  text-align: right;
+  font-size: var(--font-secondary-size);
+  line-height: var(--font-secondary-line-height);
+}
+
+.discount {
+  color: var(--color-text-danger);
+}
+
+.receiver-address {
+  margin-top: 8rpx;
+  line-height: 1.5;
+}
+
+.after-sale-actions {
+  margin-top: 16rpx;
+}
+
+.after-sale-btn {
+  margin-top: 0;
+}
+
+.timeline-row {
+  display: flex;
+  gap: 16rpx;
+  padding: 12rpx 0;
+}
+
+.timeline-dot {
+  width: 14rpx;
+  height: 14rpx;
+  border-radius: 7rpx;
+  background: var(--color-action-primary-bg);
+  margin-top: 12rpx;
+  flex-shrink: 0;
+}
+
+.timeline-main {
+  flex: 1;
+}
+
+.timeline-event {
+  font-size: var(--font-secondary-size);
+  line-height: var(--font-secondary-line-height);
+  margin-bottom: 4rpx;
+}
+
+.pay-hint {
+  background: var(--color-bg-warning-soft);
+  color: var(--color-text-warning);
+  border-radius: var(--radius-input);
+  padding: 20rpx 24rpx;
+  font-size: var(--font-secondary-size);
+  line-height: var(--font-secondary-line-height);
+  margin-bottom: 20rpx;
+}
+
+.price {
+  font-size: var(--font-price-size);
+  line-height: var(--font-price-line-height);
+  font-weight: var(--font-price-weight);
+}
+
+.total {
+  font-size: var(--font-price-size);
+  line-height: var(--font-price-line-height);
+  font-weight: var(--font-price-weight);
+}

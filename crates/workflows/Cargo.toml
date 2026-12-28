@@ -1,0 +1,25 @@
+[package]
+name = "b2b-workflows"
+description = "用例编排层：只串模块门面，不写 SQL、不直接访问表"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+b2b-core.workspace = true
+b2b-modules.workspace = true
+chrono.workspace = true
+rust_decimal.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+url.workspace = true
+
+[dev-dependencies]
+
+[lints]
+workspace = true

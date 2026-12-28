@@ -1,0 +1,43 @@
+-- =============================================================================
+-- 0019 升级路径断言（0018 库只补应用 0019：扩 9 节点/已读/模板/开关/订阅/发送记录）
+-- 用法：psql -v ON_ERROR_STOP=1 -d <db> -f migrations/verify/0019_upgrade_assert.sql
+-- =============================================================================
+\set ON_ERROR_STOP on
+\set QUIET on
+\pset tuples_only on
+\pset format unaligned
+
+DO $$
+DECLARE
+  v_count    bigint;
+  v_versions text;
+BEGIN
+  SELECT count(*) INTO v_count FROM schema_migrations;
+  IF v_count <> 19 THEN
+    RAISE EXCEPTION '0019 升级断言失败：schema_migrations 应为 19 行（1..19），实际 %', v_count;
+  END IF;
+  SELECT string_agg(version::text, ',' ORDER BY version) INTO v_versions FROM schema_migrations;
+  IF v_versions IS DISTINCT FROM '1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19' THEN
+    RAISE EXCEPTION '0019 升级断言失败：版本应为 1..19，实际 %', COALESCE(v_versions, '<空>');
+  END IF;
+  IF (SELECT count(*) FROM information_schema.tables
+       WHERE table_schema = 'public'
+         AND table_name IN ('notification_templates','notification_settings',
+                            'customer_subscription_preferences','notification_send_attempts')) <> 4 THEN
+    RAISE EXCEPTION '0019 升级断言失败：通知中心 4 表不齐';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns
+                  WHERE table_name = 'notifications' AND column_name = 'read_at') THEN
+    RAISE EXCEPTION '0019 升级断言失败：notifications 缺少 read_at';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'ck_notifications_node') THEN
+    RAISE EXCEPTION '0019 升级断言失败：缺少 ck_notifications_node';
+  END IF;
+  IF (SELECT count(*) FROM notification_settings WHERE id = 1) <> 1 THEN
+    RAISE EXCEPTION '0019 升级断言失败：notification_settings 单例行缺失';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_indexes
+                  WHERE tablename = 'notifications' AND indexname = 'ix_notifications_customer_page') THEN
+    RAISE EXCEPTION '0019 升级断言失败：缺少 ix_notifications_customer_page';
+  END IF;
+END $$;

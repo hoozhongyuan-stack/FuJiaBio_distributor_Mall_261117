@@ -1,0 +1,173 @@
+.list-page {
+  padding-bottom: 40rpx;
+}
+
+.tabs--six .tab {
+  font-size: var(--font-micro-size);
+  padding: 0 4rpx;
+}
+
+.filter-bar {
+  background: var(--color-bg-card);
+  border-radius: var(--radius-input);
+  padding: 16rpx 20rpx;
+  margin-bottom: var(--layout-section-gap);
+}
+
+.filter-row {
+  display: flex;
+  align-items: center;
+  gap: 12rpx;
+  margin-bottom: 12rpx;
+}
+
+.filter-row:last-child {
+  margin-bottom: 0;
+}
+
+.filter-picker {
+  flex: 1;
+  min-width: 0;
+}
+
+.filter-date {
+  height: var(--layout-tap-target-min);
+  line-height: var(--layout-tap-target-min);
+  padding: 0 16rpx;
+  border-radius: var(--radius-input);
+  background: var(--color-bg-inset);
+  color: var(--color-text-secondary);
+  font-size: var(--font-caption-size);
+  text-align: center;
+  box-sizing: border-box;
+}
+
+.filter-clear {
+  flex: none;
+  min-height: var(--layout-tap-target-min);
+  display: flex;
+  align-items: center;
+  padding: 0 0 0 8rpx;
+  color: var(--color-text-link);
+  font-size: var(--font-caption-size);
+}
+
+.filter-input {
+  flex: 1;
+  min-width: 0;
+  height: var(--layout-tap-target-min);
+  padding: 0 20rpx;
+  font-size: var(--font-caption-size);
+  box-sizing: border-box;
+}
+
+.order-summary {
+  margin-bottom: 8rpx;
+}
+
+
+.order-cell {
+  display: block;
+}
+
+.order-no {
+  font-size: var(--font-body-strong-size);
+  line-height: var(--font-body-strong-line-height);
+  font-weight: var(--font-body-strong-weight);
+}
+
+/* 状态标签语义色由全局 .status-tone--* 提供，这里只定字号 */
+.order-status {
+  font-size: var(--font-micro-size);
+  line-height: var(--font-micro-line-height);
+  font-weight: var(--font-weight-medium);
+}
+
+/* 骨架与真实 .cell 同构：订单号/状态胶囊/元信息/金额区行高一致 */
+.sk-line-wrap {
+  display: flex;
+  align-items: center;
+}
+
+.sk-order-no {
+  height: 42rpx;
+}
+
+.sk-order-no-bar {
+  width: 220rpx;
+  height: 28rpx;
+}
+
+.sk-order-status {
+  width: 98rpx;
+  height: 44rpx;
+  flex: none;
+  border-radius: var(--radius-tag);
+}
+
+.sk-order-meta {
+  height: 34rpx;
+  margin: 10rpx 0 16rpx;
+}
+
+.sk-order-meta-bar {
+  width: 60%;
+  height: 24rpx;
+}
+
+.sk-order-time {
+  height: 34rpx;
+}
+
+.sk-order-time-bar {
+  width: 160rpx;
+  height: 24rpx;
+}
+
+.sk-order-amount {
+  height: 42rpx;
+  justify-content: flex-end;
+}
+
+.sk-order-amount-bar {
+  width: 100rpx;
+  height: 28rpx;
+}
+
+.sk-order-paid {
+  height: 34rpx;
+  justify-content: flex-end;
+}
+
+.sk-order-paid-bar {
+  width: 160rpx;
+  height: 24rpx;
+}
+
+.order-meta {
+  margin: 10rpx 0 16rpx;
+}
+
+.order-foot {
+  padding-top: 12rpx;
+  border-top: 1rpx solid var(--color-border-hairline);
+}
+
+.order-amount {
+  text-align: right;
+}
+
+/* C9：订单列表价用主文本色 */
+.order-amount .price {
+  color: var(--color-text-primary);
+  font-weight: var(--font-weight-semibold);
+}
+
+.overdue {
+  margin-top: 12rpx;
+}
+
+.list-tip {
+  text-align: center;
+  padding: 24rpx 0;
+}

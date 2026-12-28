@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT next_document_no($1, $2) AS \"document_no!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "document_no!",
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Date"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "688c1d66dcc321da47be9d620eef5bd4c7ef2b3d33922640130fbbae34d9eb43"
+}

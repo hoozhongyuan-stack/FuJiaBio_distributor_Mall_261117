@@ -1,0 +1,171 @@
+.list-page {
+  padding-bottom: 48rpx;
+}
+
+.center-head {
+  min-height: var(--layout-tap-target-min);
+  margin-bottom: var(--space-2);
+}
+
+.center-title {
+  margin-bottom: 0;
+}
+
+.center-link {
+  min-height: var(--layout-tap-target-min);
+  display: flex;
+  align-items: center;
+  color: var(--color-text-link);
+  font-size: var(--font-caption-size);
+  line-height: var(--font-caption-line-height);
+}
+
+.coupon-card {
+  display: flex;
+  background: var(--color-bg-card);
+  border-radius: var(--radius-card);
+  overflow: hidden;
+  margin-bottom: var(--space-2);
+}
+
+.coupon-face {
+  width: 200rpx;
+  flex-shrink: 0;
+  background: var(--color-bg-inset);
+  color: var(--color-text-price);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 24rpx 12rpx;
+}
+
+.face-value {
+  font-size: var(--font-price-size);
+  line-height: var(--font-price-line-height);
+  font-weight: var(--font-price-weight);
+}
+
+.face-threshold {
+  margin-top: 8rpx;
+  font-size: var(--font-micro-size);
+  line-height: var(--font-micro-line-height);
+  color: var(--color-text-warning);
+  text-align: center;
+}
+
+.coupon-body {
+  flex: 1;
+  min-width: 0;
+  padding: 24rpx;
+}
+
+.coupon-top {
+  align-items: flex-start;
+}
+
+.coupon-name {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--font-body-strong-size);
+  line-height: var(--font-body-strong-line-height);
+  font-weight: var(--font-weight-semibold);
+}
+
+.coupon-line {
+  margin-top: 8rpx;
+}
+
+.reason {
+  margin-top: 8rpx;
+  color: var(--color-text-warning);
+  font-size: var(--font-caption-size);
+  line-height: var(--font-caption-line-height);
+}
+
+.coupon-foot {
+  margin-top: 16rpx;
+}
+
+.suite-tip {
+  font-size: var(--font-micro-size);
+  line-height: var(--font-micro-line-height);
+}
+
+.claim-btn {
+  position: relative;
+  min-height: 56rpx;
+}
+
+.claim-btn::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: var(--layout-tap-target-min);
+  transform: translateY(-50%);
+}
+
+.center-footer {
+  margin-top: var(--space-3);
+  padding: 24rpx 0 40rpx;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16rpx;
+}
+
+.center-note {
+  text-align: center;
+  line-height: var(--font-caption-line-height);
+}
+
+.center-shopping {
+  width: 100%;
+}
+
+.claim-btn--disabled {
+  background: var(--color-action-disabled-bg);
+  color: var(--color-action-disabled-text);
+}
+
+.load-error-detail {
+  margin-top: var(--space-2);
+  word-break: break-all;
+}
+
+/* 骨架与真实券卡同构 */
+.sk-line-wrap {
+  display: flex;
+  align-items: center;
+}
+
+.sk-coupon-face {
+  width: 200rpx;
+  flex-shrink: 0;
+  border-radius: var(--radius-card) 0 0 var(--radius-card);
+}
+
+.sk-coupon-name {
+  height: 42rpx;
+  margin-bottom: 8rpx;
+}
+
+.sk-coupon-name-bar {
+  width: 68%;
+  height: 28rpx;
+}
+
+.sk-coupon-meta {
+  height: 34rpx;
+}
+
+.sk-coupon-meta-bar {
+  width: 72%;
+  height: 24rpx;
+}
+
+.sk-coupon-meta-bar--short {
+  width: 52%;
+}

@@ -1,0 +1,81 @@
+<view class="page">
+  <!-- 加载骨架：无头图 DETAIL 同构（结果头 + 4 字段行 + 操作占位） -->
+  <view
+    class="skeleton-host {{skeletonState === 'loading' ? 'skeleton-host--loading' : ''}} {{skeletonState === 'exiting' ? 'skeleton-host--exiting' : ''}}"
+    wx:if="{{loading && !order}}"
+    data-skeleton-slow="{{skeletonSlow}}"
+  >
+    <view class="card result-head result-head-skeleton">
+      <view class="sk-line-wrap sk-result-status-wrap"><view class="skeleton sk-result-status"></view></view>
+      <view class="sk-line-wrap sk-result-amount-wrap"><view class="skeleton sk-result-amount"></view></view>
+      <view class="sk-line-wrap sk-result-label-wrap"><view class="skeleton sk-result-label"></view></view>
+    </view>
+    <view class="card">
+      <view class="row-line">
+        <view class="sk-line-wrap sk-result-label-line"><view class="skeleton sk-result-label-bar"></view></view>
+        <view class="sk-line-wrap sk-result-value-line sk-result-value-line--first"><view class="skeleton sk-result-value-bar"></view></view>
+      </view>
+      <view class="row-line" wx:for="{{[1, 2, 3]}}" wx:key="*this">
+        <view class="sk-line-wrap sk-result-label-line"><view class="skeleton sk-result-label-bar"></view></view>
+        <view class="sk-line-wrap sk-result-value-line"><view class="skeleton sk-result-value-bar"></view></view>
+      </view>
+    </view>
+    <view class="actions">
+      <view class="skeleton skeleton--block sk-result-action"></view>
+      <view class="skeleton skeleton--block sk-result-action"></view>
+    </view>
+  </view>
+
+  <!-- 8s 超时 / 加载失败：E6 -->
+  <view class="empty" wx:elif="{{!order && (timedOut || loadError)}}">
+    <image class="empty__icon" src="/assets/empty/empty-network@3x.png" mode="aspectFit" />
+    <view class="empty__title">内容没加载出来</view>
+    <view class="empty__desc">网络正常时重试一次通常能恢复</view>
+    <view class="empty__action" bindtap="retry">重新加载</view>
+    <view class="muted load-error-detail" wx:if="{{loadError}}">{{loadError}}</view>
+    <view class="empty__link" wx:if="{{requestId}}" bindtap="copyRequestId">复制 request_id：{{requestId}}</view>
+  </view>
+
+  <block wx:elif="{{order}}">
+    <view class="card result-head">
+      <view class="result-status tag--status status-tone--{{statusTone}}">{{statusText}}</view>
+      <view class="result-amount num">¥{{payableText}}</view>
+      <view class="result-label">应付金额</view>
+    </view>
+
+    <view class="card">
+      <view class="row-line">
+        <view class="muted">订单号</view>
+        <view class="order-no mono num" bindtap="copyOrderNo">{{orderNo}}（复制）</view>
+      </view>
+      <view class="row-line">
+        <view class="muted">支付方式</view>
+        <view>{{paymentMethodText}}</view>
+      </view>
+      <view class="row-line">
+        <view class="muted">已付金额</view>
+        <view class="num">¥{{paidText}}</view>
+      </view>
+      <view class="row-line">
+        <view class="muted">下单时间</view>
+        <view>{{placedText}}</view>
+      </view>
+    </view>
+
+    <view class="pay-hint" wx:if="{{payHint}}">{{payHint}}</view>
+    <view class="pay-hint" wx:if="{{payDisabledHint}}">{{payDisabledHint}}</view>
+
+    <view class="actions">
+      <view class="btn btn-primary {{canPay && !paying ? '' : 'btn-disabled'}}" wx:if="{{canPay && !staffViewer}}" bindtap="onPay">
+        {{paying ? '支付中…' : '去支付'}}
+      </view>
+      <view class="btn btn-plain" bindtap="goDetail">查看订单</view>
+      <view class="btn btn-plain" bindtap="goIndex">返回首页</view>
+    </view>
+
+    <view class="error-box" wx:if="{{errorMessage}}">
+      <view>{{errorMessage}}</view>
+      <view class="error-actions" wx:if="{{requestId}}" bindtap="copyRequestId">复制 request_id：{{requestId}}</view>
+    </view>
+  </block>
+</view>

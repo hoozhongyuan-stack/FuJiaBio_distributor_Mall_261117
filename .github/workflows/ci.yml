@@ -1,0 +1,1485 @@
+# CI 分层（成本治理，2026-12-20）
+#
+# 快检（每次 push 到 main / feat/** / fix/** / chore/** 都跑，约 6 计费分钟）
+#   rust：rustfmt + clippy + 单测（SQLX_OFFLINE）+ 契约校验 + 库存表名越层检查
+#   web ：admin 与 miniprogram 合并为一个 job（typecheck / test / build），减少计费取整
+# 全量（main 有代码变更 / workflow_dispatch / 标题行含 [ci-full]）
+#   sqlx  ：真库迁移 + 行为断言 + M2/M3 端到端 + 升级路径 + .sqlx 漂移
+#   docker：compose 渲染与断言 + Dockerfile 断言 + buildx 构建镜像并校验镜像内容
+# 门禁：ci-gate 汇总所有 job（含被跳过的），作为分支保护唯一必需项。
+#
+# 纯文档提交（变更文件全是 *.md 或 docs/ 下的非 .sql 产物）在 main 上会跳过重 job，
+# 由 ci-gate 报成功；显式 [ci-full]（只看标题行）或 workflow_dispatch 永远全量，任何代码变更的 main 推送也永远全量。
+# 注意：docs/ 下被 CI 直接执行的 .sql（如 docs/m3/账实核对-§5.9.sql）不算纯文档。
+
+name: ci
+
+on:
+  push:
+    branches: [main, "feat/**", "fix/**", "chore/**"]
+  # 手动跑全量（默认 full=true）；full=false 时等价一次快检
+  workflow_dispatch:
+    inputs:
+      full:
+        description: "是否跑全量（真库 / .sqlx / docker）"
+        type: boolean
+        default: true
+
+concurrency:
+  group: ci-${{ github.ref }}
+  # main 上的全量 run 不允许被后续 push 取消；其余分支照旧取消在进行中的旧 run
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+permissions:
+  contents: read
+
+env:
+  # 全流程强制离线编译：验证 .sqlx 元数据完整，不依赖 CI 里的数据库
+  SQLX_OFFLINE: "true"
+
+jobs:
+  changes:
+    name: 变更判定（docs-only / 是否全量）
+    runs-on: ubuntu-latest
+    outputs:
+      code: ${{ steps.detect.outputs.code }}
+      heavy: ${{ steps.detect.outputs.heavy }}
+      reason: ${{ steps.detect.outputs.reason }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: detect
+        name: 计算变更范围与全量触发
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          BEFORE: ${{ github.event.before }}
+          MSG: ${{ github.event.head_commit.message }}
+          FULL_INPUT: ${{ inputs.full }}
+        run: |
+          set -euo pipefail
+
+          # 只认标题行：正文里描述「[ci-full] 用法」的提交不得触发全量
+          MSG_SUBJECT="${MSG:-}"
+          MSG_SUBJECT="${MSG_SUBJECT%%$'\n'*}"
+
+          # 1) 是否有「会影响编译/迁移/契约」的变更（纯文档视为否）
+          code=true
+          changed=""
+          if [ "$EVENT" = "push" ]; then
+            if [ -n "${BEFORE:-}" ] && [ "$BEFORE" != "0000000000000000000000000000000000000000" ] \
+               && git cat-file -e "${BEFORE}^{commit}" 2>/dev/null; then
+              changed=$(git -c core.quotepath=false diff --name-only "$BEFORE" "$GITHUB_SHA")
+              code=false
+              while IFS= read -r f; do
+                [ -z "$f" ] && continue
+                if [[ "$f" == *.md ]]; then
+                  continue                                  # markdown：评审/说明，不参与编译与迁移
+                elif [[ "$f" == docs/* && "$f" != *.sql ]]; then
+                  continue                                  # docs 下的 html/svg 等产物；.sql 例外（CI 会执行）
+                fi
+                code=true                                   # 其余一律算代码变更
+              done <<< "$changed"
+            fi
+          fi
+
+          # 2) 是否跑重 job：手动触发 / 提交信息 [ci-full] / main 且有代码变更
+          heavy=false
+          reason="快检即可"
+          if [ "$EVENT" = "workflow_dispatch" ]; then
+            if [ "${FULL_INPUT:-true}" = "true" ]; then
+              heavy=true; reason="workflow_dispatch(full=true)"
+            else
+              reason="workflow_dispatch(full=false)"
+            fi
+          elif printf '%s' "$MSG_SUBJECT" | grep -qF '[ci-full]'; then
+            heavy=true; reason="标题含 [ci-full]"
+          elif [ "$REF" = "refs/heads/main" ] && [ "$code" = "true" ]; then
+            heavy=true; reason="main 分支有代码变更"
+          elif [ "$REF" = "refs/heads/main" ]; then
+            if [ -z "$changed" ]; then
+              reason="main 分支无文件差异（重推同一提交），重 job 跳过"
+            else
+              reason="main 分支纯文档提交（重 job 跳过，ci-gate 报成功）"
+            fi
+          fi
+
+          {
+            echo "code=$code"
+            echo "heavy=$heavy"
+            echo "reason=$reason"
+          } >> "$GITHUB_OUTPUT"
+          {
+            echo "### 变更判定"
+            echo "- 事件：\`$EVENT\` / ref：\`$REF\`"
+            echo "- 变更文件数：$(printf '%s' "$changed" | grep -c . || true)"
+            echo "- 代码级变更：\`$code\`"
+            echo "- 跑重 job：\`$heavy\`（$reason）"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  rust:
+    name: rust fmt / clippy / test（快检）
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      # 共享 key：rust 与 sqlx 两个 job 复用同一份编译缓存；只有 main 保存，feature 分支只读
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: cargo-shared
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: rustfmt
+        run: cargo fmt --all -- --check
+      - name: clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: cargo test（SQLX_OFFLINE=true）
+        run: cargo test --workspace --all-targets
+
+      # 契约是两端类型的来源，结构被改坏必须在这里失败（基路径 / request_id / 409 平铺 / details 数组 / 错误码）；
+      # 守卫自检含负向回归（oneOf 夹带手机号/成本、200 改指 DeliveryTask、security: [] 等绕过必须失败）。
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: 契约校验
+        run: |
+          npm ci --prefix contracts --no-audit --no-fund
+          node contracts/check.mjs
+          node --test contracts/check.test.mjs
+          node contracts/yaml-mini.test.mjs
+
+      # G5-5：告警规则引用指标必须存在，且 outbox 积压/导出失败/归档失败/403 峰值等场景能触发规则。
+      - name: G5-5 告警规则离线验证
+        run: node scripts/monitoring/verify_alert_rules.mjs
+
+      # G5-5：用 Prometheus 官方 promtool 校验规则语法/结构（固定镜像 tag，不依赖正则子集求值器）。
+      - name: G5-5 promtool check rules
+        run: |
+          docker run --rm --entrypoint /bin/promtool \
+            -v "$PWD/monitoring/prometheus/rules:/rules:ro" \
+            prom/prometheus:v2.55.1 check rules /rules/g5-5.yml
+
+      # R1：HTTP 层与用例层不得直接碰库存表；只扫 src，测试里出现表名是为了守住这条。
+      - name: 库存表名越层检查（B8）
+        run: |
+          set -euo pipefail
+          if grep -RnE 'stock_balances|stock_movements|reservations' crates/app/src crates/workflows/src; then
+            echo "::error::app/workflows 不得出现库存表名，改库存只能经 InventoryFacade" >&2
+            exit 1
+          fi
+          # 模块层持有写主权，但同样只能经 repository 端口：只认 SQL 语句里的表引用，
+          # 不误判 Rust 标识符（InventoryFacade 的字段名就叫 reservations）。
+          if grep -RnEi '(from|join|into|update)[[:space:]]+(stock_balances|stock_movements|reservations)' crates/modules/src; then
+            echo "::error::modules 不得直接拼库存表 SQL，必须经 repository 端口" >&2
+            exit 1
+          fi
+          echo "OK：app/src、workflows/src 无库存表名；modules/src 无库存表 SQL"
+
+  web:
+    name: admin + miniprogram typecheck / test / build（快检）
+    # 两个前端合成一个 job：单 job 计费取整只收一次，步骤仍分开，失败点一眼可见。
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            admin/package-lock.json
+            miniprogram/package-lock.json
+
+      - name: admin npm ci
+        working-directory: admin
+        run: npm ci --no-audit --no-fund
+      - name: admin typecheck
+        working-directory: admin
+        run: npm run typecheck
+      # 改 JS/TS 必须跑测试：typecheck 只覆盖类型，不覆盖行为。
+      - name: admin test
+        working-directory: admin
+        run: npm run test
+      - name: admin build
+        working-directory: admin
+        run: npm run build
+
+      - name: miniprogram npm ci
+        working-directory: miniprogram
+        run: npm ci --no-audit --no-fund
+      - name: miniprogram typecheck
+        working-directory: miniprogram
+        run: npm run typecheck
+      # 行为断言（快速切 Tab 请求序号守卫等）：typecheck 只覆盖类型。
+      - name: miniprogram test
+        working-directory: miniprogram
+        run: npm run test
+
+  sqlx:
+    name: PostgreSQL 全量 / ${{ matrix.suite }}
+    # 每个 runner 独享 PostgreSQL。公共引导和迁移先执行，组内保持原顺序。
+    # modules 跑 M3-15、M4、M5 和漂移检查，integration 跑后台、升级及跨模块回归。
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [modules, integration]
+    needs: changes
+    if: needs.changes.outputs.heavy == 'true'
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_PASSWORD: ci_only_not_a_secret
+          POSTGRES_DB: b2b_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgres://postgres:ci_only_not_a_secret@localhost:5432/b2b_ci
+      # 缩小真库测试二进制，保留断言和溢出检查。
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      # 这个 job 要连库，显式关掉离线模式
+      SQLX_OFFLINE: "false"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: cargo-shared
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      # 建表前必须有角色：执行器会 SET ROLE b2b_migrator，角色不存在会直接 42501。
+      # 与 compose 的 initdb 用同一份脚本，避免两套角色定义。
+      - name: 角色引导（与 compose 同一份脚本）
+        env:
+          PGHOST: localhost
+          PGPASSWORD: ci_only_not_a_secret
+          POSTGRES_USER: postgres
+          POSTGRES_DB: b2b_ci
+          B2B_LOGIN_PASSWORD: ci_login_only
+          B2B_MIGRATOR_PASSWORD: ci_migrator_only
+        run: sh deploy/postgres/10_bootstrap_roles.sh
+
+      - name: 迁移执行器（空库：SET ROLE b2b_migrator + 自带事务 + 版本表）
+        env:
+          # 编译期走离线元数据，避免「空库 + DATABASE_URL」导致 query! 校验失败
+          SQLX_OFFLINE: "true"
+          # 生产同款：迁移用 b2b_migrator 登录，不走超级用户
+          DATABASE_URL: postgres://b2b_migrator:ci_migrator_only@localhost:5432/b2b_ci
+        run: |
+          cargo build --bin b2b-migrate
+          ./target/debug/b2b-migrate
+          ./target/debug/b2b-migrate   # 幂等：第二次必须全部跳过
+
+      - name: 应用角色可读版本表（P0-1：不得 42501）
+        run: |
+          psql "postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci" \
+            -v ON_ERROR_STOP=1 -tAc "SELECT max(version) FROM schema_migrations"
+
+      - name: 行为断言（按退出码判定）
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0001_init_assert.sql
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0002_session_assert.sql
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0003_catalog_pricing_assert.sql
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0004_trade_multi_coupon_assert.sql
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0005_quotes_expiry_assert.sql
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0006_fulfillment_assert.sql
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0007_return_rejection_assert.sql
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0008_notification_nodes_assert.sql
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0009_after_sales_refund_assert.sql
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0009_compat_check.sql
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0010_after_sales_review_assert.sql
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0011_after_sales_receive_assert.sql
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0012_refund_execution_assert.sql
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0015_finance_assert.sql
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0013_purchase_assert.sql
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0016_supplier_settlements_assert.sql
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0014_stock_ops_assert.sql
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0017_cash_ledger_and_settlement_payments_assert.sql
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0018_marketing_decoration_assert.sql
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0019_notification_center_assert.sql
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0020_report_daily_and_export_assert.sql
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0021_archive_and_dashboard_assert.sql
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0022_contract_unblock_assert.sql
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0023_customer_admin_assert.sql
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0024_salespeople_profile_assert.sql
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0025_admin_settings_and_secrets_assert.sql
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0026_agreements_assert.sql
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0027_material_video_groups_assert.sql
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0028_manual_stock_in_assert.sql
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0029_export_job_types_assert.sql
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0030_visit_photo_unique_assert.sql
+
+      # 恢复演练脚本守卫（非破坏性）：shell 语法检查 + 0021 演练脚本在未确认/非演练库上必须拒绝（不触碰数据）。
+      - name: 恢复演练脚本守卫校验（非破坏性）
+        run: |
+          sh -n scripts/db/0006_rollback_drill.sh
+          sh -n scripts/db/0009_rollback_drill.sh
+          if psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f scripts/db/0021_archive_restore_drill.sql >/dev/null 2>&1; then
+            echo "拒绝：0021 恢复演练脚本在未显式确认的 CI 库上不应通过" >&2
+            exit 1
+          fi
+          if psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -v DRILL_CONFIRM=1 -f scripts/db/0021_archive_restore_drill.sql >/dev/null 2>&1; then
+            echo "拒绝：0021 恢复演练脚本在非 b2b_drill* 库上不应通过" >&2
+            exit 1
+          fi
+
+      # 安全复核端到端（真库，干净库）：secure_ops 依赖库内无残留数据，必须在其他套件之前跑。
+      - name: secure_ops 安全审计与范围端到端（真库，干净库）
+        if: matrix.suite == 'modules'
+        env:
+          SQLX_OFFLINE: "true"
+          B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
+        run: cargo test -p b2b-app --test secure_ops -- --nocapture
+
+      # M3-15 端到端：PRD §15.1 第 2–5 步 + §5.9 八条账实核对（真库，默认 #[ignore]）。
+      - name: M3-15 端到端与账实核对（真库）
+        if: matrix.suite == 'modules'
+        env:
+          SQLX_OFFLINE: "true"
+          B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
+        run: cargo test -p b2b-app --test m3_fulfillment -- --include-ignored --nocapture
+
+      # M3-15 配送与售后边界端到端（真库，默认 #[ignore]）。
+      - name: M3-15 配送与售后边界（真库）
+        if: matrix.suite == 'modules'
+        env:
+          SQLX_OFFLINE: "true"
+          B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
+        run: cargo test -p b2b-app --test m3_delivery -- --include-ignored --nocapture
+
+      # M3-15 并发正确性（真库，默认 #[ignore]；--test-threads=1 串行，避免多夹具并行互相干扰）。
+      - name: M3-15 并发正确性（真库，串行）
+        if: matrix.suite == 'modules'
+        env:
+          SQLX_OFFLINE: "true"
+          B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
+        run: cargo test -p b2b-app --test m3_concurrency -- --include-ignored --nocapture --test-threads=1
+
+      # M3-15 §5.10 延迟门禁：独立二进制、顺序采样、只统计 2xx 服务延迟（409/422 单列）。
+      - name: M3-15 §5.10 延迟门禁（真库，独立二进制）
+        if: matrix.suite == 'modules'
+        env:
+          SQLX_OFFLINE: "true"
+          B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
+        run: cargo test -p b2b-app --test m3_perf_gates -- --include-ignored --nocapture
+
+      # M3-15 §5.9 全库账实核对（DO 块不平即 RAISE EXCEPTION，psql 退出码非 0）。
+      # 位置：M3-15 套件置于本 job 最前（紧接迁移与行为断言），使全库核对面对的是
+      # 干净的 M3-15 数据；历史分片夹具受 append-only 权限影响会留残留数据，排在其后。
+      - name: M3-15 §5.9 全库账实核对（psql 断言）
+        if: matrix.suite == 'modules'
+        env:
+          SQLX_OFFLINE: "true"
+          B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
+        run: |
+          psql "$B2B_TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -f docs/m3/账实核对-§5.9.sql
+
+      # M4-00 底座：契约缺口 / 9 个授权项 / 22 个错误码（0009 迁移之后跑，不依赖真库）。
+      - name: M4-00 底座（契约缺口 + 授权项 + 错误码）
+        if: matrix.suite == 'modules'
+        env:
+          SQLX_OFFLINE: "true"
+        run: cargo test -p b2b-app --test m4_00_contract -- --nocapture
+
+      # M4-02 售后申请与审核（真库）：U127–U130 / U143 / U181 / U186 + M4-10 举证下载鉴权（U144）/ 原子认领。
+      # FILE_STORAGE_DIR 必须注入：举证下载断言真实字节（未设置时 U144 用例跳过）。
+      - name: M4-02 售后申请与审核（真库）
+        if: matrix.suite == 'modules'
+        env:
+          SQLX_OFFLINE: "true"
+          B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
+          FILE_STORAGE_DIR: /tmp/b2b-files
+        run: |
+          mkdir -p /tmp/b2b-files
+          cargo test -p b2b-app --test m4_02_after_sale -- --include-ignored --nocapture
+
+      # M4-03 售后收货与退货回库成本（真库）：U131 / U133 / U146 / U184 / U26。
+      - name: M4-03 售后收货与退货回库（真库）
+        if: matrix.suite == 'modules'
+        env:
+          SQLX_OFFLINE: "true"
+          B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
+        run: cargo test -p b2b-app --test m4_03_after_sale_receive -- --nocapture
+
+      # M4-05 发票与附件（真库）：U139 / U147–U154 / U185–U186 + 上传端点端到端。
+      # FILE_STORAGE_DIR 必须注入：附件下载断言真实字节，读失败按 404/500 判定。
+      - name: M4-05 发票与附件（真库）
+        if: matrix.suite == 'modules'
+        env:
+          SQLX_OFFLINE: "true"
+          B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
+          FILE_STORAGE_DIR: /tmp/b2b-files
+        run: |
+          mkdir -p /tmp/b2b-files
+          cargo test -p b2b-app --test m4_05_invoice -- --include-ignored --nocapture
+
+      # M4-06 结算与对账（真库）：U155–U160 / U162 / U158 / U159。
+      - name: M4-06 结算与对账（真库）
+        if: matrix.suite == 'modules'
+        env:
+          SQLX_OFFLINE: "true"
+          B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
+        run: cargo test -p b2b-app --test m4_06_settlement -- --nocapture
+
+      # M4-07 采购与供应商（真库）：U161–U170 / U183 / U184 / U185 / U186 / U190。
+      - name: M4-07 采购与供应商（真库）
+        if: matrix.suite == 'modules'
+        env:
+          SQLX_OFFLINE: "true"
+          B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
+        run: cargo test -p b2b-app --test m4_07_purchase -- --nocapture
+
+      # M4-08 库存作业（真库）：U171–U180 + 权限 / 幂等 / 并发 / 停用规格。
+      - name: M4-08 库存作业（真库）
+        if: matrix.suite == 'modules'
+        env:
+          SQLX_OFFLINE: "true"
+          B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
+        run: cargo test -p b2b-app --test m4_08_stock_ops -- --nocapture --test-threads=1
+
+      - name: M4-04 退款执行（真库）
+        if: matrix.suite == 'modules'
+        env:
+          SQLX_OFFLINE: "true"
+          B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
+        run: cargo test -p b2b-app --test m4_04_refund_execution -- --include-ignored --nocapture
+
+      # M4-11 验收片（真库）：U135/U137/U185 已在上一步随 m4_04 的 --include-ignored 执行；
+      # 本步骤单列 U188/U189/U190（fail-closed：用例内缺 B2B_TEST_DATABASE_URL 直接 panic）。
+      - name: M4-11 验收片：账实/迁移矩阵/越权矩阵（真库）
+        if: matrix.suite == 'modules'
+        env:
+          SQLX_OFFLINE: "true"
+          B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
+          FILE_STORAGE_DIR: /tmp/b2b-files
+        run: |
+          mkdir -p /tmp/b2b-files
+          cargo test -p b2b-app --test m4_11_acceptance -- --include-ignored --nocapture
+
+      # M5-00 定向发券批次（真库）：U191–U196（fail-closed：用例内缺 DB 直接 panic）。
+      - name: M5-00 定向发券批次（真库）
+        if: matrix.suite == 'modules'
+        env:
+          SQLX_OFFLINE: "true"
+          B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
+        run: cargo test -p b2b-app --test m5_00_coupon_batches -- --include-ignored --nocapture
+
+      # M5-01 营销装修（真库）：U197–U199（fail-closed：用例内缺 DB 直接 panic）。
+      - name: M5-01 营销装修（真库）
+        if: matrix.suite == 'modules'
+        env:
+          SQLX_OFFLINE: "true"
+          B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
+        run: cargo test -p b2b-app --test m5_01_marketing_decoration -- --include-ignored --nocapture
+
+      # M5-02 营销素材与小程序展示（真库）：U200–U201 + M5-01 遗留收口。
+      - name: M5-02 营销素材与小程序展示（真库）
+        if: matrix.suite == 'modules'
+        env:
+          SQLX_OFFLINE: "true"
+          B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
+          FILE_STORAGE_DIR: /tmp/b2b-files
+        run: |
+          mkdir -p /tmp/b2b-files
+          cargo test -p b2b-app --test m5_02_marketing_display -- --include-ignored --nocapture
+
+      # M5-03 通知中心与订阅（真库）：U202–U204（9 节点/模板/开关/订阅/发送记录/重发）。
+      - name: M5-03 通知中心与订阅（真库）
+        if: matrix.suite == 'modules'
+        env:
+          SQLX_OFFLINE: "true"
+          B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
+        run: cargo test -p b2b-app --test m5_03_notification_center -- --include-ignored --nocapture
+
+      # M5-04 经营报表与异步导出（真库）：U205–U207（日报/成本双条件/快照/导出任务/CSV/鉴权）。
+      - name: M5-04 经营报表与异步导出（真库）
+        if: matrix.suite == 'modules'
+        env:
+          SQLX_OFFLINE: "true"
+          B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
+          FILE_STORAGE_DIR: /tmp/b2b-files
+        run: cargo test -p b2b-app --test m5_04_reports_export -- --include-ignored --nocapture
+
+      # M5-05 归档冷表与工作台（真库）：U208–U209（归档批次/冷查询/失败不半写/工作台四维范围与成本双条件）。
+      - name: M5-05 归档冷表与工作台（真库）
+        if: matrix.suite == 'modules'
+        env:
+          SQLX_OFFLINE: "true"
+          B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
+          FILE_STORAGE_DIR: /tmp/b2b-files
+        run: cargo test -p b2b-app --test m5_05_archive_dashboard -- --include-ignored --nocapture
+
+      # M5-06 验收片（真库）：U210 端到端与账实、U215 独立账实查询、U212 权限矩阵、U213 幂等跨操作者、U214 非法迁移矩阵。
+      - name: M5-06 验收片：端到端 / 权限 / 幂等 / 非法迁移矩阵（真库）
+        if: matrix.suite == 'modules'
+        env:
+          SQLX_OFFLINE: "true"
+          B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
+          FILE_STORAGE_DIR: /tmp/b2b-files
+        run: cargo test -p b2b-app --test m5_06_acceptance -- --include-ignored --nocapture
+
+      # V2-B-05/06 后端（真库，fail-closed）：常购清单聚合/身份隔离/过滤/分页 + /products?ids= 批量与装修页不泄露价格/库存。
+      - name: V2-B-05/06 常购清单与商品网格批量解析（真库）
+        if: matrix.suite == 'integration'
+        env:
+          SQLX_OFFLINE: "true"
+          B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
+        run: cargo test -p b2b-app --test v2_b_05_06_backend -- --include-ignored --nocapture
+
+      # 契约阻塞四项（真库，fail-closed）：公告槽位 / 订单筛选 / 商品详情与加购 / 配送分页与收益口径单笔配送费。
+      - name: 契约阻塞四项：公告 / 订单筛选 / 商品详情与加购 / 配送分页与单笔配送费（真库）
+        if: matrix.suite == 'integration'
+        env:
+          SQLX_OFFLINE: "true"
+          B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
+        run: cargo test -p b2b-app --test contract_unblock_4 -- --include-ignored --nocapture
+
+      # PC 后台客户模块（真库，fail-closed）：客户列表/详情/编辑/启停、注册审核留痕、客户等级归属与等级价引用。
+      - name: PC 后台客户模块（真库）
+        if: matrix.suite == 'integration'
+        env:
+          SQLX_OFFLINE: "true"
+          B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
+        run: cargo test -p b2b-app --test customer_admin -- --include-ignored --nocapture
+
+      # 客户模块安全返工回归（真库）：跨范围 403 + access.denied(object_id)、自审阻断、
+      # salesperson/level 校验、审计补齐、停用/改等级报价订单回归。
+      - name: 客户模块安全返工回归（真库）
+        if: matrix.suite == 'integration'
+        env:
+          SQLX_OFFLINE: "true"
+          B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
+        run: cargo test -p b2b-app --test customer_security -- --include-ignored --nocapture
+
+      # B2 PC 后台返工（真库）：批量上下架幂等/部分成功/上限、分类删除 409 双分支、
+      # 财务 amount 成本双条件、销售收款与客户对账净额一致、商品 PUT 价格权限、并发连接池。
+      - name: B2 PC 后台返工（真库）
+        if: matrix.suite == 'integration'
+        env:
+          SQLX_OFFLINE: "true"
+          B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
+        run: cargo test -p b2b-app --test b2_pc_admin -- --include-ignored --nocapture
+
+      # B3/S3 业务员档案（真库，0024）：创建→列表（分页/范围）→详情→修改→停用全链路、
+      # 重复建档 409、停用后指派拒绝且归属保留、无权限/越范围 403 写 access.denied。
+      - name: B3 业务员档案（真库）
+        if: matrix.suite == 'integration'
+        env:
+          SQLX_OFFLINE: "true"
+          B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
+          B2B_TEST_MIGRATOR_DATABASE_URL: postgres://b2b_migrator:ci_migrator_only@localhost:5432/b2b_ci
+        run: cargo test -p b2b-app --test b3_salesmen_profile -- --include-ignored --nocapture
+
+      # B3/S6、S7 后台设置与加密凭据（真库，0025）：设置三段写入/读回/审计、支付段当前密码二次确认、
+      # 改关单时长不影响进行中订单、凭据库内密文/接口掩码/内部解密、权限 403 与引导授予。
+      - name: B3 设置与加密凭据（真库）
+        if: matrix.suite == 'integration'
+        env:
+          SQLX_OFFLINE: "true"
+          B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
+          B2B_TEST_MIGRATOR_DATABASE_URL: postgres://b2b_migrator:ci_migrator_only@localhost:5432/b2b_ci
+        run: cargo test -p b2b-app --test b3_settings_credentials -- --include-ignored --nocapture
+
+      # B3/S10 协议管理（真库，0026）：草稿→发布→新版→下线全链路、HTML 白名单清洗、
+      # 审计不含正文、403/access.denied、引导账号真实 PUT 授予 agreement.manage。
+      - name: B3 协议管理（真库）
+        if: matrix.suite == 'integration'
+        env:
+          SQLX_OFFLINE: "true"
+          B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
+          B2B_TEST_MIGRATOR_DATABASE_URL: postgres://b2b_migrator:ci_migrator_only@localhost:5432/b2b_ci
+        run: cargo test -p b2b-app --test b3_agreements -- --include-ignored --nocapture
+
+      # B3/S9 视频素材与素材分组（真库，0027）：分组/素材生命周期、视频上传与类型/大小/文件名拒绝、
+      # 权限 403 + access.denied、引导账号真实 PUT 授予 material.manage、审计脱敏与受控 storage_key。
+      - name: B3 视频素材与分组（真库）
+        if: matrix.suite == 'integration'
+        env:
+          SQLX_OFFLINE: "true"
+          B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
+          B2B_TEST_MIGRATOR_DATABASE_URL: postgres://b2b_migrator:ci_migrator_only@localhost:5432/b2b_ci
+          FILE_STORAGE_DIR: /tmp/b2b-files
+        run: |
+          mkdir -p /tmp/b2b-files
+          cargo test -p b2b-app --test b3_material_video_groups -- --include-ignored --nocapture
+
+      # B3/S13 手工入库单（真库，0028）：建单→确认库存/流水、成本必填 422、成本红线四组合、
+      # 幂等重放与 409、权限 403 + access.denied + 引导账号真实授予、审计脱敏。
+      - name: B3 手工入库单（真库）
+        if: matrix.suite == 'integration'
+        env:
+          SQLX_OFFLINE: "true"
+          B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
+          B2B_TEST_MIGRATOR_DATABASE_URL: postgres://b2b_migrator:ci_migrator_only@localhost:5432/b2b_ci
+        run: cargo test -p b2b-app --test b3_manual_stock_in -- --include-ignored --nocapture
+
+      # B3/S17 导出类型扩集（真库，0029）：9 类导出创建/轮询/下载、来源端点字段映射、
+      # order_selected ids 上限 200（422 field=ids）、域权限 403、非创建人 403、成本固化裁剪与审计。
+      - name: B3 导出类型扩集（真库）
+        if: matrix.suite == 'integration'
+        env:
+          SQLX_OFFLINE: "true"
+          B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
+          FILE_STORAGE_DIR: /tmp/b2b-files
+        run: |
+          mkdir -p /tmp/b2b-files
+          cargo test -p b2b-app --test b3_export_job_types -- --include-ignored --nocapture
+
+      # G5-5 监控与告警（真库）：制造 outbox 积压/通知失败/导出失败/归档失败/403 峰值，断言 /metrics。
+      - name: G5-5 监控指标与告警信号（真库）
+        if: matrix.suite == 'integration'
+        env:
+          SQLX_OFFLINE: "true"
+          B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
+        run: cargo test -p b2b-app --test g5_5_monitoring -- --include-ignored --nocapture
+
+      # M4-09 门禁（真库）：P2-R1 上传落盘清理与孤儿 GC、P2-R2 授权项/限频/配额。
+      # 断言磁盘目录内容，用例内部已用全局互斥串行化，可与全量 `--tests` 并行调度共存。
+      - name: M4-09 门禁：上传落盘清理与授权项/限频/配额（真库）
+        if: matrix.suite == 'integration'
+        env:
+          SQLX_OFFLINE: "true"
+          B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
+          FILE_STORAGE_DIR: /tmp/b2b-files-m409
+        run: |
+          mkdir -p /tmp/b2b-files-m409
+          cargo test -p b2b-app --test m4_09_upload_gates -- --nocapture
+
+      # M4-09 门禁 B1（真库）：G1 对账历史期间可复现、G2 结算付款记录、G3 台账接入与同事务回滚，
+      # 外加上传 413 / 幂等键 / rename 失败清理。
+      - name: M4-09 门禁：台账接入 / 对账可复现 / 结算付款记录（真库）
+        if: matrix.suite == 'integration'
+        env:
+          SQLX_OFFLINE: "true"
+          B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
+          FILE_STORAGE_DIR: /tmp/b2b-files-m409f
+        run: |
+          mkdir -p /tmp/b2b-files-m409f
+          cargo test -p b2b-app --test m4_09_finance_gates -- --nocapture
+
+      # M3-00 底座：契约缺口 / 五个授权项 / 五个错误码（0006 迁移之后跑，失败即阻断后续切片）。
+      - name: M3-00 底座（契约缺口 + 授权项 + 错误码）
+        if: matrix.suite == 'integration'
+        env:
+          SQLX_OFFLINE: "true"
+        run: cargo test -p b2b-app --test m3_00_contract -- --nocapture
+
+      # M3-02 出库消费与成本结转：U73/U87/U110/U115/U125 + 账实核对三条 SQL。
+      - name: M3-02 出库（U73/U87/U110/U115/U125）
+        if: matrix.suite == 'integration'
+        env:
+          SQLX_OFFLINE: "true"
+          B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
+        run: cargo test -p b2b-app --test m3_02_fulfillment -- --nocapture
+
+      # M3-11 档案：默认 #[ignore]（无库时不静默假通过），此处显式带库运行。
+      - name: M3-11 配送员与回收商品档案（真库）
+        if: matrix.suite == 'integration'
+        env:
+          SQLX_OFFLINE: "true"
+          B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
+        run: cargo test -p b2b-app --test m3_11_archive -- --include-ignored --nocapture
+
+      # M3-12 履约通知：默认 #[ignore]（无库时不静默假通过），此处显式带库运行。
+      - name: M3-12 履约通知节点 4/5/6（真库）
+        if: matrix.suite == 'integration'
+        env:
+          SQLX_OFFLINE: "true"
+          B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
+        run: cargo test -p b2b-app --test m3_12_notify -- --include-ignored --nocapture
+
+      # M3-13 PC 后台接口：打印设置 / 任务详情 / 订单详情履约段 / 订单打印轴筛选（真库）。
+      - name: M3-13 PC 后台接口（真库）
+        if: matrix.suite == 'integration'
+        env:
+          SQLX_OFFLINE: "true"
+          B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
+        run: cargo test -p b2b-app --test m3_13_pc_views -- --include-ignored --nocapture
+
+      # M3-14 小程序配送端后端依赖：任务详情 / 待确认转单 / 我的配送费 / 配送员小程序登录（真库）。
+      - name: M3-14 小程序配送端（真库）
+        if: matrix.suite == 'integration'
+        env:
+          SQLX_OFFLINE: "true"
+          B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
+        run: cargo test -p b2b-app --test m3_14_miniprogram -- --include-ignored --nocapture
+
+      # 业务员端补齐切片（真库）：小程序业务员登录矩阵 + 我的提成（仅本人/退货冲减/月份边界/空数据）。
+      - name: 业务员登录与我的提成（真库）
+        if: matrix.suite == 'integration'
+        env:
+          SQLX_OFFLINE: "true"
+          B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
+        run: cargo test -p b2b-app --test salesman_login_commission -- --include-ignored --nocapture
+
+      # 升级路径：0005 → 0006 → 0007 → 0008 → 0009，逐跳只新增一版，不重放历史迁移。
+      # 每跳各自断言版本表闭集；0008 升级前先落一条旧节点通知，验证旧值兼容。
+      - name: 0009 升级库：逐跳 0005→0006→0007→0008→0009
+        if: matrix.suite == 'integration'
+        env:
+          SQLX_OFFLINE: "true"
+          UPGRADE_URL: postgres://b2b_migrator:ci_migrator_only@localhost:5432/b2b_ci_upgrade
+          ADMIN_URL: postgres://postgres:ci_only_not_a_secret@localhost:5432/postgres
+        run: |
+          set -euo pipefail
+          # 演练库是一次性的：成功失败都要清掉，不给后续步骤留「半迁移」的库。
+          trap 'psql "$ADMIN_URL" -q -c "DROP DATABASE IF EXISTS b2b_ci_upgrade"' EXIT
+          psql "$ADMIN_URL" -v ON_ERROR_STOP=1 -c 'DROP DATABASE IF EXISTS b2b_ci_upgrade'
+          psql "$ADMIN_URL" -v ON_ERROR_STOP=1 -c 'CREATE DATABASE b2b_ci_upgrade'
+          PGHOST=localhost PGPASSWORD=ci_only_not_a_secret \
+            POSTGRES_USER=postgres POSTGRES_DB=b2b_ci_upgrade \
+            B2B_LOGIN_PASSWORD=ci_login_only B2B_MIGRATOR_PASSWORD=ci_migrator_only \
+            sh deploy/postgres/10_bootstrap_roles.sh
+          # 1) 只迁到 0005
+          mkdir -p /tmp/migrations-0005 /tmp/migrations-0006 /tmp/migrations-0007 /tmp/migrations-0008 /tmp/migrations-0009 /tmp/migrations-0010 /tmp/migrations-0011 /tmp/migrations-0012 /tmp/migrations-0015
+          cp migrations/000[1-5]_*.sql /tmp/migrations-0005/
+          cp migrations/000[1-6]_*.sql /tmp/migrations-0006/
+          cp migrations/000[1-7]_*.sql /tmp/migrations-0007/
+          cp migrations/000[1-8]_*.sql /tmp/migrations-0008/
+          cp migrations/000[1-9]_*.sql /tmp/migrations-0009/
+          cp migrations/000[1-9]_*.sql migrations/0010_*.sql /tmp/migrations-0010/
+          cp migrations/000[1-9]_*.sql migrations/001[0-1]_*.sql /tmp/migrations-0011/
+          cp migrations/000[1-9]_*.sql migrations/001[0-2]_*.sql /tmp/migrations-0012/
+          cp migrations/000[1-9]_*.sql migrations/001[0-2]_*.sql migrations/0015_*.sql /tmp/migrations-0015/
+          MIGRATIONS_DIR=/tmp/migrations-0005 DATABASE_URL="$UPGRADE_URL" ./target/debug/b2b-migrate
+          psql "$UPGRADE_URL" -tAc "SELECT max(version) FROM schema_migrations" | grep -qx '5'
+          # 2) 0005 → 0006：只执行 0006，并跑 0006 升级断言
+          out=$(MIGRATIONS_DIR=/tmp/migrations-0006 DATABASE_URL="$UPGRADE_URL" ./target/debug/b2b-migrate)
+          echo "$out"
+          echo "$out" | grep -q '执行 \[6\]'
+          versions=$(psql "$UPGRADE_URL" -tAc \
+            "SELECT string_agg(version::text, ',' ORDER BY version) FROM schema_migrations")
+          echo "schema_migrations = $versions"
+          [ "$versions" = '1,2,3,4,5,6' ] || { echo "::error::版本表应为 1..6，实际 $versions"; exit 1; }
+          psql "$UPGRADE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0006_upgrade_assert.sql
+          # 3) 0006 → 0007：只执行 0007，并跑 0007 升级断言
+          out=$(MIGRATIONS_DIR=/tmp/migrations-0007 DATABASE_URL="$UPGRADE_URL" ./target/debug/b2b-migrate)
+          echo "$out"
+          echo "$out" | grep -q '执行 \[7\]'
+          versions=$(psql "$UPGRADE_URL" -tAc \
+            "SELECT string_agg(version::text, ',' ORDER BY version) FROM schema_migrations")
+          echo "schema_migrations = $versions"
+          [ "$versions" = '1,2,3,4,5,6,7' ] || { echo "::error::版本表应为 1..7，实际 $versions"; exit 1; }
+          psql "$UPGRADE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0007_upgrade_assert.sql
+          # 3b) 0007 库里先落一条旧节点通知，验证 0008 升级后旧值兼容
+          psql "$UPGRADE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+          INSERT INTO users (openid) VALUES ('o_0008_upgrade');
+          INSERT INTO identities (user_id, kind, code)
+          SELECT id, 'customer', 'KH0008UP' FROM users WHERE openid = 'o_0008_upgrade';
+          INSERT INTO customer_levels (name) VALUES ('0008升级等级');
+          INSERT INTO customers (identity_id, level_id, company_name, contact_name, phone, status)
+          SELECT i.id, l.id, '0008升级公司', '升级', '13900000809', 'approved'
+          FROM identities i CROSS JOIN customer_levels l
+          WHERE i.code = 'KH0008UP' AND l.name = '0008升级等级';
+          INSERT INTO notifications (customer_id, node, channel, title, dedupe_key)
+          SELECT id, 'outbound_created', 'inapp', '历史通知', 'upgrade:0008:legacy'
+          FROM customers WHERE company_name = '0008升级公司';
+          SQL
+          # 4) 0007 → 0008：只执行 0008，并跑 0008 升级断言
+          out=$(MIGRATIONS_DIR=/tmp/migrations-0008 DATABASE_URL="$UPGRADE_URL" ./target/debug/b2b-migrate)
+          echo "$out"
+          echo "$out" | grep -q '执行 \[8\]'
+          versions=$(psql "$UPGRADE_URL" -tAc \
+            "SELECT string_agg(version::text, ',' ORDER BY version) FROM schema_migrations")
+          echo "schema_migrations = $versions"
+          [ "$versions" = '1,2,3,4,5,6,7,8' ] || { echo "::error::版本表应为 1..8，实际 $versions"; exit 1; }
+          psql "$UPGRADE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0008_upgrade_assert.sql
+          psql "$UPGRADE_URL" -tAc \
+            "SELECT node FROM notifications WHERE dedupe_key = 'upgrade:0008:legacy'" | grep -qx 'outbound_created'
+          # 3c) 0009 升级前落一条 staff 发起的售后行（0008 库无 initiated_channel 列；
+          #     0009 加列默认 miniprogram 后必须回填为 admin，且 status/reason 不变）
+          psql "$UPGRADE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+          INSERT INTO warehouses (code, name) VALUES ('UPW0009', '升级测试仓');
+          INSERT INTO quotes (customer_id, channel, warehouse_id, goods_amount_cent, payable_cent, expires_at)
+          SELECT c.id, 'self', w.id, 100, 100, now() + interval '30 minutes'
+          FROM customers c CROSS JOIN warehouses w
+          WHERE c.company_name = '0008升级公司' AND w.code = 'UPW0009';
+          INSERT INTO orders (order_no, quote_id, customer_id, placed_by_user_id, channel, warehouse_id,
+                              payment_method, status, goods_amount_cent, payable_cent,
+                              receiver, receiver_phone, receiver_address)
+          SELECT 'XS0009UP', q.id, q.customer_id, u.id, 'self', q.warehouse_id, 'cod', 'completed',
+                 100, 100, '升级', '13900000809', '升级地址'
+          FROM quotes q
+          JOIN customers c ON c.id = q.customer_id
+          JOIN users u ON u.openid = 'o_0008_upgrade'
+          WHERE c.company_name = '0008升级公司'
+            AND q.warehouse_id = (SELECT id FROM warehouses WHERE code = 'UPW0009');
+          INSERT INTO after_sales (after_sale_no, order_id, customer_id, kind, status, initiated_by, reason)
+          SELECT 'AS0009UP', o.id, o.customer_id, 'refund_only', 'pending_review', 'staff', '升级回填测试'
+          FROM orders o WHERE o.order_no = 'XS0009UP';
+          INSERT INTO refunds (refund_no, order_id, after_sale_id, amount_cent, channel, status, out_refund_no)
+          SELECT 'TK0009UP', o.id, NULL, 100, 'wechat', 'pending', 'OR0009UP'
+          FROM orders o WHERE o.order_no = 'XS0009UP';
+          SQL
+          # 4b) 0008 → 0009：只执行 0009，并跑 0009 升级断言 + 兼容核对
+          out=$(MIGRATIONS_DIR=/tmp/migrations-0009 DATABASE_URL="$UPGRADE_URL" ./target/debug/b2b-migrate)
+          echo "$out"
+          echo "$out" | grep -q '执行 \[9\]'
+          versions=$(psql "$UPGRADE_URL" -tAc \
+            "SELECT string_agg(version::text, ',' ORDER BY version) FROM schema_migrations")
+          echo "schema_migrations = $versions"
+          [ "$versions" = '1,2,3,4,5,6,7,8,9' ] || { echo "::error::版本表应为 1..9，实际 $versions"; exit 1; }
+          psql "$UPGRADE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0009_upgrade_assert.sql
+          psql "$UPGRADE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0009_compat_check.sql
+          psql "$UPGRADE_URL" -v ON_ERROR_STOP=1 -tAc \
+            "SELECT initiated_channel || '|' || status || '|' || reason FROM after_sales WHERE after_sale_no = 'AS0009UP'" \
+            | grep -qx 'admin|pending_review|升级回填测试'
+          psql "$UPGRADE_URL" -v ON_ERROR_STOP=1 -tAc \
+            "SELECT status || '|' || channel || '|' || attempt_no || '|' || (after_sale_id IS NULL)::text FROM refunds WHERE refund_no = 'TK0009UP'" \
+            | grep -qx 'pending|wechat|1|true'
+          # 4c) 0009 → 0010：只执行 0010，并跑 0010 升级断言
+          out=$(MIGRATIONS_DIR=/tmp/migrations-0010 DATABASE_URL="$UPGRADE_URL" ./target/debug/b2b-migrate)
+          echo "$out"
+          echo "$out" | grep -q '执行 \[10\]'
+          versions=$(psql "$UPGRADE_URL" -tAc \
+            "SELECT string_agg(version::text, ',' ORDER BY version) FROM schema_migrations")
+          echo "schema_migrations = $versions"
+          [ "$versions" = '1,2,3,4,5,6,7,8,9,10' ] || { echo "::error::版本表应为 1..10，实际 $versions"; exit 1; }
+          psql "$UPGRADE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0010_upgrade_assert.sql
+          # 4d) 0010 → 0011：只执行 0011，并跑 0011 升级断言
+          out=$(MIGRATIONS_DIR=/tmp/migrations-0011 DATABASE_URL="$UPGRADE_URL" ./target/debug/b2b-migrate)
+          echo "$out"
+          echo "$out" | grep -q '执行 \[11\]'
+          versions=$(psql "$UPGRADE_URL" -tAc \
+            "SELECT string_agg(version::text, ',' ORDER BY version) FROM schema_migrations")
+          echo "schema_migrations = $versions"
+          [ "$versions" = '1,2,3,4,5,6,7,8,9,10,11' ] || { echo "::error::版本表应为 1..11，实际 $versions"; exit 1; }
+          psql "$UPGRADE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0011_upgrade_assert.sql
+          # 4e) 0011 → 0012：只执行 0012，并跑 0012 升级断言
+          out=$(MIGRATIONS_DIR=/tmp/migrations-0012 DATABASE_URL="$UPGRADE_URL" ./target/debug/b2b-migrate)
+          echo "$out"
+          echo "$out" | grep -q '执行 \[12\]'
+          versions=$(psql "$UPGRADE_URL" -tAc \
+            "SELECT string_agg(version::text, ',' ORDER BY version) FROM schema_migrations")
+          echo "schema_migrations = $versions"
+          [ "$versions" = '1,2,3,4,5,6,7,8,9,10,11,12' ] || { echo "::error::版本表应为 1..12，实际 $versions"; exit 1; }
+          psql "$UPGRADE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0012_upgrade_assert.sql
+          # 4f) 0012 → 0015：只执行 0015（财务/发票；本步 0013/0014 尚未落地），并跑 0015 升级断言
+          out=$(MIGRATIONS_DIR=/tmp/migrations-0015 DATABASE_URL="$UPGRADE_URL" ./target/debug/b2b-migrate)
+          echo "$out"
+          echo "$out" | grep -q '执行 \[15\]'
+          versions=$(psql "$UPGRADE_URL" -tAc \
+            "SELECT string_agg(version::text, ',' ORDER BY version) FROM schema_migrations")
+          echo "schema_migrations = $versions"
+          [ "$versions" = '1,2,3,4,5,6,7,8,9,10,11,12,15' ] || { echo "::error::版本表应为 1..12 + 15，实际 $versions"; exit 1; }
+          psql "$UPGRADE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0015_upgrade_assert.sql
+          # 4g) 0012+0015 → 0013：只执行 0013（采购与供应商；0014 保留给库存作业），并跑 0013 升级断言
+          mkdir -p /tmp/migrations-0013 /tmp/migrations-0016 /tmp/migrations-0014
+          cp migrations/000[1-9]_*.sql migrations/001[0-2]_*.sql migrations/0013_*.sql migrations/0015_*.sql /tmp/migrations-0013/
+          # 4h 只允许执行 0016：0014 留给下一步（4i）单独补应用
+          cp migrations/000[1-9]_*.sql migrations/001[0-3]_*.sql migrations/0015_*.sql migrations/0016_*.sql /tmp/migrations-0016/
+          cp migrations/000[1-9]_*.sql migrations/001[0-4]_*.sql migrations/0015_*.sql migrations/0016_*.sql /tmp/migrations-0014/
+          out=$(MIGRATIONS_DIR=/tmp/migrations-0013 DATABASE_URL="$UPGRADE_URL" ./target/debug/b2b-migrate)
+          echo "$out"
+          echo "$out" | grep -q '执行 \[13\]'
+          versions=$(psql "$UPGRADE_URL" -tAc \
+            "SELECT string_agg(version::text, ',' ORDER BY version) FROM schema_migrations")
+          echo "schema_migrations = $versions"
+          [ "$versions" = '1,2,3,4,5,6,7,8,9,10,11,12,13,15' ] || { echo "::error::版本表应为 1..12 + 13 + 15，实际 $versions"; exit 1; }
+          psql "$UPGRADE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0013_upgrade_assert.sql
+          # 4h) 0013+0015 → 0016：只执行 0016（供应商期间对账单），并跑 0016 升级断言
+          out=$(MIGRATIONS_DIR=/tmp/migrations-0016 DATABASE_URL="$UPGRADE_URL" ./target/debug/b2b-migrate)
+          echo "$out"
+          echo "$out" | grep -q '执行 \[16\]'
+          versions=$(psql "$UPGRADE_URL" -tAc \
+            "SELECT string_agg(version::text, ',' ORDER BY version) FROM schema_migrations")
+          echo "schema_migrations = $versions"
+          [ "$versions" = '1,2,3,4,5,6,7,8,9,10,11,12,13,15,16' ] || { echo "::error::版本表应为 1..12 + 13 + 15 + 16，实际 $versions"; exit 1; }
+          psql "$UPGRADE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0016_upgrade_assert.sql
+          # 4i) 0013+0015+0016 → 0014：只执行 0014（库存作业），并跑 0014 升级断言
+          out=$(MIGRATIONS_DIR=/tmp/migrations-0014 DATABASE_URL="$UPGRADE_URL" ./target/debug/b2b-migrate)
+          echo "$out"
+          echo "$out" | grep -q '执行 \[14\]'
+          versions=$(psql "$UPGRADE_URL" -tAc \
+            "SELECT string_agg(version::text, ',' ORDER BY version) FROM schema_migrations")
+          echo "schema_migrations = $versions"
+          [ "$versions" = '1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16' ] || { echo "::error::版本表应为 1..16，实际 $versions"; exit 1; }
+          psql "$UPGRADE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0014_upgrade_assert.sql
+          # 4j) 0016 → 0017：先种「0017 升级前夹具」（签收代收/部分交款/在线收款/退款/已付结算），
+          #     再只执行 0017，并跑 0017 升级断言（历史回填可追溯到源单据 + legacy 付款行）。
+          psql "$UPGRADE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+          INSERT INTO users (openid) VALUES ('o_0017_up_staff'), ('o_0017_up_cust'), ('o_0017_up_courier');
+          INSERT INTO identities (user_id, kind, code)
+          SELECT id, 'staff', 'UP0017S' FROM users WHERE openid = 'o_0017_up_staff'
+          UNION ALL SELECT id, 'customer', 'UP0017C' FROM users WHERE openid = 'o_0017_up_cust'
+          UNION ALL SELECT id, 'courier', 'UP0017K' FROM users WHERE openid = 'o_0017_up_courier';
+          INSERT INTO customer_levels (name) VALUES ('0017升级等级');
+          INSERT INTO customers (identity_id, level_id, company_name, contact_name, phone, status)
+          SELECT i.id, l.id, '0017升级公司', '升级', '13900000017', 'approved'
+            FROM identities i CROSS JOIN customer_levels l
+           WHERE i.code = 'UP0017C' AND l.name = '0017升级等级';
+          INSERT INTO couriers (identity_id, name, phone)
+          SELECT id, '0017升级配送员', '13900000019' FROM identities WHERE code = 'UP0017K';
+          INSERT INTO warehouses (code, name) VALUES ('UPW0017', '0017升级仓');
+          INSERT INTO quotes (customer_id, channel, warehouse_id, goods_amount_cent, payable_cent, expires_at)
+          SELECT c.id, 'self', w.id, 52000, 52000, now() + interval '1 day'
+            FROM customers c CROSS JOIN warehouses w
+           WHERE c.company_name = '0017升级公司' AND w.code = 'UPW0017';
+          INSERT INTO orders (order_no, quote_id, customer_id, placed_by_user_id, channel, warehouse_id,
+                              payment_method, status, goods_amount_cent, payable_cent, paid_cent,
+                              collected_cent, refunded_cent, receiver, receiver_phone, receiver_address, placed_at)
+          SELECT 'XS0017UP', q.id, q.customer_id, u.id, 'self', q.warehouse_id, 'cod', 'completed',
+                 52000, 52000, 0, 52000, 2000, '升级', '13900000017', '升级地址', now() - interval '3 days'
+            FROM quotes q JOIN users u ON u.openid = 'o_0017_up_cust'
+           WHERE q.warehouse_id = (SELECT id FROM warehouses WHERE code = 'UPW0017');
+          INSERT INTO delivery_tasks (task_no, order_id, warehouse_id, status, courier_id, signed_at,
+                                      delivery_fee_cent, collected_cent)
+          SELECT 'PS0017UP', o.id, o.warehouse_id, 'completed', c.id, now() - interval '2 days', 3000, 52000
+            FROM orders o CROSS JOIN couriers c
+           WHERE o.order_no = 'XS0017UP' AND c.name = '0017升级配送员';
+          INSERT INTO cash_collections (task_id, receivable_cent, confirmed_cent, status, confirmed_at)
+          SELECT t.id, 52000, 30000, 'partial', now() - interval '1 day'
+            FROM delivery_tasks t WHERE t.task_no = 'PS0017UP';
+          INSERT INTO payments (payment_no, order_id, channel, amount_cent, status, out_trade_no, transaction_id, paid_at)
+          SELECT 'ZF0017UP', o.id, 'wechat', 9000, 'succeeded', 'B2BZF0017UP', 'WX0017UP', now() - interval '2 days'
+            FROM orders o WHERE o.order_no = 'XS0017UP';
+          INSERT INTO refunds (refund_no, order_id, amount_cent, channel, status, out_refund_no, finished_at)
+          SELECT 'TK0017UP', o.id, 2000, 'wechat', 'succeeded', 'OR0017UP', now() - interval '1 day'
+            FROM orders o WHERE o.order_no = 'XS0017UP';
+          INSERT INTO commission_settlements (settlement_no, salesperson_id, period_start, period_end, status,
+                                              accrual_cent, paid_cent, closing_unpaid_cent, confirmed_by, confirmed_at, paid_at)
+          SELECT 'JS0017UP', i.id, DATE '2026-11-01', DATE '2026-11-30', 'paid', 5000, 3000, 2000,
+                 u.id, now() - interval '10 days', now() - interval '5 days'
+            FROM identities i CROSS JOIN users u
+           WHERE i.code = 'UP0017S' AND u.openid = 'o_0017_up_staff';
+          SQL
+          mkdir -p /tmp/migrations-0017
+          cp migrations/000[1-9]_*.sql migrations/001[0-7]_*.sql /tmp/migrations-0017/
+          out=$(MIGRATIONS_DIR=/tmp/migrations-0017 DATABASE_URL="$UPGRADE_URL" ./target/debug/b2b-migrate)
+          echo "$out"
+          echo "$out" | grep -q '执行 \[17\]'
+          versions=$(psql "$UPGRADE_URL" -tAc \
+            "SELECT string_agg(version::text, ',' ORDER BY version) FROM schema_migrations")
+          echo "schema_migrations = $versions"
+          [ "$versions" = '1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17' ] || { echo "::error::版本表应为 1..17，实际 $versions"; exit 1; }
+          psql "$UPGRADE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0017_upgrade_assert.sql
+          # 4k) 0017 → 0018：只执行 0018（营销装修 7 表），并跑 0018 升级断言
+          mkdir -p /tmp/migrations-0018
+          cp migrations/000[1-9]_*.sql migrations/001[0-8]_*.sql /tmp/migrations-0018/
+          out=$(MIGRATIONS_DIR=/tmp/migrations-0018 DATABASE_URL="$UPGRADE_URL" ./target/debug/b2b-migrate)
+          echo "$out"
+          echo "$out" | grep -q '执行 \[18\]'
+          versions=$(psql "$UPGRADE_URL" -tAc \
+            "SELECT string_agg(version::text, ',' ORDER BY version) FROM schema_migrations")
+          echo "schema_migrations = $versions"
+          [ "$versions" = '1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18' ] || { echo "::error::版本表应为 1..18，实际 $versions"; exit 1; }
+          psql "$UPGRADE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0018_upgrade_assert.sql
+          # 4l) 0018 → 0019：只执行 0019（通知中心 4 新表 + notifications 扩展），并跑 0019 升级断言
+          mkdir -p /tmp/migrations-0019
+          cp migrations/000[1-9]_*.sql migrations/001[0-9]_*.sql /tmp/migrations-0019/
+          out=$(MIGRATIONS_DIR=/tmp/migrations-0019 DATABASE_URL="$UPGRADE_URL" ./target/debug/b2b-migrate)
+          echo "$out"
+          echo "$out" | grep -q '执行 \[19\]'
+          versions=$(psql "$UPGRADE_URL" -tAc \
+            "SELECT string_agg(version::text, ',' ORDER BY version) FROM schema_migrations")
+          echo "schema_migrations = $versions"
+          [ "$versions" = '1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19' ] || { echo "::error::版本表应为 1..19，实际 $versions"; exit 1; }
+          psql "$UPGRADE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0019_upgrade_assert.sql
+          # 4m) 0019 → 0020：只执行 0020（报表/快照/导出 4 表），并跑 0020 升级断言
+          mkdir -p /tmp/migrations-0020
+          cp migrations/000[1-9]_*.sql migrations/001[0-9]_*.sql migrations/0020_*.sql /tmp/migrations-0020/
+          out=$(MIGRATIONS_DIR=/tmp/migrations-0020 DATABASE_URL="$UPGRADE_URL" ./target/debug/b2b-migrate)
+          echo "$out"
+          echo "$out" | grep -q '执行 \[20\]'
+          versions=$(psql "$UPGRADE_URL" -tAc \
+            "SELECT string_agg(version::text, ',' ORDER BY version) FROM schema_migrations")
+          echo "schema_migrations = $versions"
+          [ "$versions" = '1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20' ] || { echo "::error::版本表应为 1..20，实际 $versions"; exit 1; }
+          psql "$UPGRADE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0020_upgrade_assert.sql
+          # 4n) 0020 → 0021：只执行 0021（归档批次/冷表 3 表 + 只追加授权），并跑 0021 升级断言
+          mkdir -p /tmp/migrations-0021
+          cp migrations/000[1-9]_*.sql migrations/001[0-9]_*.sql migrations/002[0-1]_*.sql /tmp/migrations-0021/
+          out=$(MIGRATIONS_DIR=/tmp/migrations-0021 DATABASE_URL="$UPGRADE_URL" ./target/debug/b2b-migrate)
+          echo "$out"
+          echo "$out" | grep -q '执行 \[21\]'
+          versions=$(psql "$UPGRADE_URL" -tAc \
+            "SELECT string_agg(version::text, ',' ORDER BY version) FROM schema_migrations")
+          echo "schema_migrations = $versions"
+          [ "$versions" = '1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21' ] || { echo "::error::版本表应为 1..21，实际 $versions"; exit 1; }
+          psql "$UPGRADE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0021_upgrade_assert.sql
+          # 4o) 0021 → 0022：只执行 0022（首页公告条 notices 表 + 授权），并跑 0022 升级断言
+          mkdir -p /tmp/migrations-0022
+          cp migrations/000[1-9]_*.sql migrations/001[0-9]_*.sql migrations/002[0-2]_*.sql /tmp/migrations-0022/
+          out=$(MIGRATIONS_DIR=/tmp/migrations-0022 DATABASE_URL="$UPGRADE_URL" ./target/debug/b2b-migrate)
+          echo "$out"
+          echo "$out" | grep -q '执行 \[22\]'
+          versions=$(psql "$UPGRADE_URL" -tAc \
+            "SELECT string_agg(version::text, ',' ORDER BY version) FROM schema_migrations")
+          echo "schema_migrations = $versions"
+          [ "$versions" = '1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22' ] || { echo "::error::版本表应为 1..22，实际 $versions"; exit 1; }
+          psql "$UPGRADE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0022_upgrade_assert.sql
+          # 4p) 0022 → 0023：先种「0023 升级前夹具」（已通过客户 + 双权限组 / 仅 admin.identity 组 /
+          #     普通业务组 + 目标组成员），再只执行 0023（客户审核留痕列 + 等级索引 + 权限回填），
+          #     并跑 0023 升级断言（真实验证回填只作用于目标组、成员 auth_version 与审计/事件）
+          psql "$UPGRADE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+          INSERT INTO users (openid) VALUES ('o_0023_up_staff'), ('o_0023_up_cust');
+          INSERT INTO identities (user_id, kind, code)
+          SELECT id, 'staff', 'UP0023S' FROM users WHERE openid = 'o_0023_up_staff'
+          UNION ALL SELECT id, 'customer', 'UP0023C' FROM users WHERE openid = 'o_0023_up_cust';
+          INSERT INTO permission_groups (name, permissions)
+          VALUES ('0023升级超管组', ARRAY['admin.identity', 'admin.permission']),
+                 ('0023升级仅身份组', ARRAY['admin.identity']),
+                 ('0023升级普通组', ARRAY['order.view']);
+          INSERT INTO staff_credentials (identity_id, login_name, password_hash, group_id)
+          SELECT i.id, 'up0023_staff', 'x', g.id
+            FROM identities i CROSS JOIN permission_groups g
+           WHERE i.code = 'UP0023S' AND g.name = '0023升级超管组';
+          INSERT INTO customer_levels (name, discount_bps, sort_no, status)
+          VALUES ('0023升级等级', 900, 1, 'active');
+          INSERT INTO customers
+            (identity_id, level_id, company_name, contact_name, phone, status, approved_at, first_approved_at)
+          SELECT i.id, l.id, '0023升级公司', '升级', '13900000230', 'approved',
+                 now() - interval '1 day', now() - interval '1 day'
+            FROM identities i CROSS JOIN customer_levels l
+           WHERE i.code = 'UP0023C' AND l.name = '0023升级等级';
+          SQL
+          mkdir -p /tmp/migrations-0023
+          cp migrations/000[1-9]_*.sql migrations/001[0-9]_*.sql migrations/002[0-3]_*.sql /tmp/migrations-0023/
+          out=$(MIGRATIONS_DIR=/tmp/migrations-0023 DATABASE_URL="$UPGRADE_URL" ./target/debug/b2b-migrate)
+          echo "$out"
+          echo "$out" | grep -q '执行 \[23\]'
+          versions=$(psql "$UPGRADE_URL" -tAc \
+            "SELECT string_agg(version::text, ',' ORDER BY version) FROM schema_migrations")
+          echo "schema_migrations = $versions"
+          [ "$versions" = '1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23' ] || { echo "::error::版本表应为 1..23，实际 $versions"; exit 1; }
+          psql "$UPGRADE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0023_upgrade_assert.sql
+          # 4q) 0023 → 0024：先种「0024 升级前夹具」（存量权限组 + 已归属客户的业务员身份），
+          #     再只执行 0024（salespeople 表 + 状态索引 + 授权），并跑 0024 升级断言
+          #     （验证不回填 salesman.manage、既有客户归属不被清空）
+          psql "$UPGRADE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+          INSERT INTO users (openid) VALUES ('o_0024_up_sp'), ('o_0024_up_cust');
+          INSERT INTO identities (user_id, kind, code)
+          SELECT id, 'salesperson', 'UP0024S' FROM users WHERE openid = 'o_0024_up_sp'
+          UNION ALL SELECT id, 'customer', 'UP0024C' FROM users WHERE openid = 'o_0024_up_cust';
+          INSERT INTO permission_groups (name, permissions)
+          VALUES ('0024升级普通组', ARRAY['order.view']);
+          INSERT INTO customers
+            (identity_id, salesperson_id, company_name, contact_name, phone, status)
+          SELECT ci.id, si.id, '0024升级归属客户', '升级', '13900000240', 'approved'
+            FROM identities ci CROSS JOIN identities si
+           WHERE ci.code = 'UP0024C' AND si.code = 'UP0024S';
+          SQL
+          mkdir -p /tmp/migrations-0024
+          cp migrations/000[1-9]_*.sql migrations/001[0-9]_*.sql migrations/002[0-4]_*.sql /tmp/migrations-0024/
+          out=$(MIGRATIONS_DIR=/tmp/migrations-0024 DATABASE_URL="$UPGRADE_URL" ./target/debug/b2b-migrate)
+          echo "$out"
+          echo "$out" | grep -q '执行 \[24\]'
+          versions=$(psql "$UPGRADE_URL" -tAc \
+            "SELECT string_agg(version::text, ',' ORDER BY version) FROM schema_migrations")
+          echo "schema_migrations = $versions"
+          [ "$versions" = '1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24' ] || { echo "::error::版本表应为 1..24，实际 $versions"; exit 1; }
+          psql "$UPGRADE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0024_upgrade_assert.sql
+          # 4r) 0024 → 0025：先种「0025 升级前夹具」（既有设置值 + 普通权限组），
+          #     再只执行 0025（设置扩列 + app_secrets + 授权），并跑 0025 升级断言
+          #     （验证既有设置值保留、新列默认值、不回填 settings.manage）
+          psql "$UPGRADE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+          UPDATE shop_settings
+             SET shop_name = '0025升级店', service_phone = '021-00000025',
+                 min_order_cent = 12345, pay_timeout_minutes = 45,
+                 after_sale_days = 10, cod_reminder_days = 9,
+                 cod_enabled = false, online_pay_enabled = true
+           WHERE id = 1;
+          INSERT INTO permission_groups (name, permissions)
+          VALUES ('0025升级普通组', ARRAY['order.view']);
+          SQL
+          mkdir -p /tmp/migrations-0025
+          cp migrations/000[1-9]_*.sql migrations/001[0-9]_*.sql migrations/002[0-5]_*.sql /tmp/migrations-0025/
+          out=$(MIGRATIONS_DIR=/tmp/migrations-0025 DATABASE_URL="$UPGRADE_URL" ./target/debug/b2b-migrate)
+          echo "$out"
+          echo "$out" | grep -q '执行 \[25\]'
+          versions=$(psql "$UPGRADE_URL" -tAc \
+            "SELECT string_agg(version::text, ',' ORDER BY version) FROM schema_migrations")
+          echo "schema_migrations = $versions"
+          [ "$versions" = '1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25' ] || { echo "::error::版本表应为 1..25，实际 $versions"; exit 1; }
+          psql "$UPGRADE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0025_upgrade_assert.sql
+          # 4s) 0025 → 0026：先种「0026 升级前夹具」（普通权限组），再只执行 0026
+          #     （协议主档 + 版本表 + 部分唯一索引 + 授权），并跑 0026 升级断言
+          #     （验证预置 register/privacy、索引存在、不回填 agreement.manage）
+          psql "$UPGRADE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+          INSERT INTO permission_groups (name, permissions)
+          VALUES ('0026升级普通组', ARRAY['order.view']);
+          SQL
+          mkdir -p /tmp/migrations-0026
+          cp migrations/000[1-9]_*.sql migrations/001[0-9]_*.sql migrations/002[0-6]_*.sql /tmp/migrations-0026/
+          out=$(MIGRATIONS_DIR=/tmp/migrations-0026 DATABASE_URL="$UPGRADE_URL" ./target/debug/b2b-migrate)
+          echo "$out"
+          echo "$out" | grep -q '执行 \[26\]'
+          versions=$(psql "$UPGRADE_URL" -tAc \
+            "SELECT string_agg(version::text, ',' ORDER BY version) FROM schema_migrations")
+          echo "schema_migrations = $versions"
+          [ "$versions" = '1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26' ] || { echo "::error::版本表应为 1..26，实际 $versions"; exit 1; }
+          psql "$UPGRADE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0026_upgrade_assert.sql
+          # 4t) 0026 → 0027：先种「0027 升级前夹具」（普通权限组 + 存量 image/file 素材 +
+          #     升级前行数快照），再只执行 0027（materials.kind 扩 video + material_groups +
+          #     group_id/索引 + 授权），并跑 0027 升级断言（验证存量素材 kind/group_id 不变、
+          #     总行数与未分组行数守恒、索引/约束存在、不回填 material.manage）
+          psql "$UPGRADE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+          INSERT INTO permission_groups (name, permissions)
+          VALUES ('0027升级普通组', ARRAY['order.view']);
+          INSERT INTO files (storage_key, visibility, mime, size_bytes, sha256)
+          VALUES ('0027-upgrade-file', 'public', 'image/png', 1, repeat('a', 64)),
+                 ('0027-upgrade-file-file', 'public', 'application/pdf', 1, repeat('c', 64));
+          INSERT INTO materials (file_id, name, kind)
+          SELECT id, '0027升级存量素材', 'image' FROM files WHERE storage_key = '0027-upgrade-file';
+          INSERT INTO materials (file_id, name, kind)
+          SELECT id, '0027升级存量文件素材', 'file' FROM files WHERE storage_key = '0027-upgrade-file-file';
+          CREATE TABLE _0027_upgrade_counts AS
+          SELECT count(*)::bigint AS total_rows FROM materials;
+          SQL
+          mkdir -p /tmp/migrations-0027
+          cp migrations/000[1-9]_*.sql migrations/001[0-9]_*.sql migrations/002[0-7]_*.sql /tmp/migrations-0027/
+          out=$(MIGRATIONS_DIR=/tmp/migrations-0027 DATABASE_URL="$UPGRADE_URL" ./target/debug/b2b-migrate)
+          echo "$out"
+          echo "$out" | grep -q '执行 \[27\]'
+          versions=$(psql "$UPGRADE_URL" -tAc \
+            "SELECT string_agg(version::text, ',' ORDER BY version) FROM schema_migrations")
+          echo "schema_migrations = $versions"
+          [ "$versions" = '1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27' ] || { echo "::error::版本表应为 1..27，实际 $versions"; exit 1; }
+          psql "$UPGRADE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0027_upgrade_assert.sql
+          # 4u) 0027 → 0028（真实手工入库迁移）：补种 0024–0027 升级夹具与 0027 未来迁移
+          #     护栏夹具，并做升级前数据快照；只执行 0028（manual_stock_in_orders/items +
+          #     流水幂等索引 + 授权），跑 0028 升级断言（覆盖 0024–0027 七张表结构/约束/
+          #     索引/授权/数据不变）与 0027 未来迁移护栏断言（真实 0028 未改坏 0027 表）。
+          psql "$UPGRADE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+          INSERT INTO material_groups (name, sort_no) VALUES ('0027升级分组', 1);
+          INSERT INTO files (storage_key, visibility, mime, size_bytes, sha256)
+          VALUES ('0027-upgrade-video', 'public', 'video/mp4', 1, repeat('b', 64));
+          INSERT INTO materials (file_id, name, kind, group_id)
+          SELECT id, '0027升级入组素材', 'video',
+                 (SELECT id FROM material_groups WHERE name = '0027升级分组')
+            FROM files WHERE storage_key = '0027-upgrade-video';
+          INSERT INTO permission_groups (name, permissions)
+          VALUES ('0028升级普通组', ARRAY['order.view']);
+          INSERT INTO users (openid, phone) VALUES ('0028_upg_sp_user', '13900280011');
+          INSERT INTO identities (user_id, kind, code)
+          SELECT id, 'salesperson', '0028UPGSP' FROM users WHERE openid = '0028_upg_sp_user';
+          INSERT INTO salespeople (identity_id, name, phone, region_text, remark, status)
+          SELECT id, '0028升级业务员', '13900280011', '华东', '升级夹具', 'active'
+            FROM identities WHERE code = '0028UPGSP';
+          UPDATE shop_settings
+             SET shop_name = '0028升级店铺', address = '升级地址', notice = '升级公告',
+                 auto_confirm_days = 10
+           WHERE id = 1;
+          INSERT INTO app_secrets (name, cipher_text, nonce, key_version)
+          VALUES ('amap_key', decode(repeat('ab', 20), 'hex'),
+                  decode('000102030405060708090a0b', 'hex'), 1);
+          INSERT INTO agreement_versions (agreement_id, version_no, title, content_html)
+          SELECT id, 1, '0028升级协议', '<p>upgrade</p>' FROM agreements WHERE code = 'register';
+          INSERT INTO agreement_versions
+            (agreement_id, version_no, title, content_html, status, published_at)
+          SELECT id, 1, '0028升级隐私', '<p>privacy</p>', 'published', now()
+            FROM agreements WHERE code = 'privacy';
+          CREATE TABLE _0028_upgrade_snapshot AS
+          SELECT 'salespeople' AS name, count(*)::text || ':' || COALESCE(md5(string_agg(to_jsonb(t)::text, '|' ORDER BY t.id)), '') AS value FROM salespeople t
+          UNION ALL SELECT 'shop_settings', count(*)::text || ':' || COALESCE(md5(string_agg(to_jsonb(t)::text, '|' ORDER BY t.id)), '') FROM shop_settings t
+          UNION ALL SELECT 'app_secrets', count(*)::text || ':' || COALESCE(md5(string_agg(to_jsonb(t)::text, '|' ORDER BY t.name)), '') FROM app_secrets t
+          UNION ALL SELECT 'agreements', count(*)::text || ':' || COALESCE(md5(string_agg(to_jsonb(t)::text, '|' ORDER BY t.id)), '') FROM agreements t
+          UNION ALL SELECT 'agreement_versions', count(*)::text || ':' || COALESCE(md5(string_agg(to_jsonb(t)::text, '|' ORDER BY t.id)), '') FROM agreement_versions t
+          UNION ALL SELECT 'materials', count(*)::text || ':' || COALESCE(md5(string_agg(to_jsonb(t)::text, '|' ORDER BY t.id)), '') FROM materials t
+          UNION ALL SELECT 'material_groups', count(*)::text || ':' || COALESCE(md5(string_agg(to_jsonb(t)::text, '|' ORDER BY t.id)), '') FROM material_groups t;
+          SQL
+          mkdir -p /tmp/migrations-0028-real
+          cp migrations/000[1-9]_*.sql migrations/001[0-9]_*.sql migrations/002[0-8]_*.sql /tmp/migrations-0028-real/
+          out=$(MIGRATIONS_DIR=/tmp/migrations-0028-real DATABASE_URL="$UPGRADE_URL" ./target/debug/b2b-migrate)
+          echo "$out"
+          echo "$out" | grep -q '执行 \[28\]'
+          versions=$(psql "$UPGRADE_URL" -tAc \
+            "SELECT string_agg(version::text, ',' ORDER BY version) FROM schema_migrations")
+          echo "schema_migrations = $versions"
+          [ "$versions" = '1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28' ] || { echo "::error::版本表应为 1..28，实际 $versions"; exit 1; }
+          psql "$UPGRADE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0028_upgrade_assert.sql
+          psql "$UPGRADE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0027_future_upgrade_assert.sql
+          again28=$(MIGRATIONS_DIR=/tmp/migrations-0028-real DATABASE_URL="$UPGRADE_URL" ./target/debug/b2b-migrate)
+          echo "$again28"
+          echo "$again28" | grep -q '执行 \[\]'
+          # 4v) 0028 → 0029（真实导出类型扩集迁移）：补种 0028 未来迁移护栏夹具与
+          #     0029 升级夹具（旧类型 export_jobs 行 + 普通权限组），做升级前逐行快照；
+          #     只执行 0029（export_type 闭集扩 9 类 + ix_export_jobs_type_status），
+          #     跑 0029 升级断言（覆盖 0028 结构/约束/索引/授权/数据不变与 export_jobs
+          #     逐行快照守恒）与 0028 未来迁移护栏断言（真实 0029 未改坏 0028 表）。
+          psql "$UPGRADE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+          INSERT INTO users (openid, phone) VALUES ('0028_upg_msi_user', '13900280012');
+          INSERT INTO warehouses (code, name, is_default) VALUES ('0028UW', '0028升级仓', false);
+          INSERT INTO categories (name) VALUES ('0028升级分类');
+          INSERT INTO products (code, name, category_id, status)
+          SELECT '0028UP', '0028升级商品', id, 'on' FROM categories WHERE name = '0028升级分类';
+          INSERT INTO skus (product_id, code, base_unit, status)
+          SELECT id, '0028US', '瓶', 'on' FROM products WHERE code = '0028UP';
+          INSERT INTO sku_units (sku_id, unit_name, factor_to_base, base_price_cent, sellable)
+          SELECT id, '箱', 6, 1000, true FROM skus WHERE code = '0028US';
+          INSERT INTO manual_stock_in_orders
+            (doc_no, warehouse_id, business_date, status, total_qty_base, total_cost_cent,
+             operator_id, remark)
+          SELECT 'SG202612250001', w.id, DATE '2026-12-25', 'draft', 6, 1200, u.id, '0028升级夹具'
+            FROM warehouses w, users u
+           WHERE w.code = '0028UW' AND u.openid = '0028_upg_msi_user';
+          INSERT INTO manual_stock_in_items
+            (order_id, sku_unit_id, qty_base, unit_cost_cent, amount_cent)
+          SELECT o.id, su.id, 6, 200, 1200
+            FROM manual_stock_in_orders o, sku_units su
+           WHERE o.doc_no = 'SG202612250001' AND su.unit_name = '箱';
+          CREATE TABLE _0028_future_snapshot AS
+          SELECT 'manual_stock_in_orders' AS name, count(*)::text || ':' || COALESCE(md5(string_agg(to_jsonb(t)::text, '|' ORDER BY t.id)), '') AS value FROM manual_stock_in_orders t
+          UNION ALL SELECT 'manual_stock_in_items', count(*)::text || ':' || COALESCE(md5(string_agg(to_jsonb(t)::text, '|' ORDER BY t.id)), '') FROM manual_stock_in_items t;
+          INSERT INTO permission_groups (name, permissions)
+          VALUES ('0029升级普通组', ARRAY['order.view']);
+          INSERT INTO export_jobs (job_no, export_type, filters, cost_visible, created_by)
+          SELECT 'EX202612250001', 'daily_orders',
+                 '{"date_from":"2026-12-01","date_to":"2026-12-01"}'::jsonb, true, id
+            FROM users WHERE openid = '0028_upg_msi_user';
+          INSERT INTO export_jobs (job_no, export_type, filters, cost_visible, created_by)
+          SELECT 'EX202612250002', 'daily_stock',
+                 '{"date_from":"2026-12-01","date_to":"2026-12-01"}'::jsonb, false, id
+            FROM users WHERE openid = '0028_upg_msi_user';
+          CREATE TABLE _0029_upgrade_snapshot AS
+          SELECT 'export_jobs' AS name, count(*)::text || ':' || COALESCE(md5(string_agg(to_jsonb(t)::text, '|' ORDER BY t.id)), '') AS value FROM export_jobs t
+          UNION ALL SELECT 'manual_stock_in_orders', count(*)::text || ':' || COALESCE(md5(string_agg(to_jsonb(t)::text, '|' ORDER BY t.id)), '') FROM manual_stock_in_orders t
+          UNION ALL SELECT 'manual_stock_in_items', count(*)::text || ':' || COALESCE(md5(string_agg(to_jsonb(t)::text, '|' ORDER BY t.id)), '') FROM manual_stock_in_items t
+          UNION ALL SELECT 'permission_groups', count(*)::text || ':' || COALESCE(md5(string_agg(to_jsonb(t)::text, '|' ORDER BY t.id)), '') FROM permission_groups t;
+          SQL
+          mkdir -p /tmp/migrations-0029-real
+          cp migrations/000[1-9]_*.sql migrations/001[0-9]_*.sql migrations/002[0-9]_*.sql /tmp/migrations-0029-real/
+          out=$(MIGRATIONS_DIR=/tmp/migrations-0029-real DATABASE_URL="$UPGRADE_URL" ./target/debug/b2b-migrate)
+          echo "$out"
+          echo "$out" | grep -q '执行 \[29\]'
+          versions=$(psql "$UPGRADE_URL" -tAc \
+            "SELECT string_agg(version::text, ',' ORDER BY version) FROM schema_migrations")
+          echo "schema_migrations = $versions"
+          [ "$versions" = '1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29' ] || { echo "::error::版本表应为 1..29，实际 $versions"; exit 1; }
+          psql "$UPGRADE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0029_upgrade_assert.sql
+          psql "$UPGRADE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0028_future_upgrade_assert.sql
+          again29=$(MIGRATIONS_DIR=/tmp/migrations-0029-real DATABASE_URL="$UPGRADE_URL" ./target/debug/b2b-migrate)
+          echo "$again29"
+          echo "$again29" | grep -q '执行 \[\]'
+          # 4w) 0029 → 0030（真实拜访照片唯一绑定迁移）：
+          #     补种 0029 未来护栏夹具与 0030 升级夹具；先故意造重复 photo_file_id，
+          #     断言 0030 明确失败且不删存量、版本表停在 29；清理重复后再升级成功，
+          #     跑 0030 升级断言与 0029 未来迁移护栏断言。
+          psql "$UPGRADE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+          INSERT INTO export_jobs (job_no, export_type, filters, cost_visible, created_by)
+          SELECT 'EX202612250003', 'order_selected', '{"ids":[1,2]}'::jsonb, true, id
+            FROM users WHERE openid = '0028_upg_msi_user';
+          CREATE TABLE _0029_future_snapshot AS
+          SELECT 'export_jobs' AS name, count(*)::text || ':' || COALESCE(md5(string_agg(to_jsonb(t)::text, '|' ORDER BY t.id)), '') AS value FROM export_jobs t
+          UNION ALL SELECT 'permission_groups', count(*)::text || ':' || COALESCE(md5(string_agg(to_jsonb(t)::text, '|' ORDER BY t.id)), '') FROM permission_groups t;
+          INSERT INTO users (openid, phone)
+          VALUES ('0030_upg_sp', '13900300001'), ('0030_upg_cu', '13900300002');
+          INSERT INTO identities (user_id, kind, code)
+          SELECT id, 'salesperson', '0030UPGSP' FROM users WHERE openid = '0030_upg_sp';
+          INSERT INTO identities (user_id, kind, code)
+          SELECT id, 'customer', '0030UPGC' FROM users WHERE openid = '0030_upg_cu';
+          INSERT INTO customers (identity_id, company_name, phone, status, approved_at, salesperson_id)
+          SELECT ci.id, '0030升级客户', '13900300002', 'approved', now(), si.id
+            FROM identities ci, identities si
+           WHERE ci.code = '0030UPGC' AND si.code = '0030UPGSP';
+          INSERT INTO files (storage_key, visibility, mime, size_bytes, sha256)
+          VALUES ('0030-upg-visit-photo', 'private', 'image/jpeg', 1024, '0030upgsha');
+          INSERT INTO customer_visit_checkins
+            (customer_id, salesperson_id, latitude, longitude, address_text, photo_file_id, source)
+          SELECT c.id, si.id, 31.230000, 121.470000, '0030升级拜访', f.id, 'camera'
+            FROM customers c, identities si, files f
+           WHERE c.company_name = '0030升级客户' AND si.code = '0030UPGSP'
+             AND f.storage_key = '0030-upg-visit-photo';
+          -- 故意重复绑定同一照片，验证 0030 明确失败而不是静默删数据
+          INSERT INTO customer_visit_checkins
+            (customer_id, salesperson_id, latitude, longitude, address_text, photo_file_id, source)
+          SELECT c.id, si.id, 31.230000, 121.470000, '0030升级重复拜访', f.id, 'camera'
+            FROM customers c, identities si, files f
+           WHERE c.company_name = '0030升级客户' AND si.code = '0030UPGSP'
+             AND f.storage_key = '0030-upg-visit-photo';
+          SQL
+          mkdir -p /tmp/migrations-0030-real
+          cp migrations/000[1-9]_*.sql migrations/001[0-9]_*.sql migrations/002[0-9]_*.sql migrations/0030_*.sql /tmp/migrations-0030-real/
+          set +e
+          dup_out=$(MIGRATIONS_DIR=/tmp/migrations-0030-real DATABASE_URL="$UPGRADE_URL" ./target/debug/b2b-migrate 2>&1)
+          dup_rc=$?
+          set -e
+          echo "$dup_out"
+          [ "$dup_rc" -ne 0 ] || { echo "::error::0030 遇到存量重复 photo_file_id 必须失败"; exit 1; }
+          dup_count=$(psql "$UPGRADE_URL" -tAc "SELECT count(*) FROM customer_visit_checkins WHERE address_text IN ('0030升级拜访','0030升级重复拜访')")
+          [ "$dup_count" = '2' ] || { echo "::error::0030 失败不得删除存量重复数据（应仍为 2，实际 $dup_count）"; exit 1; }
+          dup_ver=$(psql "$UPGRADE_URL" -tAc "SELECT max(version) FROM schema_migrations")
+          [ "$dup_ver" = '29' ] || { echo "::error::0030 失败后版本应仍为 29，实际 $dup_ver"; exit 1; }
+          dup_idx=$(psql "$UPGRADE_URL" -tAc "SELECT count(*) FROM pg_indexes WHERE schemaname='public' AND tablename='customer_visit_checkins' AND indexname='ux_visit_checkins_photo_file'")
+          [ "$dup_idx" = '0' ] || { echo "::error::0030 失败后不得残留唯一索引"; exit 1; }
+          psql "$UPGRADE_URL" -v ON_ERROR_STOP=1 -c "DELETE FROM customer_visit_checkins WHERE address_text = '0030升级重复拜访'"
+          psql "$UPGRADE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+          CREATE TABLE _0030_upgrade_snapshot AS
+          SELECT 'customer_visit_checkins' AS name, count(*)::text || ':' || COALESCE(md5(string_agg(to_jsonb(t)::text, '|' ORDER BY t.id)), '') AS value
+            FROM customer_visit_checkins t;
+          SQL
+          out=$(MIGRATIONS_DIR=/tmp/migrations-0030-real DATABASE_URL="$UPGRADE_URL" ./target/debug/b2b-migrate)
+          echo "$out"
+          echo "$out" | grep -q '执行 \[30\]'
+          versions=$(psql "$UPGRADE_URL" -tAc \
+            "SELECT string_agg(version::text, ',' ORDER BY version) FROM schema_migrations")
+          echo "schema_migrations = $versions"
+          [ "$versions" = '1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30' ] || { echo "::error::版本表应为 1..30，实际 $versions"; exit 1; }
+          psql "$UPGRADE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0030_upgrade_assert.sql
+          psql "$UPGRADE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0029_future_upgrade_assert.sql
+          # 5) 二次执行仍然全部跳过
+          again=$(MIGRATIONS_DIR=/tmp/migrations-0030-real DATABASE_URL="$UPGRADE_URL" ./target/debug/b2b-migrate)
+          echo "$again"
+          echo "$again" | grep -q '执行 \[\]'
+
+      # M3-10 财务代收与回单（真库）：fail-closed 夹具，必须显式注入库与文件目录。
+      - name: M3-10 代收交款与纸质回单（真库）
+        if: matrix.suite == 'integration'
+        env:
+          SQLX_OFFLINE: "true"
+          B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
+          FILE_STORAGE_DIR: /tmp/b2b-files
+        run: |
+          mkdir -p /tmp/b2b-files
+          cargo test -p b2b-app --test m3_10_finance -- --include-ignored --nocapture
+
+      # M2 交易主链入口：多券/报价版本/在途支付/通知四类基线（0004 迁移 + 契约一致性）。
+      # 未设置 B2B_TEST_DATABASE_URL 时测试自行跳过，这里显式注入以保证真实执行。
+      - name: M2 交易主链入口（0004 基线 + 错误码渲染）
+        if: matrix.suite == 'integration'
+        env:
+          SQLX_OFFLINE: "true"
+          B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
+        run: cargo test -p b2b-app --test m2_features -- --include-ignored --nocapture
+
+      # M0 ②–⑦ + outbox 与 M1 九条验收的端到端证据：真实数据库 + 应用角色（b2b_login）。
+      # 该命令运行未标 ignore 的真库二进制；已标记 ignore 的真库套件由各自专步 --include-ignored 执行
+      # （m2_features / m3_10_finance / m4_04_refund_execution / m4_05_invoice），
+      # 仍注入 FILE_STORAGE_DIR 以覆盖其余需文件目录的真库用例。
+      - name: M0 + M1 端到端（②③⑤⑦④⑥ + outbox + U01/U02/U04/U18/U19/U20/U24/U32/U39）
+        if: matrix.suite == 'integration'
+        env:
+          SQLX_OFFLINE: "true"
+          B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
+          FILE_STORAGE_DIR: /tmp/b2b-files
+        run: |
+          mkdir -p /tmp/b2b-files
+          cargo test -p b2b-app -p b2b-adapters --tests -- --nocapture
+
+      # V2 走查 P1-A + 安全评审 B1/B2：拜访照片上传绑定/引用校验、唯一索引防旧照重绑、
+      # 下载鉴权（真库，fail-closed）：本人 200 / 其他业务员 403 / 匿名 401 / 员工 200/403。
+      - name: 拜访照片下载鉴权（真库）
+        if: matrix.suite == 'integration'
+        env:
+          SQLX_OFFLINE: "true"
+          B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
+          FILE_STORAGE_DIR: /tmp/b2b-files
+        run: |
+          mkdir -p /tmp/b2b-files
+          cargo test -p b2b-app --test visit_photo_auth -- --include-ignored --nocapture
+
+      # 评审阻断项：M2-04/M2-05 的库写路径必须有真库断言（并发不超卖 / 缺口逐行走 details /
+      # 释放流水与账实不符 / 券占用-释放-再占用与自领 422）。单列一步，避免被其他用例的跳过掩盖。
+      - name: 适配器真库写路径（预留 / 券）
+        if: matrix.suite == 'integration'
+        env:
+          SQLX_OFFLINE: "true"
+          B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
+        run: cargo test -p b2b-adapters --test reservations_pg --test coupons_pg -- --nocapture
+
+      - name: 安装 sqlx-cli
+        if: matrix.suite == 'modules'
+        run: cargo install sqlx-cli --version 0.8.6 --no-default-features --features postgres,rustls --locked
+      - name: .sqlx 漂移检查
+        if: matrix.suite == 'modules'
+        run: cargo sqlx prepare --check --workspace -- --all-targets
+
+  docker:
+    name: compose 断言 + docker build（全量）
+    needs: changes
+    if: needs.changes.outputs.heavy == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # compose 与镜像校验都是十几秒的轻量检查，合进本 job，少一个 job 就少一次计费取整。
+      - name: 准备仅用于校验的 .env（占位值，不是凭据）
+        run: cp deploy/.env.example deploy/.env
+      - name: 渲染 compose 配置
+        run: docker compose -f deploy/docker-compose.yml config >/dev/null
+      - name: 关键项断言
+        run: |
+          set -euo pipefail
+          rendered=$(docker compose -f deploy/docker-compose.yml config)
+          echo "$rendered" | grep -q 'synchronous_commit=off' || { echo "::error::compose 必须显式声明 synchronous_commit=off"; exit 1; }
+          echo "$rendered" | grep -q 'attachments'          || { echo "::error::缺少附件卷"; exit 1; }
+          echo "$rendered" | grep -q 'b2b_login'            || { echo "::error::应用必须用 b2b_login 连库"; exit 1; }
+          echo "$rendered" | grep -q 'APP_ENV: production'  || { echo "::error::compose 必须显式声明 APP_ENV=production"; exit 1; }
+          # G5-5：metrics 独立监听默认只回环；Nginx 公网入口必须显式拒绝 /metrics。
+          echo "$rendered" | grep -q 'METRICS_BIND_ADDR: 127.0.0.1:9090' || { echo "::error::compose 的 METRICS_BIND_ADDR 默认必须为回环 127.0.0.1:9090"; exit 1; }
+          grep -A4 'location = /metrics' deploy/nginx/nginx.conf | grep -q 'return 403' || { echo "::error::Nginx 必须显式拒绝 /metrics"; exit 1; }
+          grep -q 'location \^~ /metrics/' deploy/nginx/nginx.conf || { echo "::error::Nginx 必须拒绝 /metrics/ 子路径"; exit 1; }
+          # B3/S9：nginx 入口上限必须 ≥ 后端 body limit（/files 6 MiB、/admin/materials 5 MiB），显式 6m。
+          grep -A6 'location /api/v1/' deploy/nginx/nginx.conf | grep -q 'client_max_body_size 6m' || { echo "::error::Nginx /api/v1/ 必须显式 client_max_body_size 6m（≥ 后端 body limit）"; exit 1; }
+          # P0-1：迁移只能有一条路径——一次性 migrate 服务；initdb 不得再挂 0001
+          echo "$rendered" | grep -q 'b2b-migrate'                       || { echo "::error::缺少一次性 migrate 服务"; exit 1; }
+          echo "$rendered" | grep -q 'service_completed_successfully'    || { echo "::error::app 必须等 migrate 成功后再起"; exit 1; }
+          echo "$rendered" | grep -q 'b2b_migrator'                      || { echo "::error::migrate 必须用 b2b_migrator 登录"; exit 1; }
+          if echo "$rendered" | grep -q 'docker-entrypoint-initdb.d:ro'; then
+            echo "::error::initdb 不得挂载 migrations 目录（建表只允许走 b2b-migrate）"; exit 1
+          fi
+      - name: Dockerfile 固定 tag 与 --locked
+        run: |
+          set -euo pipefail
+          grep -qE '^FROM rust:[0-9]+\.[0-9]+' deploy/Dockerfile || { echo "::error::基础镜像必须固定 tag"; exit 1; }
+          grep -q 'cargo build --release --locked' deploy/Dockerfile || { echo "::error::构建必须 --locked"; exit 1; }
+          grep -q 'SQLX_OFFLINE=true' deploy/Dockerfile || { echo "::error::构建必须走得 .sqlx 离线模式"; exit 1; }
+          grep -q 'b2b-migrate' deploy/Dockerfile || { echo "::error::镜像必须同时产出 b2b-migrate"; exit 1; }
+
+      - uses: docker/setup-buildx-action@v3
+      # type=gha：层缓存存到 Actions 缓存，冷启动也要拉一次基础镜像；
+      # 只有 main 回写（cache-to），feature/fix 分支只读，避免分支各存一份。
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/Dockerfile
+          tags: b2b/app:ci
+          push: false
+          load: true
+          cache-from: type=gha,scope=b2b-app
+          cache-to: ${{ github.ref == 'refs/heads/main' && 'type=gha,mode=max,scope=b2b-app' || '' }}
+      - name: 镜像内两个二进制与迁移目录齐全
+        run: |
+          set -euo pipefail
+          docker run --rm --entrypoint /usr/local/bin/b2b-migrate b2b/app:ci --help >/dev/null 2>&1 || true
+          docker run --rm --entrypoint sh b2b/app:ci -c 'test -x /usr/local/bin/b2b-app && test -x /usr/local/bin/b2b-migrate && test -f /opt/b2b/migrations/0001_init.sql'
+
+  gate:
+    name: ci-gate
+    needs: [changes, rust, web, sqlx, docker]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: 汇总各 job 结果
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          set -euo pipefail
+          echo "$NEEDS" | jq -r 'to_entries[] | "\(.key)=\(.value.result)"'
+          heavy=$(echo "$NEEDS" | jq -r '.changes.outputs.heavy // "false"')
+          reason=$(echo "$NEEDS" | jq -r '.changes.outputs.reason // "-"')
+          bad=$(echo "$NEEDS" | jq -r '[to_entries[]
+            | select(.value.result == "failure" or .value.result == "cancelled")] | length')
+          {
+            echo "### ci-gate"
+            echo "- 重 job：\`$heavy\`（$reason）"
+            echo "- 失败/取消的 job 数：\`$bad\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$heavy" = "true" ] && ! jq -e '.sqlx.result == "success" and .docker.result == "success"' <<< "$NEEDS" >/dev/null; then
+            echo "::error::全量检查要求所有数据库分组及 Docker 成功"
+            exit 1
+          fi
+          if [ "$bad" != "0" ]; then
+            echo "::error::存在失败或取消的 job，门禁不通过"
+            exit 1
+          fi
+          echo "通过：没有失败或取消的 job（被跳过的重 job 视为可接受）"

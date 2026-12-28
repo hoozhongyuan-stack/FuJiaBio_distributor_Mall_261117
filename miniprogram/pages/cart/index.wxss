@@ -1,0 +1,344 @@
+.acting {
+  background: var(--color-bg-warning-soft);
+  color: var(--color-text-warning);
+  border-radius: var(--radius-input);
+  padding: 16rpx 24rpx;
+  font-size: var(--font-secondary-size);
+  line-height: var(--font-secondary-line-height);
+  margin-bottom: var(--layout-section-gap);
+}
+
+/* 骨架与真实 .cell 同构：行高/内边距/步进器位置一致，内容出现时不位移 */
+.sk-line-wrap {
+  display: flex;
+  align-items: center;
+}
+
+.sk-cart-name {
+  height: 42rpx;
+  margin-bottom: 8rpx;
+}
+
+.sk-cart-name-bar {
+  width: 72%;
+  height: 28rpx;
+}
+
+.sk-cart-spec {
+  height: 34rpx;
+}
+
+.sk-cart-spec-bar {
+  width: 48%;
+  height: 24rpx;
+}
+
+.sk-cart-price {
+  height: 38rpx;
+  justify-content: flex-end;
+}
+
+.sk-cart-price-bar {
+  width: 88rpx;
+  height: 28rpx;
+}
+
+.sk-cart-unit {
+  height: 34rpx;
+  justify-content: flex-end;
+}
+
+.sk-cart-unit-bar {
+  width: 120rpx;
+  height: 24rpx;
+}
+
+.sk-cart-source {
+  height: 34rpx;
+}
+
+.sk-cart-source-bar {
+  width: 96rpx;
+  height: 24rpx;
+}
+
+.sk-cart-thumb {
+  width: var(--layout-thumb-size);
+  height: var(--layout-thumb-size);
+  flex: none;
+  margin-right: 16rpx;
+}
+
+.sk-cart-step {
+  width: 56rpx;
+  height: 56rpx;
+  flex: none;
+}
+
+.sk-cart-qty {
+  min-width: 72rpx;
+  height: 42rpx;
+  justify-content: center;
+}
+
+.sk-cart-qty-bar {
+  width: 32rpx;
+  height: 28rpx;
+}
+
+.sk-cart-remove {
+  height: 54rpx;
+  margin-left: 20rpx;
+  padding: 8rpx 0 8rpx 20rpx;
+  border-left: 1rpx solid var(--color-border-hairline);
+  box-sizing: border-box;
+}
+
+.sk-cart-remove-bar {
+  width: 52rpx;
+  height: 24rpx;
+}
+
+
+.cart-thumb {
+  width: var(--layout-thumb-size);
+  height: var(--layout-thumb-size);
+  flex: none;
+  border-radius: var(--radius-input);
+  background: var(--color-bg-inset);
+}
+
+.stepper-icon {
+  width: 28rpx;
+  height: 28rpx;
+  display: block;
+}
+
+.item-main {
+  flex: 1;
+  min-width: 0;
+  padding-right: 20rpx;
+}
+
+.item-name {
+  font-size: var(--font-body-size);
+  line-height: var(--font-body-line-height);
+  font-weight: var(--font-body-strong-weight);
+  margin-bottom: 8rpx;
+}
+
+.item-invalid {
+  color: var(--color-text-disabled);
+}
+
+.item-reason {
+  margin-top: 10rpx;
+}
+
+.item-price {
+  text-align: right;
+  font-size: var(--font-secondary-size);
+  line-height: var(--font-secondary-line-height);
+}
+
+/* C9：列表价改用主文本色，不放大字号；应付总额 .price.total 仍用价格色 */
+.item-price .price {
+  color: var(--color-text-primary);
+}
+
+.item-foot {
+  margin-top: 20rpx;
+  padding-top: 16rpx;
+  border-top: 1rpx solid var(--color-border-hairline);
+}
+
+.stepper-btn {
+  position: relative;
+  width: 56rpx;
+  height: 56rpx;
+  border-radius: var(--radius-input);
+  background: var(--color-bg-inset);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: var(--font-section-title-size);
+  color: var(--color-text-primary);
+}
+
+/* 热区 ≥88rpx（视觉按钮保持原尺寸） */
+.stepper-btn::after {
+  content: '';
+  position: absolute;
+  left: -16rpx;
+  right: -16rpx;
+  top: -16rpx;
+  bottom: -16rpx;
+}
+
+
+.stepper-qty {
+  min-width: 72rpx;
+  text-align: center;
+  font-size: var(--font-body-size);
+  line-height: var(--font-body-line-height);
+}
+
+.remove {
+  margin-left: 20rpx;
+  color: var(--color-text-tertiary);
+  font-size: var(--font-secondary-size);
+  line-height: var(--font-secondary-line-height);
+  padding: 8rpx 0 8rpx 20rpx;
+  border-left: 1rpx solid var(--color-border-hairline);
+}
+
+.blocked-tip {
+  margin: 8rpx 4rpx 0;
+}
+
+.cart-head {
+  padding: 8rpx 4rpx 16rpx;
+}
+
+.cart-delete {
+  color: var(--color-text-danger);
+  font-size: var(--font-caption-size);
+  line-height: var(--font-caption-line-height);
+  padding: 12rpx 0 12rpx 24rpx;
+}
+
+.cart-delete--disabled {
+  color: var(--color-text-disabled);
+}
+
+.cart-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 16rpx;
+}
+
+.cart-item .check-box {
+  margin-top: 6rpx;
+}
+
+.check-box--disabled {
+  background: var(--color-bg-disabled);
+  border-color: var(--color-border-default);
+}
+
+.cart-item-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.coupon-cell {
+  padding-top: 8rpx;
+  padding-bottom: 8rpx;
+}
+
+.coupon-label {
+  font-size: var(--font-body-size);
+  line-height: var(--font-body-line-height);
+  color: var(--color-text-primary);
+}
+
+.coupon-gap {
+  padding-bottom: 8rpx;
+}
+
+.bar-check {
+  flex: none;
+  margin-right: 8rpx;
+}
+
+.bar .bar-total {
+  flex: 1;
+  min-width: 0;
+}
+
+.item-spec-link {
+  padding: 4rpx 0;
+}
+
+.sku-name {
+  font-size: var(--font-body-size);
+  line-height: var(--font-body-line-height);
+  font-weight: var(--font-body-strong-weight);
+  color: var(--color-text-primary);
+  margin-bottom: 8rpx;
+}
+
+.sku-meta {
+  color: var(--color-text-secondary);
+  font-size: var(--font-secondary-size);
+  line-height: var(--font-secondary-line-height);
+  margin-bottom: var(--space-3);
+}
+
+.sku-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-bottom: var(--space-3);
+}
+
+.sku-option {
+  min-height: 72rpx;
+  padding: 0 24rpx;
+  border-radius: var(--radius-pill);
+  background: var(--color-bg-inset);
+  color: var(--color-text-secondary);
+  font-size: var(--font-secondary-size);
+  line-height: 72rpx;
+  border: 1rpx solid var(--color-border-default);
+  box-sizing: border-box;
+}
+
+.sku-option--active {
+  background: var(--color-bg-selected);
+  color: var(--color-text-selected);
+  border-color: var(--color-border-focus);
+  font-weight: var(--font-weight-medium);
+}
+
+.sku-option--disabled {
+  color: var(--color-text-disabled);
+  background: var(--color-bg-disabled);
+  border-color: var(--color-border-hairline);
+}
+
+.sku-unavailable {
+  margin: -4rpx 0 var(--space-2);
+}
+
+.sku-qty-row {
+  margin: var(--space-3) 0;
+}
+
+.sku-qty-row .field-label {
+  margin-bottom: 0;
+}
+
+.sku-subtotal {
+  margin-bottom: var(--space-3);
+}
+
+.btn-full {
+  width: 100%;
+}
+
+/* Tab 页固定底栏：锚在自定义 TabBar 之上，避免被 TabBar 遮挡（设计评审 P0） */
+.page {
+  padding-bottom: calc(180rpx + var(--layout-tab-bar-height) + env(safe-area-inset-bottom));
+}
+
+.page .bar {
+  bottom: calc(var(--layout-tab-bar-height) + env(safe-area-inset-bottom));
+  padding-bottom: 16rpx;
+}
+
+.total {
+  font-size: var(--font-price-size);
+  line-height: var(--font-price-line-height);
+  font-weight: var(--font-price-weight);
+}

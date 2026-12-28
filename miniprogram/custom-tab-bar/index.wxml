@@ -1,0 +1,17 @@
+<view class="tab-bar">
+  <view
+    class="tab-item {{index === selected ? 'tab-item--active' : ''}}"
+    wx:for="{{list}}"
+    wx:key="pagePath"
+    data-index="{{index}}"
+    bindtap="onSwitch"
+  >
+    <image
+      class="tab-icon"
+      src="{{index === selected ? item.iconActive : item.iconNormal}}"
+      mode="aspectFit"
+    />
+    <view class="tab-text">{{item.text}}</view>
+    <view class="tab-badge num" wx:if="{{index === 2 && cartCount > 0}}">{{cartCount > 99 ? '99+' : cartCount}}</view>
+  </view>
+</view>

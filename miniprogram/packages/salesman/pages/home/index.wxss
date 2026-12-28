@@ -1,0 +1,165 @@
+.sales-head {
+  min-height: 44rpx;
+}
+
+.sales-title {
+  font-size: var(--font-section-title-size);
+  line-height: var(--font-section-title-line-height);
+  font-weight: var(--font-weight-semibold);
+}
+
+/* 骨架与真实首屏同构：标题行 + 指标 4 格 + 入口占位 */
+.sk-line-wrap {
+  display: flex;
+  align-items: center;
+}
+
+.sk-sales-title {
+  height: 44rpx;
+}
+
+.sk-sales-title-bar {
+  width: 160rpx;
+  height: 32rpx;
+}
+
+.sk-sales-tag {
+  width: 120rpx;
+  height: 40rpx;
+  flex: none;
+  border-radius: var(--radius-tag);
+}
+
+/* 2×2 指标格：金额允许换行/自适应，不省略 ¥12,840.00 等完整金额 */
+.metrics {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16rpx;
+  margin-top: 24rpx;
+}
+
+.metric {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12rpx;
+  text-align: center;
+}
+
+.metric-value {
+  max-width: 100%;
+  line-height: var(--font-body-strong-line-height);
+  font-size: var(--font-body-strong-size);
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text-primary);
+  white-space: normal;
+  word-break: break-all;
+}
+
+.metric-label {
+  height: 24rpx;
+  line-height: 24rpx;
+  font-size: var(--font-micro-size);
+  color: var(--color-text-tertiary);
+}
+
+.entry {
+  background: var(--color-bg-card);
+  border-radius: var(--radius-card);
+  padding: var(--layout-card-padding);
+  margin-bottom: var(--layout-section-gap);
+  min-height: var(--layout-tap-target-min);
+  box-sizing: border-box;
+}
+
+.entry-link {
+  display: flex;
+  align-items: center;
+  gap: 16rpx;
+}
+
+.entry-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.entry-icon {
+  width: 44rpx;
+  height: 44rpx;
+  flex: none;
+  display: block;
+}
+
+.entry-chevron {
+  width: 32rpx;
+  height: 32rpx;
+  flex: none;
+  display: block;
+}
+
+.entry-title {
+  height: 44rpx;
+  font-size: var(--font-section-title-size);
+  line-height: var(--font-section-title-line-height);
+  font-weight: var(--font-weight-semibold);
+  margin-bottom: 8rpx;
+}
+
+.sk-entry-title {
+  height: 44rpx;
+  margin-bottom: 8rpx;
+}
+
+.sk-entry-desc {
+  height: 34rpx;
+}
+
+.sk-entry-desc-bar {
+  width: 72%;
+  height: 24rpx;
+}
+
+.perf-label {
+  margin-top: var(--space-2);
+}
+
+.perf-total {
+  margin-top: 8rpx;
+  font-size: var(--font-price-size);
+  line-height: var(--font-price-line-height);
+  font-weight: var(--font-price-weight);
+}
+
+.perf-placeholder {
+  margin-top: var(--space-2);
+  line-height: var(--font-body-line-height);
+}
+
+.identity-line {
+  margin-top: var(--space-2);
+}
+
+.acting-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16rpx;
+  background: var(--color-bg-warning-soft);
+  color: var(--color-text-warning);
+  border-radius: var(--radius-input);
+  padding: 16rpx 24rpx;
+  margin-bottom: var(--layout-section-gap);
+  font-size: var(--font-secondary-size);
+  line-height: var(--font-secondary-line-height);
+}
+
+.acting-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.load-error-detail {
+  margin-top: var(--space-2);
+  word-break: break-all;
+}

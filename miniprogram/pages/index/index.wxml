@@ -1,0 +1,281 @@
+<view class="page-plain {{reduceMotion ? 'reduce-motion' : ''}}">
+  <view class="brand">
+    <view class="brand-title">订货</view>
+    <view class="brand-sub">客户自助下单与业务员代客下单</view>
+  </view>
+
+  <view class="dev-mock-notice" wx:if="{{devMock}}">{{devMockNotice}}</view>
+
+  <!-- 有缓存内容的静默刷新失败：保留内容 + 顶部提示条，不切 E4 -->
+  <view class="notice-bar" wx:if="{{loggedIn && noticeMessage}}">
+    <view class="notice-bar__text">刷新失败：{{noticeMessage}}</view>
+    <view class="notice-bar__action" bindtap="retryLoad">重试</view>
+  </view>
+
+  <!-- 8s 超时切 E6 -->
+  <view class="empty" wx:if="{{timedOut}}">
+    <image class="empty__icon" src="/assets/empty/empty-network@3x.png" mode="aspectFit" />
+    <view class="empty__title">内容没加载出来</view>
+    <view class="empty__desc">网络正常时重试一次通常能恢复</view>
+    <view class="empty__action" bindtap="retryLoad">重新加载</view>
+  </view>
+
+  <!-- 首屏骨架：按真实已登录首屏结构（身份卡 + 4 个主快捷格位） -->
+  <view
+    class="skeleton-host {{skeletonState === 'loading' ? 'skeleton-host--loading' : ''}} {{skeletonState === 'exiting' ? 'skeleton-host--exiting' : ''}}"
+    wx:elif="{{checking}}"
+    data-skeleton-slow="{{skeletonSlow}}"
+  >
+    <view class="card">
+      <view class="row">
+        <view class="col">
+          <view class="sk-line-wrap sk-identity-code"><view class="skeleton sk-identity-code-bar"></view></view>
+          <view class="sk-line-wrap sk-identity-meta"><view class="skeleton sk-identity-meta-bar"></view></view>
+        </view>
+        <view class="skeleton sk-tag"></view>
+      </view>
+    </view>
+    <view class="shortcuts">
+      <view class="entry" wx:for="{{[1, 2, 3, 4]}}" wx:key="*this">
+        <view class="skeleton skeleton--block sk-entry-icon"></view>
+        <view class="entry-name entry-name-skeleton"><view class="skeleton sk-entry-name"></view></view>
+      </view>
+    </view>
+  </view>
+
+  <!-- 未登录：E4 引导（商品保留、价格显示「登录查看」、加购降级为登录引导）+ 手机号直登（开发期） -->
+  <block wx:elif="{{!loggedIn}}">
+    <view class="empty empty--inline login-guide">
+      <image class="empty__icon" src="/assets/empty/empty-login@3x.png" mode="aspectFit" />
+      <view class="empty__title">登录后查看专属采购价</view>
+      <view class="empty__desc">采购价与库存仅对已审核客户开放，浏览商品不受影响</view>
+      <view class="empty__action" bindtap="onLoginGuide">立即登录</view>
+      <view class="empty__link" bindtap="goCategory">先逛逛分类</view>
+    </view>
+    <view class="card">
+      <view class="card-title">手机号登录</view>
+      <input
+        class="input"
+        type="number"
+        maxlength="20"
+        focus="{{loginFocus}}"
+        placeholder="请输入手机号"
+        value="{{phone}}"
+        bindinput="onPhoneInput"
+      />
+      <view class="muted login-tip">开发期用手机号直接建立客户会话，生产环境由微信授权登录。</view>
+      <view class="btn btn-primary login-btn {{loggingIn ? 'btn-disabled' : ''}}" bindtap="onLogin">
+        {{loggingIn ? '登录中…' : '立即登录'}}
+      </view>
+    </view>
+    <view class="error-box" wx:if="{{errorMessage}}">
+      <view>{{errorMessage}}</view>
+      <view class="error-actions" wx:if="{{requestId}}" bindtap="copyRequestId">复制 request_id：{{requestId}}</view>
+    </view>
+
+    <view class="search-bar guest-search">
+      <input
+        class="input search-input"
+        confirm-type="search"
+        placeholder="搜索商品名称或规格"
+        value="{{keyword}}"
+        bindinput="onKeywordInput"
+        bindconfirm="onSearch"
+      />
+      <view class="btn btn-primary btn-small" bindtap="onSearch">搜索</view>
+    </view>
+
+    <view class="section-head">
+      <view class="section-title">{{keyword === '' ? '热销推荐' : '搜索结果'}}</view>
+      <view class="section-more" bindtap="goCategory">全部商品 ›</view>
+    </view>
+    <view class="product-grid" wx:if="{{productsLoading}}">
+      <view class="product-card" wx:for="{{[1, 2, 3, 4]}}" wx:key="*this">
+        <view class="skeleton skeleton--block product-cover-skeleton"></view>
+        <view class="sk-line-wrap sk-product-name"><view class="skeleton sk-product-name-bar"></view></view>
+        <view class="sk-line-wrap sk-product-price"><view class="skeleton sk-product-price-bar"></view></view>
+      </view>
+    </view>
+    <view class="card product-empty" wx:elif="{{productsError}}">
+      <view class="muted">商品加载失败：{{productsError}}</view>
+      <view class="product-retry" bindtap="retryProducts">重新加载</view>
+    </view>
+    <view class="product-grid" wx:elif="{{products.length > 0}}">
+      <view
+        class="product-card"
+        wx:for="{{products}}"
+        wx:key="product_id"
+        data-id="{{item.product_id}}"
+        bindtap="onProductTap"
+      >
+        <image wx:if="{{item.cover_url}}" class="product-cover" src="{{item.cover_url}}" mode="aspectFill" />
+        <image wx:else class="product-cover" src="/assets/placeholder/ph-product-card@3x.png" mode="aspectFill" />
+        <view class="product-name">{{item.name}}</view>
+        <view class="row product-foot">
+          <view class="product-price num">{{item.price_text}}</view>
+          <view class="product-guest-btn" catchtap="onGuestAdd">登录后加购</view>
+        </view>
+      </view>
+    </view>
+    <view class="card product-empty" wx:else>
+      <view class="muted">{{keyword === '' ? '商品将在上架后显示在这里' : '没有符合条件的商品，试试调整关键词'}}</view>
+    </view>
+  </block>
+
+  <!-- 已登录：搜索 / Banner / 身份与入口 / 热销推荐 -->
+  <block wx:else>
+    <view class="search-bar">
+      <input
+        class="input search-input"
+        confirm-type="search"
+        placeholder="搜索商品名称或规格"
+        value="{{keyword}}"
+        bindinput="onKeywordInput"
+        bindconfirm="onSearch"
+      />
+      <view class="btn btn-primary btn-small" bindtap="onSearch">搜索</view>
+    </view>
+
+    <view class="banner-card" wx:if="{{banners.length > 0}}">
+      <swiper
+        class="banner-swiper"
+        indicator-dots
+        autoplay
+        circular
+        interval="4000"
+        bindchange="onBannerChange"
+      >
+        <swiper-item wx:for="{{banners}}" wx:key="id">
+          <view class="banner-media" data-index="{{index}}" bindtap="onBannerTap">
+            <image wx:if="{{item.image_path}}" class="banner-image" src="{{item.image_path}}" mode="aspectFill" />
+            <image wx:else class="banner-image" src="/assets/placeholder/ph-banner-home@3x.png" mode="aspectFill" />
+          </view>
+        </swiper-item>
+      </swiper>
+      <view class="banner-title" data-index="{{bannerIndex}}" bindtap="onBannerTap">{{banners[bannerIndex].title}}</view>
+    </view>
+    <!-- 运营位未配置 banner 时的无文字占位（不伪造标题/促销文案） -->
+    <view class="banner-placeholder" wx:elif="{{banners.length === 0}}">
+      <image class="banner-image" src="/assets/placeholder/ph-banner-home@3x.png" mode="aspectFill" />
+    </view>
+
+    <!-- 公告条：内容来自 /home-layout notices 运营位（W-01），点击查看全部公告 -->
+    <view class="card notice" wx:if="{{notices.length > 0}}" bindtap="onNoticeTap">
+      <view class="row">
+        <view class="tag notice-tag">公告</view>
+        <view class="notice-text">{{notices[0].title}}</view>
+        <view class="muted">›</view>
+      </view>
+    </view>
+
+    <view class="card">
+      <view class="row">
+        <view class="col">
+          <view class="strong">{{customerName || identityCode}}</view>
+          <view class="muted">{{customerName ? identityCode + ' · ' : ''}}{{identityText}}{{groupName ? ' · ' + groupName : ''}}</view>
+        </view>
+        <view class="tag" wx:if="{{canAssist}}">可代客下单</view>
+      </view>
+      <view class="acting-line" wx:if="{{actingCompany}}">当前代客：{{actingCompany}}</view>
+    </view>
+
+    <!-- 4 个主快捷入口（对齐设计稿 MP-P01）：快速订货 / 领券中心 / 常购清单 / 我的订单 -->
+    <view class="shortcuts">
+      <view class="entry" bindtap="goCategory">
+        <view class="entry-icon"><image class="entry-icon-img" src="/assets/icons/brand/bag-plus@3x.png" mode="aspectFit" /></view>
+        <view class="entry-name">快速订货</view>
+      </view>
+      <view class="entry" bindtap="goCouponCenter">
+        <view class="entry-icon"><image class="entry-icon-img" src="/assets/icons/brand/ticket-percent@3x.png" mode="aspectFit" /></view>
+        <view class="entry-name">领券中心</view>
+      </view>
+      <view class="entry" bindtap="goFrequent">
+        <view class="entry-icon"><image class="entry-icon-img" src="/assets/icons/brand/repeat@3x.png" mode="aspectFit" /></view>
+        <view class="entry-name">常购清单</view>
+      </view>
+      <view class="entry" bindtap="goOrders">
+        <view class="entry-icon"><image class="entry-icon-img" src="/assets/icons/brand/receipt@3x.png" mode="aspectFit" /></view>
+        <view class="entry-name">我的订单</view>
+      </view>
+    </view>
+
+    <!-- 角色工作台入口卡（按身份显隐；其余功能入口统一归「我的」，C-22 / D7） -->
+    <view class="card secondary-entries" wx:if="{{isSalesman || canAssist || isCourier}}">
+      <view class="row secondary-row">
+        <view class="secondary-entry" wx:if="{{isSalesman}}" bindtap="goSalesman">
+          <view class="entry-icon"><image class="entry-icon-img" src="/assets/icons/brand/briefcase@3x.png" mode="aspectFit" /></view>
+          <view class="entry-name">业务员工作台</view>
+        </view>
+        <view class="secondary-entry" wx:elif="{{canAssist}}" bindtap="goSalesman">
+          <view class="entry-icon"><image class="entry-icon-img" src="/assets/icons/brand/user-switch@3x.png" mode="aspectFit" /></view>
+          <view class="entry-name">代客下单</view>
+        </view>
+        <view class="secondary-entry" wx:if="{{isCourier}}" bindtap="goDelivery">
+          <view class="entry-icon"><image class="entry-icon-img" src="/assets/icons/brand/truck@3x.png" mode="aspectFit" /></view>
+          <view class="entry-name">配送工作台</view>
+        </view>
+      </view>
+    </view>
+
+    <view class="section-head">
+      <view class="section-title">{{keyword === '' ? '热销推荐' : '搜索结果'}}</view>
+      <view class="section-more" bindtap="goCategory">全部商品 ›</view>
+    </view>
+    <view class="product-grid" wx:if="{{productsLoading}}">
+      <view class="product-card" wx:for="{{[1, 2, 3, 4]}}" wx:key="*this">
+        <view class="skeleton skeleton--block product-cover-skeleton"></view>
+        <view class="sk-line-wrap sk-product-name"><view class="skeleton sk-product-name-bar"></view></view>
+        <view class="sk-line-wrap sk-product-price"><view class="skeleton sk-product-price-bar"></view></view>
+      </view>
+    </view>
+    <view class="card product-empty" wx:elif="{{productsError}}">
+      <view class="muted">商品加载失败：{{productsError}}</view>
+      <view class="product-retry" bindtap="retryProducts">重新加载</view>
+    </view>
+    <view class="product-grid" wx:elif="{{products.length > 0}}">
+      <view
+        class="product-card"
+        wx:for="{{products}}"
+        wx:key="product_id"
+        data-id="{{item.product_id}}"
+        bindtap="onProductTap"
+      >
+        <image wx:if="{{item.cover_url}}" class="product-cover" src="{{item.cover_url}}" mode="aspectFill" />
+        <image wx:else class="product-cover" src="/assets/placeholder/ph-product-card@3x.png" mode="aspectFill" />
+        <view class="product-name">{{item.name}}</view>
+        <view class="row product-foot">
+          <view class="product-price num">{{item.price_text}}</view>
+          <view
+            class="product-add"
+            wx:if="{{item.can_add_to_cart || item.sku_unit_id !== null}}"
+            data-id="{{item.product_id}}"
+            catchtap="onQuickAdd"
+          ><image class="add-icon" src="/assets/icons/brand/plus@3x.png" mode="aspectFit" /></view>
+        </view>
+      </view>
+    </view>
+    <view class="card product-empty" wx:else>
+      <view class="muted">{{keyword === '' ? '商品将在上架后显示在这里' : '没有符合条件的商品，试试调整关键词'}}</view>
+    </view>
+
+    <view class="logout" bindtap="onLogout">退出登录</view>
+  </block>
+
+  <!-- 公告弹层（MP-M01：内容取 /home-layout notices，不写死文案） -->
+  <view class="sheet-mask" wx:if="{{noticeVisible}}" bindtap="closeNotice">
+    <view class="sheet" catchtap="noop">
+      <image class="notice-sheet-header" src="/assets/placeholder/ph-notice-header@3x.png" mode="aspectFill" />
+      <view class="row sheet-head">
+        <view class="sheet-title">公告</view>
+        <view class="sheet-close" bindtap="closeNotice">关闭</view>
+      </view>
+      <view
+        class="sheet-item"
+        wx:for="{{notices}}"
+        wx:key="id"
+        data-index="{{index}}"
+        bindtap="onNoticeItemTap"
+      >{{item.title}}</view>
+    </view>
+  </view>
+</view>
