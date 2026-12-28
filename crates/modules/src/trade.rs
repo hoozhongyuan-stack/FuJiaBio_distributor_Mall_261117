@@ -447,6 +447,7 @@ pub trait OrderRepository: Send + Sync + std::fmt::Debug {
     }
 
     /// 业务员本人业绩汇总（仅本人订单归属；时间段由调用方按店铺时区换算；按允许仓库裁剪）。
+    #[allow(clippy::too_many_arguments)]
     fn salesperson_performance<'a>(
         &'a self,
         _tx: &'a mut dyn TransactionHandle,

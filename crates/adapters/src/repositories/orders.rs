@@ -368,6 +368,7 @@ impl OrderRepository for PgOrders {
         })
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn salesperson_performance<'a>(
         &'a self,
         tx: &'a mut dyn TransactionHandle,
