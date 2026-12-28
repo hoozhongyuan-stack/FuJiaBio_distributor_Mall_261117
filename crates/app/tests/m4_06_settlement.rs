@@ -517,13 +517,15 @@ async fn seed_signed_order_in(
     }
 }
 
-/// 新增真库用例的缺库策略：真库 job（`SQLX_OFFLINE=false`）或本地显式运行缺库必须 panic；
-/// 仅快检 rust job（无数据库且固定 `SQLX_OFFLINE=true`）跳过，避免离线编译 job 误报。
+/// 新增真库用例的缺库策略：真库 job（存在 `DATABASE_URL`）或本地显式运行缺库必须 panic；
+/// 仅快检 rust job（无 `DATABASE_URL` 且固定 `SQLX_OFFLINE=true`）跳过，避免离线编译 job 误报。
 async fn fixture_required(tag: &str) -> Option<Fixture> {
     match fixture(tag).await {
         Some(fx) => Some(fx),
         None => {
-            if std::env::var("SQLX_OFFLINE").ok().as_deref() == Some("true") {
+            let offline_quick_job = std::env::var("SQLX_OFFLINE").ok().as_deref() == Some("true")
+                && std::env::var("DATABASE_URL").is_err();
+            if offline_quick_job {
                 return None;
             }
             panic!("m4_06_settlement 需要真库：未设置 B2B_TEST_DATABASE_URL");
