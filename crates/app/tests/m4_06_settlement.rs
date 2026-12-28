@@ -2731,7 +2731,7 @@ async fn settlement_write_scope_fail_closed_and_create_filters_pending() {
         return;
     };
     let other_wh = seed_extra_warehouse(&fx, "w").await;
-    let order_a_dec = seed_signed_order_in(
+    let _order_a_dec = seed_signed_order_in(
         &fx,
         "wDecA",
         Some("2026-12-15 10:00:00+08"),
@@ -3780,7 +3780,7 @@ async fn settlement_recompute_signs_manual_adjustment_and_paid_negative_closing(
         fx.warehouse_id,
     )
     .await;
-    let _order_b = seed_signed_order_in(
+    let order_b = seed_signed_order_in(
         &fx,
         "n3B",
         Some("2026-12-15 10:00:00+08"),
@@ -3942,7 +3942,7 @@ async fn settlement_recompute_signs_manual_adjustment_and_paid_negative_closing(
            FROM delivery_fee_settlements WHERE settlement_no = $1",
     )
     .bind(&dfs_no)
-    .bind(_order_b.task_id)
+    .bind(order_b.task_id)
     .execute(&fx.pool)
     .await
     .expect("种 manual_adjustment B");
