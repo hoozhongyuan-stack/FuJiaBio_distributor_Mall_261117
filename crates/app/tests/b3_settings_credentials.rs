@@ -2459,7 +2459,6 @@ async fn password_attempt_rate_limit_returns_429_and_audits_denied() {
     let secrets_before_rl = snapshot_secrets(&pool).await;
 
     // 固定窗口限频在整分钟边界会翻篇；循环累计到触发 429，避免用例恰跨窗口边界误报。
-    let mut failures = 0usize;
     let mut locked_body: Option<Value> = None;
     for attempt in 0..25 {
         let (status, body) = put_key(
@@ -2477,8 +2476,8 @@ async fn password_attempt_rate_limit_returns_429_and_audits_denied() {
         .await;
         if status == StatusCode::TOO_MANY_REQUESTS {
             assert!(
-                failures >= 10,
-                "未超过失败上限不应 429（仅失败 {failures} 次）：{body}"
+                attempt >= 10,
+                "未超过失败上限不应 429（仅失败 {attempt} 次）：{body}"
             );
             locked_body = Some(body);
             break;
@@ -2489,7 +2488,6 @@ async fn password_attempt_rate_limit_returns_429_and_audits_denied() {
             "第 {} 次错误密码应 422：{body}",
             attempt + 1
         );
-        failures += 1;
     }
     let body = locked_body.expect("连续错误密码应触发 429");
     assert_eq!(body["code"], "RATE_LIMITED");
