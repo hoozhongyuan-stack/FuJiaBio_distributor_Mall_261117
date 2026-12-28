@@ -4623,6 +4623,18 @@ for (const path of M5_05_PATHS) {
       salesResolveProps.attribution_blocked_reason.enum[1] === null,
     '邀请归因注册(D10/B-SEC-1)：业务员侧 attribution_blocked_reason 必须 enum=[inactive_salesperson,null]',
   )
+  // B-CONTRACT-1：业务员侧与顾客侧对称——attributable 描述标记护栏（kind=salesperson 且 status=active）。
+  check(
+    String(salesResolveProps.attributable?.description ?? '').includes('kind=salesperson') &&
+      String(salesResolveProps.attributable?.description ?? '').includes('status=active'),
+    '邀请归因注册(B-CONTRACT-1)：业务员侧 attributable 描述须含 kind=salesperson 且 status=active 口径',
+  )
+  // B-CONTRACT-1：业务员侧 resolve 404 文案护栏（与顾客侧同口径「邀请行已停用」）。
+  const salesResolve404 = String(salesResolve?.responses?.['404']?.description ?? '')
+  check(
+    salesResolve404.includes('邀请不存在/邀请行已停用/已过期'),
+    '邀请归因注册(B-CONTRACT-1)：业务员侧 resolve 404 文案须含「邀请不存在/邀请行已停用/已过期」',
+  )
 
   // D10：注册响应新增 attribution_applied。
   const appRespProps =

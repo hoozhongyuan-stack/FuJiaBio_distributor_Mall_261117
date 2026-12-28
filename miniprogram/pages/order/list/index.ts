@@ -375,10 +375,21 @@ Page({
     wx.switchTab({ url: '/pages/index/index' })
   },
 
+  /** 空态主按钮：业务员入口回工作台（reLaunch），客户入口去下单（switchTab）。 */
+  goEmptyAction() {
+    if (this.data.staffEntry) {
+      wx.reLaunch({ url: '/packages/salesman/pages/home/index' })
+      return
+    }
+    this.goIndex()
+  },
+
   resolveBackLabel(): string {
     const pages =
       typeof getCurrentPages === 'function' ? getCurrentPages() : []
-    return pages.length > 1 ? '返回上一页' : '回到首页'
+    if (pages.length > 1) return '返回上一页'
+    // 无栈兜底：业务员入口回工作台，客户入口回首页（与目的地 resolveHomeUrl 一致）。
+    return this.data.staffEntry ? '回到工作台' : '回到首页'
   },
 
   /** 403/404 专用态返回：有页面栈回上一页，无栈兜底（与按钮文案一致）。
@@ -388,7 +399,8 @@ Page({
   },
 
   goBack() {
-    if (this.resolveBackLabel() === '回到首页') {
+    const label = this.resolveBackLabel()
+    if (label === '回到首页' || label === '回到工作台') {
       wx.reLaunch({ url: this.resolveHomeUrl() })
       return
     }

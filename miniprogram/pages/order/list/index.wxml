@@ -99,12 +99,12 @@
     <view class="empty__action" bindtap="onClearFilters">清空筛选条件</view>
   </view>
 
-  <!-- E1 正常无数据：各 Tab 共用，按 Tab 微调首句 -->
+  <!-- E1 正常无数据：各 Tab 共用，按 Tab 微调首句；业务员入口(staffEntry)改名下客户口径 -->
   <view class="empty" wx:elif="{{items.length === 0}}">
     <image class="empty__icon" src="/assets/empty/empty-order@3x.png" mode="aspectFit" />
-    <view class="empty__title">{{emptyText}}</view>
-    <view class="empty__desc">选好商品提交订单后，进度会显示在这里</view>
-    <view class="empty__action" bindtap="goIndex">去下单</view>
+    <view class="empty__title">{{staffEntry ? '名下客户还没有订单' : emptyText}}</view>
+    <view class="empty__desc">{{staffEntry ? '客户下单后，进度会显示在这里' : '选好商品提交订单后，进度会显示在这里'}}</view>
+    <view class="empty__action" bindtap="goEmptyAction">{{staffEntry ? '回到工作台' : '去下单'}}</view>
   </view>
 
   <block wx:else>

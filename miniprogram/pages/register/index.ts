@@ -549,7 +549,7 @@ Page({
         result.attribution_applied === false &&
         attributionNeutralHint !== ''
       ) {
-        wx.showToast({ title: '邀请来源当前不可归因', icon: 'none' })
+        wx.showToast({ title: '申请已提交，邀请来源当前不可归因', icon: 'none' })
       } else {
         wx.showToast({ title: '申请已提交', icon: 'success' })
       }

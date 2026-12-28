@@ -67,7 +67,7 @@
 
 /* B-2：来源不可归因的中性提示（非阻断，不展示具体停用原因） */
 .invite-neutral-hint {
-  margin: 4rpx 0 16rpx;
+  margin: var(--space-1) 0 var(--space-2);
   font-size: var(--font-caption-size);
   line-height: var(--font-caption-line-height);
   color: var(--color-text-secondary);

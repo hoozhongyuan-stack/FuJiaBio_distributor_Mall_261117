@@ -94,5 +94,5 @@ test('P2 静态：凭证摘除、试算器、待抢数量、终态隐藏空底�
   const contractTest = read('../contracts/check.test.mjs')
   assert.ok(contractTest.includes('P-DEL-1'), '契约测试需标注 P-DEL-1（header example 与 Content-Type 缺失变异）')
   assert.ok(contractTest.includes('P-DEL-2'), '契约测试需标注 P-DEL-2（print-jobs confirm/fail、transfer accept/reject content 缺失变异）')
-  assert.ok(contractTest.includes('147'), '变异总量断言需同步更新为 147')
+  assert.ok(contractTest.includes('152'), '变异总量断言需同步更新为 152')
 })

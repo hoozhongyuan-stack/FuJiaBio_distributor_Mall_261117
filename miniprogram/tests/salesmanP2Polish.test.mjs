@@ -958,11 +958,50 @@ test('B-2：resolve 成功但 attributable=false 时，注册页显示中性提�
   await page.onSubmit()
   assert.equal(submitted.length, 1, '不可归因邀请仍可带邀请提交')
   assert.equal(submitted[0].invite_token, 'inv-inactive-1')
-  // attribution_applied=false 且中性提示非空时，Toast 为「邀请来源当前不可归因」（不得带「已记录」）
-  assert.equal(wxState.toast.at(-1).title, '邀请来源当前不可归因')
+  // attribution_applied=false 且中性提示非空时，Toast 为「申请已提交，邀请来源当前不可归因」（不得带「已记录」）
+  assert.equal(wxState.toast.at(-1).title, '申请已提交，邀请来源当前不可归因')
   assert.ok(!wxState.toast.at(-1).title.includes('已记录'))
   const wxml = readFileSync(path.join(ROOT, 'pages/register/index.wxml'), 'utf8')
   assert.ok(wxml.includes('attributionNeutralHint'), '注册页渲染中性提示槽位')
+  // 设计阻塞1：attributionNeutralHint 非空时勾选行不得仍写「由邀请业务员跟进」，须中性文案
+  assert.ok(
+    wxml.includes('我确认使用该邀请注册（来源业务员可能不会自动跟进）'),
+    'attributionNeutralHint 非空时勾选行须用中性文案，不写「由邀请业务员跟进」',
+  )
+  const agreeTernary = wxml.match(/attributionNeutralHint \? '我确认使用该邀请注册[^']*' : '我确认通过该邀请注册，提交后由邀请业务员跟进'/)
+  assert.ok(agreeTernary, '勾选行须按 attributionNeutralHint 三元切换中性/正常文案')
+})
+
+test('B-SEC-1 幂等重试：resolve 正常(hint 空)但提交 state_not_eligible(attribution_applied=false) → 按「申请已提交」成功走，不提示归属未生效', async () => {
+  resetWx()
+  const submitted = []
+  const { page } = loadPage('pages/register/index.ts', {
+    resolveInvite: async () => ({
+      salesperson_id: 7,
+      salesperson_name: '张三',
+      ownership_changed: false,
+      current_owner_id: null,
+      attributable: true,
+      attribution_blocked_reason: null,
+    }),
+    fetchCustomerProfile: async () => ({ customer_id: 9, status: 'pending' }),
+    submitCustomerApplication: async (input) => {
+      submitted.push(input)
+      // 超时幂等重试第二次：库内既有归属已生效，后续提交走 state_not_eligible → attribution_applied=false
+      return { customer_id: 9, status: 'pending', attribution_applied: false }
+    },
+  })
+  page.onLoad({ invite_token: 'inv-idem-1' })
+  await flush()
+  // resolve 正常 → 中性提示为空（attributable=true 不设 hint）
+  assert.equal(page.data.attributionNeutralHint, '', 'attributable=true 时中性提示应为空')
+  page.setData({ companyName: '甲便利店', contactName: '张三', phone: '13800138000', agreed: true })
+  page.onToggleInviteConfirm()
+  await page.onSubmit()
+  assert.equal(submitted.length, 1)
+  // hint 空 + attribution_applied=false = state_not_eligible 幂等重试：按「申请已提交」成功走，不得提示归属未生效
+  assert.equal(wxState.toast.at(-1).title, '申请已提交', 'state_not_eligible 幂等重试应按申请成功走')
+  assert.ok(!wxState.toast.at(-1).title.includes('归属未生效'), '不得提示归属未生效')
 })
 
 test('静态守卫：customer-picker 路由注册、fieldLabel(invite_token) 中文、无原生 button/硬编码色', () => {
@@ -1052,7 +1091,7 @@ test('D1 订单列表：staff 入口无栈兜底回工作台，与 picker 兜底
     staffPage.page.onLoad({ staff: '1' })
     await flush()
     tickSkeletonExit(t)
-    assert.equal(staffPage.page.data.backLabel, '回到首页')
+    assert.equal(staffPage.page.data.backLabel, '回到工作台')
     staffPage.page.goBack()
     assert.equal(wxState.reLaunch.at(-1).url, '/packages/salesman/pages/home/index', 'staff 入口无栈兜底回工作台')
 

@@ -10,7 +10,7 @@
       <view class="check-box {{inviteConfirmed ? 'check-box--active' : ''}}">
         <text wx:if="{{inviteConfirmed}}">✓</text>
       </view>
-      <view class="agree-text">我确认通过该邀请注册，提交后由邀请业务员跟进</view>
+      <view class="agree-text">{{attributionNeutralHint ? '我确认使用该邀请注册（来源业务员可能不会自动跟进）' : '我确认通过该邀请注册，提交后由邀请业务员跟进'}}</view>
     </view>
     <view class="invite-clear" wx:if="{{inviteError}}" bindtap="onClearInviteAndContinue">清除邀请信息并继续</view>
     <view class="invite-cancel" wx:else bindtap="onCancelInvite">不通过邀请注册</view>

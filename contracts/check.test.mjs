@@ -1,6 +1,6 @@
 // 契约守卫自身的负向回归（标准 YAML 解析器 yaml 见 contracts/package.json）：防 fail-open。
 //
-// 口径：1 正向 + 11 组负向（展开 147 个变异）。
+// 口径：1 正向 + 12 组负向（展开 152 个变异）。
 // 正向：当前 openapi.yaml 必须零失败；
 // 负向：逐组改坏契约文本，守卫必须失败且给出可定位信息：
 //   1) 路径级 200 绑定（18）：pool-detail 5、delivery-tasks items 1、delivery-tasks
@@ -23,6 +23,8 @@
 //   11) 继承 miniBearer 与 responses/200/content 强制（35）：7 个继承端点 text/plain、charset、内联手机号/成本 21 +
 //      responses null/[]、缺 200、缺 content 4 + P-DEL-1 agreements headers example/type 2 +
 //      P-DEL-2 print-jobs confirm/fail、transfer accept/reject 缺 content 4 + PoolTaskDetail items image_key 真字段变异 4。
+//   12) B-CONTRACT-1（5）：attribution_blocked_reason enum 去 null / type 退纯 string、
+//      attribution_applied 描述删 kept_existing / 幂等 marker、resolve 404 文案回退缺「邀请行已停用」。
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
