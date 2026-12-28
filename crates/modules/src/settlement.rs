@@ -135,11 +135,13 @@ pub struct CommissionSettlementRecord {
     pub accrual_cent: i64,
     pub reversal_cent: i64,
     pub adjustment_cent: i64,
-    pub paid_cent: i64,
-    pub closing_unpaid_cent: i64,
+    /// 受限/裁剪视图为 `None`（契约可空），全范围视图为实际已付合计。
+    pub paid_cent: Option<i64>,
+    /// 受限/裁剪视图为 `None`（契约可空），全范围视图为 `accrual − reversal + adjustment − paid`。
+    pub closing_unpaid_cent: Option<i64>,
     pub items: Vec<SettlementItemRecord>,
-    /// 付款记录（Σ amount_cent 与 `paid_cent` 恒等）。
-    pub payments: Vec<SettlementPaymentRecord>,
+    /// 付款记录（Σ amount_cent 与 `paid_cent` 恒等）；受限/裁剪视图为 `None`。
+    pub payments: Option<Vec<SettlementPaymentRecord>>,
 }
 
 /// 配送费结算单（契约 `DeliveryFeeSettlement`）。
@@ -154,11 +156,13 @@ pub struct DeliveryFeeSettlementRecord {
     pub accrual_cent: i64,
     pub reversal_cent: i64,
     pub adjustment_cent: i64,
-    pub paid_cent: i64,
-    pub closing_unpaid_cent: i64,
+    /// 受限/裁剪视图为 `None`（契约可空），全范围视图为实际已付合计。
+    pub paid_cent: Option<i64>,
+    /// 受限/裁剪视图为 `None`（契约可空），全范围视图为 `accrual − reversal + adjustment − paid`。
+    pub closing_unpaid_cent: Option<i64>,
     pub items: Vec<SettlementItemRecord>,
-    /// 付款记录（Σ amount_cent 与 `paid_cent` 恒等）。
-    pub payments: Vec<SettlementPaymentRecord>,
+    /// 付款记录（Σ amount_cent 与 `paid_cent` 恒等）；受限/裁剪视图为 `None`。
+    pub payments: Option<Vec<SettlementPaymentRecord>>,
 }
 
 /// 明细列表筛选（含四维数据范围）。
@@ -275,6 +279,7 @@ pub trait SettlementRepository: Send + Sync + std::fmt::Debug {
         _salesperson_id: i64,
         _signed_from: DateTime<Utc>,
         _signed_to: DateTime<Utc>,
+        _warehouse_ids: Option<&'a [i64]>,
     ) -> BoxFuture<'a, Result<Vec<SalespersonCommissionItemView>, AppError>> {
         Box::pin(async {
             Err(AppError::NotImplemented(
@@ -290,6 +295,7 @@ pub trait SettlementRepository: Send + Sync + std::fmt::Debug {
         _salesperson_id: i64,
         _reversal_from: DateTime<Utc>,
         _reversal_to: DateTime<Utc>,
+        _warehouse_ids: Option<&'a [i64]>,
     ) -> BoxFuture<'a, Result<Vec<SalespersonCommissionReversalView>, AppError>> {
         Box::pin(async {
             Err(AppError::NotImplemented(
@@ -363,13 +369,14 @@ pub trait SettlementRepository: Send + Sync + std::fmt::Debug {
         })
     }
 
-    /// 取未结算的计提候选（期间内已签收）与未结算的冲减候选。
+    /// 取未结算的计提候选（期间内已签收，按允许仓库过滤）与未结算的冲减候选。
     fn pending_commission_accruals<'a>(
         &'a self,
         _tx: &'a mut dyn TransactionHandle,
         _salesperson_id: i64,
         _signed_from: DateTime<Utc>,
         _signed_to: DateTime<Utc>,
+        _warehouse_ids: Option<&'a [i64]>,
     ) -> BoxFuture<'a, Result<Vec<PendingCommissionAccrual>, AppError>> {
         Box::pin(async {
             Err(AppError::NotImplemented(
@@ -378,11 +385,12 @@ pub trait SettlementRepository: Send + Sync + std::fmt::Debug {
         })
     }
 
-    /// 取「已结算」（所属结算单仅 `confirmed`/`paid`，草稿不算）行上尚未入账的冲减候选。
+    /// 取「已结算」（所属结算单仅 `confirmed`/`paid`，草稿不算）行上尚未入账的冲减候选（按允许仓库过滤）。
     fn pending_commission_reversals<'a>(
         &'a self,
         _tx: &'a mut dyn TransactionHandle,
         _salesperson_id: i64,
+        _warehouse_ids: Option<&'a [i64]>,
     ) -> BoxFuture<'a, Result<Vec<PendingCommissionReversal>, AppError>> {
         Box::pin(async {
             Err(AppError::NotImplemented(
@@ -391,16 +399,45 @@ pub trait SettlementRepository: Send + Sync + std::fmt::Debug {
         })
     }
 
+    /// 取配送费未结算候选（按允许仓库与客户当前归属过滤）。
     fn pending_delivery_fee_accruals<'a>(
         &'a self,
         _tx: &'a mut dyn TransactionHandle,
         _courier_id: i64,
         _signed_from: DateTime<Utc>,
         _signed_to: DateTime<Utc>,
+        _warehouse_ids: Option<&'a [i64]>,
+        _owner_salesperson: Option<i64>,
     ) -> BoxFuture<'a, Result<Vec<PendingAmountTriple>, AppError>> {
         Box::pin(async {
             Err(AppError::NotImplemented(
                 "settlement::pending_delivery_fee_accruals",
+            ))
+        })
+    }
+
+    /// 作废前锁住提成结算明细涉及的客户行，防止范围复核后客户归属并发变更。
+    fn lock_commission_item_customers<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _settlement_no: &'a str,
+    ) -> BoxFuture<'a, Result<(), AppError>> {
+        Box::pin(async {
+            Err(AppError::NotImplemented(
+                "settlement::lock_commission_item_customers",
+            ))
+        })
+    }
+
+    /// 作废前锁住配送费结算明细涉及的客户行，防止范围复核后客户归属并发变更。
+    fn lock_delivery_fee_item_customers<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _settlement_no: &'a str,
+    ) -> BoxFuture<'a, Result<(), AppError>> {
+        Box::pin(async {
+            Err(AppError::NotImplemented(
+                "settlement::lock_delivery_fee_item_customers",
             ))
         })
     }
@@ -487,6 +524,37 @@ pub trait SettlementRepository: Send + Sync + std::fmt::Debug {
         Box::pin(async {
             Err(AppError::NotImplemented(
                 "settlement::find_delivery_fee_by_no",
+            ))
+        })
+    }
+
+    /// 按仓库范围裁剪的提成结算详情：`warehouse_ids=Some` 时仅保留允许仓库的明细行并
+    /// 按裁剪后明细重算金额合计；与允许仓库无交集返回 `None`（用例层按 404 处理）。
+    fn find_commission_by_no_scoped<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _settlement_no: &'a str,
+        _warehouse_ids: Option<&'a [i64]>,
+    ) -> BoxFuture<'a, Result<Option<CommissionSettlementRecord>, AppError>> {
+        Box::pin(async {
+            Err(AppError::NotImplemented(
+                "settlement::find_commission_by_no_scoped",
+            ))
+        })
+    }
+
+    /// 按仓库范围与归属维度裁剪的配送费结算详情：`warehouse_ids` 与 `owner_salesperson`
+    /// 使用与列表/明细相同的谓词；无交集返回 `None`（用例层按 404 处理）。
+    fn find_delivery_fee_by_no_scoped<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _settlement_no: &'a str,
+        _warehouse_ids: Option<&'a [i64]>,
+        _owner_salesperson: Option<i64>,
+    ) -> BoxFuture<'a, Result<Option<DeliveryFeeSettlementRecord>, AppError>> {
+        Box::pin(async {
+            Err(AppError::NotImplemented(
+                "settlement::find_delivery_fee_by_no_scoped",
             ))
         })
     }
@@ -709,9 +777,16 @@ impl SettlementFacade {
         salesperson_id: i64,
         signed_from: DateTime<Utc>,
         signed_to: DateTime<Utc>,
+        warehouse_ids: Option<&[i64]>,
     ) -> Result<Vec<SalespersonCommissionItemView>, AppError> {
         self.repo
-            .list_salesperson_commission_items(tx, salesperson_id, signed_from, signed_to)
+            .list_salesperson_commission_items(
+                tx,
+                salesperson_id,
+                signed_from,
+                signed_to,
+                warehouse_ids,
+            )
             .await
     }
 
@@ -721,9 +796,16 @@ impl SettlementFacade {
         salesperson_id: i64,
         reversal_from: DateTime<Utc>,
         reversal_to: DateTime<Utc>,
+        warehouse_ids: Option<&[i64]>,
     ) -> Result<Vec<SalespersonCommissionReversalView>, AppError> {
         self.repo
-            .list_salesperson_commission_reversals(tx, salesperson_id, reversal_from, reversal_to)
+            .list_salesperson_commission_reversals(
+                tx,
+                salesperson_id,
+                reversal_from,
+                reversal_to,
+                warehouse_ids,
+            )
             .await
     }
 
@@ -781,9 +863,10 @@ impl SettlementFacade {
         salesperson_id: i64,
         signed_from: DateTime<Utc>,
         signed_to: DateTime<Utc>,
+        warehouse_ids: Option<&[i64]>,
     ) -> Result<Vec<PendingCommissionAccrual>, AppError> {
         self.repo
-            .pending_commission_accruals(tx, salesperson_id, signed_from, signed_to)
+            .pending_commission_accruals(tx, salesperson_id, signed_from, signed_to, warehouse_ids)
             .await
     }
 
@@ -791,9 +874,10 @@ impl SettlementFacade {
         &self,
         tx: &mut dyn TransactionHandle,
         salesperson_id: i64,
+        warehouse_ids: Option<&[i64]>,
     ) -> Result<Vec<PendingCommissionReversal>, AppError> {
         self.repo
-            .pending_commission_reversals(tx, salesperson_id)
+            .pending_commission_reversals(tx, salesperson_id, warehouse_ids)
             .await
     }
 
@@ -803,9 +887,38 @@ impl SettlementFacade {
         courier_id: i64,
         signed_from: DateTime<Utc>,
         signed_to: DateTime<Utc>,
+        warehouse_ids: Option<&[i64]>,
+        owner_salesperson: Option<i64>,
     ) -> Result<Vec<PendingAmountTriple>, AppError> {
         self.repo
-            .pending_delivery_fee_accruals(tx, courier_id, signed_from, signed_to)
+            .pending_delivery_fee_accruals(
+                tx,
+                courier_id,
+                signed_from,
+                signed_to,
+                warehouse_ids,
+                owner_salesperson,
+            )
+            .await
+    }
+
+    pub async fn lock_commission_item_customers(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        settlement_no: &str,
+    ) -> Result<(), AppError> {
+        self.repo
+            .lock_commission_item_customers(tx, settlement_no)
+            .await
+    }
+
+    pub async fn lock_delivery_fee_item_customers(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        settlement_no: &str,
+    ) -> Result<(), AppError> {
+        self.repo
+            .lock_delivery_fee_item_customers(tx, settlement_no)
             .await
     }
 
@@ -869,6 +982,29 @@ impl SettlementFacade {
         settlement_no: &str,
     ) -> Result<Option<DeliveryFeeSettlementRecord>, AppError> {
         self.repo.find_delivery_fee_by_no(tx, settlement_no).await
+    }
+
+    pub async fn find_commission_by_no_scoped(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        settlement_no: &str,
+        warehouse_ids: Option<&[i64]>,
+    ) -> Result<Option<CommissionSettlementRecord>, AppError> {
+        self.repo
+            .find_commission_by_no_scoped(tx, settlement_no, warehouse_ids)
+            .await
+    }
+
+    pub async fn find_delivery_fee_by_no_scoped(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        settlement_no: &str,
+        warehouse_ids: Option<&[i64]>,
+        owner_salesperson: Option<i64>,
+    ) -> Result<Option<DeliveryFeeSettlementRecord>, AppError> {
+        self.repo
+            .find_delivery_fee_by_no_scoped(tx, settlement_no, warehouse_ids, owner_salesperson)
+            .await
     }
 
     pub async fn lock_delivery_fee_by_no(
@@ -1102,7 +1238,17 @@ fn settlement_payments_json(records: &[SettlementPaymentRecord]) -> Vec<Value> {
     records.iter().map(settlement_payment_json).collect()
 }
 
+fn optional_settlement_payments_json(records: &Option<Vec<SettlementPaymentRecord>>) -> Value {
+    match records {
+        Some(records) => json!(settlement_payments_json(records)),
+        None => Value::Null,
+    }
+}
+
 /// 提成结算单响应（契约 `CommissionSettlement`）。
+///
+/// 受限/裁剪视图：`paid_cent`/`closing_unpaid_cent`/`payments` 输出 `null`（彻底断开反推通道），
+/// `accrual_cent`/`reversal_cent`/`adjustment_cent` 按裁剪后明细重算，`status` 保留。
 #[must_use]
 pub fn commission_settlement_json(record: &CommissionSettlementRecord) -> Value {
     json!({
@@ -1117,11 +1263,13 @@ pub fn commission_settlement_json(record: &CommissionSettlementRecord) -> Value 
         "paid_cent": record.paid_cent,
         "closing_unpaid_cent": record.closing_unpaid_cent,
         "items": record.items.iter().map(settlement_item_json).collect::<Vec<_>>(),
-        "payments": settlement_payments_json(&record.payments),
+        "payments": optional_settlement_payments_json(&record.payments),
     })
 }
 
 /// 配送费结算单响应（契约 `DeliveryFeeSettlement`）。
+///
+/// 受限/裁剪视图：`paid_cent`/`closing_unpaid_cent`/`payments` 输出 `null`。
 #[must_use]
 pub fn delivery_fee_settlement_json(record: &DeliveryFeeSettlementRecord) -> Value {
     json!({
@@ -1136,7 +1284,7 @@ pub fn delivery_fee_settlement_json(record: &DeliveryFeeSettlementRecord) -> Val
         "paid_cent": record.paid_cent,
         "closing_unpaid_cent": record.closing_unpaid_cent,
         "items": record.items.iter().map(settlement_item_json).collect::<Vec<_>>(),
-        "payments": settlement_payments_json(&record.payments),
+        "payments": optional_settlement_payments_json(&record.payments),
     })
 }
 

@@ -186,8 +186,9 @@ impl AfterSaleWorkflow {
         tx: &mut dyn b2b_core::TransactionHandle,
         record: &AfterSaleRecord,
         cost_visible: bool,
+        commission_visible: bool,
     ) -> Result<Value, AppError> {
-        let mut body = after_sale_json(record, cost_visible);
+        let mut body = after_sale_json(record, cost_visible, commission_visible);
         body["proof_file_ids"] = json!(
             self.invoices
                 .list_files_by_owner(tx, "after_sale_proof", record.after_sale_id)
@@ -492,7 +493,12 @@ impl AfterSaleWorkflow {
                 .await?;
 
             let response = self
-                .json_with_proofs(&mut *tx, &record, response_cost_visible(session))
+                .json_with_proofs(
+                    &mut *tx,
+                    &record,
+                    response_cost_visible(session),
+                    response_commission_visible(session),
+                )
                 .await?;
             self.append_audit(
                 &mut *tx,
@@ -561,7 +567,7 @@ impl AfterSaleWorkflow {
                     .list_files_by_owner(&mut *tx, "after_sale_proof", item.after_sale_id)
                     .await?;
             }
-            Ok(list_response(&items, page, page_size, total, false))
+            Ok(list_response(&items, page, page_size, total, false, false))
         }
         .await;
         finish(tx, result).await
@@ -625,7 +631,12 @@ impl AfterSaleWorkflow {
                 return Err(err);
             }
             let mut body = self
-                .json_with_proofs(&mut *tx, &record, response_cost_visible(session))
+                .json_with_proofs(
+                    &mut *tx,
+                    &record,
+                    response_cost_visible(session),
+                    response_commission_visible(session),
+                )
                 .await?;
             // M4-10：进度需要退款环节——附最近一笔退款摘要（无退款单时为 null）。
             body["refund"] = match self
@@ -723,6 +734,7 @@ impl AfterSaleWorkflow {
                 page_size,
                 total,
                 response_cost_visible(session),
+                response_commission_visible(session),
             ))
         }
         .await;
@@ -827,7 +839,12 @@ impl AfterSaleWorkflow {
                 .await?
                 .ok_or(AppError::NotFound)?;
             let response = self
-                .json_with_proofs(&mut *tx, &record, response_cost_visible(session))
+                .json_with_proofs(
+                    &mut *tx,
+                    &record,
+                    response_cost_visible(session),
+                    response_commission_visible(session),
+                )
                 .await?;
             self.append_audit(
                 &mut *tx,
@@ -999,7 +1016,12 @@ impl AfterSaleWorkflow {
                     .await?
                     .ok_or(AppError::NotFound)?;
                 let response = self
-                    .json_with_proofs(&mut *tx, &record, response_cost_visible(session))
+                    .json_with_proofs(
+                        &mut *tx,
+                        &record,
+                        response_cost_visible(session),
+                        response_commission_visible(session),
+                    )
                     .await?;
                 self.enqueue_after_sale_updated(&mut *tx, &record).await?;
                 self.append_audit(
@@ -1131,7 +1153,12 @@ impl AfterSaleWorkflow {
                 .await?
                 .ok_or(AppError::NotFound)?;
             let response = self
-                .json_with_proofs(&mut *tx, &record, response_cost_visible(session))
+                .json_with_proofs(
+                    &mut *tx,
+                    &record,
+                    response_cost_visible(session),
+                    response_commission_visible(session),
+                )
                 .await?;
             self.enqueue_after_sale_updated(&mut *tx, &record).await?;
             self.append_audit(
@@ -1384,7 +1411,12 @@ impl AfterSaleWorkflow {
                 .await?
                 .ok_or(AppError::NotFound)?;
             let response = self
-                .json_with_proofs(&mut *tx, &record, response_cost_visible(session))
+                .json_with_proofs(
+                    &mut *tx,
+                    &record,
+                    response_cost_visible(session),
+                    response_commission_visible(session),
+                )
                 .await?;
             self.enqueue_after_sale_updated(&mut *tx, &record).await?;
             self.append_audit(
@@ -1748,17 +1780,23 @@ fn response_cost_visible(session: &SessionView) -> bool {
     session.session.identity_kind != IdentityKind::Customer && session.group.cost_visible()
 }
 
+/// 客户侧售后明细不下发提成冲减额；员工/后台保持原值。
+fn response_commission_visible(session: &SessionView) -> bool {
+    session.session.identity_kind != IdentityKind::Customer
+}
+
 fn list_response(
     records: &[AfterSaleRecord],
     page: i64,
     page_size: i64,
     total: i64,
     cost_visible: bool,
+    commission_visible: bool,
 ) -> Value {
     json!({
         "items": records
             .iter()
-            .map(|record| after_sale_json(record, cost_visible))
+            .map(|record| after_sale_json(record, cost_visible, commission_visible))
             .collect::<Vec<_>>(),
         "page": { "page": page, "page_size": page_size, "total": total },
     })

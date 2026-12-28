@@ -24,7 +24,8 @@ export interface AfterSaleItem {
   received_qty: number
   restock_qty: number
   damage_qty: number
-  commission_reversal_cent: number
+  /** 提成冲减额（分）：客户侧恒为 null，员工/后台返回原值。 */
+  commission_reversal_cent: number | null
   restock_unit_cost: string | null
   restock_value: string | null
   factor_to_base?: number
@@ -1286,10 +1287,13 @@ export interface Settlement {
   accrual_cent: number
   reversal_cent: number
   adjustment_cent: number
-  paid_cent: number
-  closing_unpaid_cent: number
+  /** 受限/裁剪视图恒为 null（全范围视图为实际已付合计），前端显示「—」且不得当 0 参与计算。 */
+  paid_cent: number | null
+  /** 受限/裁剪视图恒为 null（全范围视图为待付），前端显示「—」且不得当 0 参与计算。 */
+  closing_unpaid_cent: number | null
   items: SettlementItem[]
-  payments?: SettlementPayment[]
+  /** 受限/裁剪视图恒为 null；全范围视图为付款记录数组。 */
+  payments?: SettlementPayment[] | null
 }
 
 export type SettlementKind = 'commission' | 'delivery-fee'

@@ -2458,7 +2458,10 @@ async fn password_attempt_rate_limit_returns_429_and_audits_denied() {
     let settings_before_rl = snapshot_settings(&pool).await;
     let secrets_before_rl = snapshot_secrets(&pool).await;
 
-    for attempt in 0..10 {
+    // 固定窗口限频在整分钟边界会翻篇；循环累计到触发 429，避免用例恰跨窗口边界误报。
+    let mut mismatch_attempts = 0i64;
+    let mut locked_body: Option<Value> = None;
+    for attempt in 0..25 {
         let (status, body) = put_key(
             &router,
             "/api/v1/admin/settings/shop",
@@ -2472,6 +2475,15 @@ async fn password_attempt_rate_limit_returns_429_and_audits_denied() {
             }),
         )
         .await;
+        if status == StatusCode::TOO_MANY_REQUESTS {
+            assert!(
+                attempt >= 10,
+                "未超过失败上限不应 429（仅失败 {attempt} 次）：{body}"
+            );
+            mismatch_attempts = attempt as i64;
+            locked_body = Some(body);
+            break;
+        }
         assert_eq!(
             status,
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -2479,24 +2491,7 @@ async fn password_attempt_rate_limit_returns_429_and_audits_denied() {
             attempt + 1
         );
     }
-    let (status, body) = put_key(
-        &router,
-        "/api/v1/admin/settings/shop",
-        &admin_token,
-        &format!("pay-rl-lock-{tag}"),
-        json!({
-            "group": "payment",
-            "values": {"cod_enabled": true},
-            "confirm": true,
-            "current_password": "wrong-password"
-        }),
-    )
-    .await;
-    assert_eq!(
-        status,
-        StatusCode::TOO_MANY_REQUESTS,
-        "超过失败上限应 429：{body}"
-    );
+    let body = locked_body.expect("连续错误密码应触发 429");
     assert_eq!(body["code"], "RATE_LIMITED");
     assert!(
         body["retry_after_seconds"]
@@ -2524,7 +2519,7 @@ async fn password_attempt_rate_limit_returns_429_and_audits_denied() {
     .fetch_one(&pool)
     .await
     .expect("查密码错误拒绝审计");
-    assert_eq!(mismatch_audits, 10);
+    assert_eq!(mismatch_audits, mismatch_attempts);
     let rate_limited_audits: i64 = sqlx::query_scalar(
         "SELECT count(*)::bigint FROM audit_logs
           WHERE actor_user_id = $1 AND action = 'settings.confirm.denied'

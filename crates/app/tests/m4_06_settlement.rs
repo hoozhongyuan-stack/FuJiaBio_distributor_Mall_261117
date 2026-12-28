@@ -356,15 +356,35 @@ async fn seed_signed_order(fx: &Fixture, suffix: &str) -> SeededOrder {
 
 /// 同上，但可指定签收时间（历史期间 / 跨期用例用，避免依赖运行当天）。
 async fn seed_signed_order_at(fx: &Fixture, suffix: &str, signed_at: Option<&str>) -> SeededOrder {
+    seed_signed_order_in(
+        fx,
+        suffix,
+        signed_at,
+        fx.customer_id,
+        fx.salesperson_id,
+        fx.warehouse_id,
+    )
+    .await
+}
+
+/// 种一张已签收订单（显式客户/业务员/仓库，供混合仓与归属维度用例）。
+async fn seed_signed_order_in(
+    fx: &Fixture,
+    suffix: &str,
+    signed_at: Option<&str>,
+    customer_id: i64,
+    salesperson_id: i64,
+    warehouse_id: i64,
+) -> SeededOrder {
     let order_no = format!("XS2026{}{suffix}", fx.tag);
     let quote_id: i64 = sqlx::query_scalar(
         "INSERT INTO quotes
            (customer_id, channel, warehouse_id, goods_amount_cent, payable_cent, expires_at)
-         VALUES ($1, 'self', (SELECT id FROM warehouses WHERE code = $2), 9000, 9000, now() + interval '1 day')
+         VALUES ($1, 'self', $2, 9000, 9000, now() + interval '1 day')
          RETURNING id",
     )
-    .bind(fx.customer_id)
-    .bind(format!("M4W6{}", fx.tag))
+    .bind(customer_id)
+    .bind(warehouse_id)
     .fetch_one(&fx.pool)
     .await
     .expect("种报价");
@@ -376,15 +396,15 @@ async fn seed_signed_order_at(fx: &Fixture, suffix: &str, signed_at: Option<&str
          VALUES ($1, $2, $3,
                  (SELECT user_id FROM identities WHERE id =
                     (SELECT identity_id FROM customers WHERE id = $3)),
-                 'self', (SELECT salesperson_id FROM customers WHERE id = $3),
-                 (SELECT id FROM warehouses WHERE code = $4), 'online', 'completed',
+                 'self', $4, $5, 'online', 'completed',
                  9000, 9000, 9000, '丁老板', '13900005555', '上海市 M4 结算路 6 号')
          RETURNING id",
     )
     .bind(&order_no)
     .bind(quote_id)
-    .bind(fx.customer_id)
-    .bind(format!("M4W6{}", fx.tag))
+    .bind(customer_id)
+    .bind(salesperson_id)
+    .bind(warehouse_id)
     .fetch_one(&fx.pool)
     .await
     .expect("种订单");
@@ -423,13 +443,13 @@ async fn seed_signed_order_at(fx: &Fixture, suffix: &str, signed_at: Option<&str
         "INSERT INTO delivery_tasks
            (task_no, order_id, warehouse_id, status, courier_id, signed_at,
             delivery_fee_cent, courier_fee_cent, collected_cent)
-         VALUES ($1, $2, (SELECT id FROM warehouses WHERE code = $3), 'completed', $4,
+         VALUES ($1, $2, $3, 'completed', $4,
                  COALESCE($5::timestamptz, now()), 3000, 3000, 52000)
          RETURNING id",
     )
     .bind(format!("PS2026{}{suffix}", fx.tag))
     .bind(order_id)
-    .bind(format!("M4W6{}", fx.tag))
+    .bind(warehouse_id)
     .bind(fx.courier_id)
     .bind(signed_at)
     .fetch_one(&fx.pool)
@@ -467,24 +487,21 @@ async fn seed_signed_order_at(fx: &Fixture, suffix: &str, signed_at: Option<&str
             business_date, occurred_at, kind, direction, amount_cent,
             source_type, source_no, event_key, note)
          VALUES
-           ('courier', $1, $2, $3, $4,
-            (SELECT id FROM warehouses WHERE code = $5),
+           ('courier', $1, $2, $3, $4, $5,
             CURRENT_DATE, now(), 'collected', 'in', 52000,
             'cash_collection', $6, $7, 'M4-06 夹具：签收代收'),
-           ('courier', $1, $2, $3, $4,
-            (SELECT id FROM warehouses WHERE code = $5),
+           ('courier', $1, $2, $3, $4, $5,
             CURRENT_DATE, now(), 'remitted', 'out', -30000,
             'cash_collection', $6, $8, 'M4-06 夹具：已确认交款'),
-           ('customer', NULL, $2, $3, NULL,
-            (SELECT id FROM warehouses WHERE code = $5),
+           ('customer', NULL, $2, $3, NULL, $5,
             CURRENT_DATE, now(), 'payment', 'in', 9000,
             'payment', $9, $10, 'M4-06 夹具：在线收款')",
     )
     .bind(fx.courier_id)
-    .bind(fx.customer_id)
+    .bind(customer_id)
     .bind(order_id)
     .bind(task_id)
-    .bind(format!("M4W6{}", fx.tag))
+    .bind(warehouse_id)
     .bind(format!("PS2026{}{suffix}", fx.tag))
     .bind(format!("m406:collected:{}{suffix}", fx.tag))
     .bind(format!("m406:remitted:{}{suffix}", fx.tag))
@@ -498,6 +515,79 @@ async fn seed_signed_order_at(fx: &Fixture, suffix: &str, signed_at: Option<&str
         order_item_id,
         task_id,
     }
+}
+
+/// 新增真库用例的缺库策略：真库 job（存在 `DATABASE_URL`）或本地显式运行缺库必须 panic；
+/// 仅快检 rust job（无 `DATABASE_URL` 且固定 `SQLX_OFFLINE=true`）跳过，避免离线编译 job 误报。
+async fn fixture_required(tag: &str) -> Option<Fixture> {
+    match fixture(tag).await {
+        Some(fx) => Some(fx),
+        None => {
+            let offline_quick_job = std::env::var("SQLX_OFFLINE").ok().as_deref() == Some("true")
+                && std::env::var("DATABASE_URL").is_err();
+            if offline_quick_job {
+                return None;
+            }
+            panic!("m4_06_settlement 需要真库：未设置 B2B_TEST_DATABASE_URL");
+        }
+    }
+}
+
+/// 种一个额外客户（用于配送费归属维度混合用例），返回 customer_id。
+async fn seed_extra_customer(fx: &Fixture, suffix: &str, salesperson_id: i64) -> i64 {
+    let user_id: i64 = sqlx::query_scalar("INSERT INTO users (openid) VALUES ($1) RETURNING id")
+        .bind(format!("m4_06_extra_customer_{}_{suffix}", fx.tag))
+        .fetch_one(&fx.pool)
+        .await
+        .expect("种额外客户用户");
+    let identity_id: i64 = sqlx::query_scalar(
+        "INSERT INTO identities (user_id, kind, code) VALUES ($1, 'customer', $2) RETURNING id",
+    )
+    .bind(user_id)
+    .bind(format!("M4KH06X{}{suffix}", fx.tag))
+    .fetch_one(&fx.pool)
+    .await
+    .expect("种额外客户身份");
+    sqlx::query_scalar(
+        "INSERT INTO customers (identity_id, company_name, phone, status, approved_at, salesperson_id)
+         VALUES ($1, $2, '13700007777', 'approved', now(), $3) RETURNING id",
+    )
+    .bind(identity_id)
+    .bind(format!("M4结算客户X{}{suffix}", fx.tag))
+    .bind(salesperson_id)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("种额外客户")
+}
+
+/// 种一个额外业务员/员工身份（用于混合归属），返回 identity_id。
+async fn seed_extra_identity(fx: &Fixture, suffix: &str, kind: &str) -> i64 {
+    let user_id: i64 = sqlx::query_scalar("INSERT INTO users (openid) VALUES ($1) RETURNING id")
+        .bind(format!("m4_06_extra_identity_{}_{suffix}", fx.tag))
+        .fetch_one(&fx.pool)
+        .await
+        .expect("种额外身份用户");
+    sqlx::query_scalar(
+        "INSERT INTO identities (user_id, kind, code) VALUES ($1, $2, $3) RETURNING id",
+    )
+    .bind(user_id)
+    .bind(kind)
+    .bind(format!("M4EX06{}{suffix}", fx.tag))
+    .fetch_one(&fx.pool)
+    .await
+    .expect("种额外身份")
+}
+
+/// 新建一个仓库，返回 warehouse_id。
+async fn seed_extra_warehouse(fx: &Fixture, suffix: &str) -> i64 {
+    sqlx::query_scalar(
+        "INSERT INTO warehouses (code, name, is_default) VALUES ($1, $2, false) RETURNING id",
+    )
+    .bind(format!("M4W6X{}{suffix}", fx.tag))
+    .bind(format!("M4 额外仓{suffix}"))
+    .fetch_one(&fx.pool)
+    .await
+    .expect("种额外仓库")
 }
 
 #[tokio::test]
@@ -1100,15 +1190,43 @@ async fn add_scoped_staff(
     permissions: Vec<String>,
     identity_id: Option<i64>,
 ) -> String {
+    add_scoped_staff_full(
+        fx,
+        suffix,
+        all_warehouses,
+        warehouse_ids,
+        "all",
+        customer_scope,
+        months_limit,
+        permissions,
+        identity_id,
+    )
+    .await
+}
+
+/// 带四维范围的员工（可显式指定 `salesperson_scope`，用于配送费归属维度用例）。
+#[allow(clippy::too_many_arguments)]
+async fn add_scoped_staff_full(
+    fx: &Fixture,
+    suffix: &str,
+    all_warehouses: bool,
+    warehouse_ids: &[i64],
+    salesperson_scope: &str,
+    customer_scope: &str,
+    months_limit: Option<i32>,
+    permissions: Vec<String>,
+    identity_id: Option<i64>,
+) -> String {
     let group_id: i64 = sqlx::query_scalar(
         "INSERT INTO permission_groups
            (name, all_warehouses, warehouse_ids, salesperson_scope, customer_scope,
             permissions, can_view_cost, months_limit)
-         VALUES ($1, $2, $3, 'all', $4, $5, false, $6) RETURNING id",
+         VALUES ($1, $2, $3, $4, $5, $6, false, $7) RETURNING id",
     )
     .bind(format!("M4-06-scoped-{suffix}-{}", fx.tag))
     .bind(all_warehouses)
     .bind(warehouse_ids.to_vec())
+    .bind(salesperson_scope)
     .bind(customer_scope)
     .bind(permissions)
     .bind(months_limit)
@@ -1147,6 +1265,57 @@ async fn add_scoped_staff(
     .await
     .expect("种范围员工凭据");
     staff_login(&fx.router, &login_name).await
+}
+
+/// 提成结算单 DB 事实：`(status, paid_cent, closing_unpaid_cent)`。
+async fn commission_db_facts(fx: &Fixture, settlement_no: &str) -> (String, i64, i64) {
+    sqlx::query_as(
+        "SELECT status, paid_cent, closing_unpaid_cent
+           FROM commission_settlements WHERE settlement_no = $1",
+    )
+    .bind(settlement_no)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("读提成结算单事实")
+}
+
+/// 配送费结算单 DB 事实：`(status, paid_cent, closing_unpaid_cent)`。
+async fn delivery_fee_db_facts(fx: &Fixture, settlement_no: &str) -> (String, i64, i64) {
+    sqlx::query_as(
+        "SELECT status, paid_cent, closing_unpaid_cent
+           FROM delivery_fee_settlements WHERE settlement_no = $1",
+    )
+    .bind(settlement_no)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("读配送费结算单事实")
+}
+
+async fn count_payments(fx: &Fixture, settlement_no: &str) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM settlement_payments WHERE settlement_no = $1")
+        .bind(settlement_no)
+        .fetch_one(&fx.pool)
+        .await
+        .expect("读结算付款记录数")
+}
+
+async fn count_settlement_ledger(fx: &Fixture, settlement_no: &str) -> i64 {
+    sqlx::query_scalar(
+        "SELECT count(*) FROM cash_ledger_entries
+          WHERE kind = 'settlement_paid' AND source_no = $1",
+    )
+    .bind(settlement_no)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("读结算付款台账数")
+}
+
+async fn count_commission_items_for_order(fx: &Fixture, order_item_id: i64) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM commission_settlement_items WHERE order_item_id = $1")
+        .bind(order_item_id)
+        .fetch_one(&fx.pool)
+        .await
+        .expect("读订单行结算明细数")
 }
 
 /// B1（未结算）：退货退款成功写冲减 → 未结算重算金额下降；重复回调不重复冲减。
@@ -1505,6 +1674,2715 @@ async fn b2_list_and_exports_follow_four_dimension_scope() {
         !numbers.contains(&old_no.as_str()),
         "超期结算单不可见：{numbers:?}"
     );
+}
+
+/// 安全存量 P0：结算单列表/详情/导出按仓库范围裁剪明细并重算金额合计；
+/// 与允许仓库无交集的详情返回 404。
+#[tokio::test]
+async fn settlement_scope_clips_items_and_recomputes_totals() {
+    let tag = format!("m406s{}", run_suffix());
+    let Some(fx) = fixture_required(&tag).await else {
+        return;
+    };
+    // 混合仓：两张已签收订单分别落在允许仓与其他仓，同一结算期。
+    let order_allowed = seed_signed_order_at(&fx, "mixa", Some("2026-12-15 10:00:00+08")).await;
+    let order_other = seed_signed_order_at(&fx, "mixb", Some("2026-12-15 10:00:00+08")).await;
+    let other_warehouse_id: i64 = sqlx::query_scalar(
+        "INSERT INTO warehouses (code, name, is_default)
+         VALUES ($1, 'M4 受限仓', false) RETURNING id",
+    )
+    .bind(format!("M4W6S{tag}"))
+    .fetch_one(&fx.pool)
+    .await
+    .expect("种受限仓");
+    sqlx::query("UPDATE orders SET warehouse_id = $1 WHERE id = $2")
+        .bind(other_warehouse_id)
+        .bind(order_other.order_id)
+        .execute(&fx.pool)
+        .await
+        .expect("改订单仓");
+    sqlx::query("UPDATE delivery_tasks SET warehouse_id = $1 WHERE order_id = $2")
+        .bind(other_warehouse_id)
+        .bind(order_other.order_id)
+        .execute(&fx.pool)
+        .await
+        .expect("改配送任务仓");
+
+    // 仅含其他仓库明细的结算单（另一期间）。
+    let order_only_other =
+        seed_signed_order_at(&fx, "onlyother", Some("2027-01-15 10:00:00+08")).await;
+    sqlx::query("UPDATE orders SET warehouse_id = $1 WHERE id = $2")
+        .bind(other_warehouse_id)
+        .bind(order_only_other.order_id)
+        .execute(&fx.pool)
+        .await
+        .expect("改订单仓");
+    sqlx::query("UPDATE delivery_tasks SET warehouse_id = $1 WHERE order_id = $2")
+        .bind(other_warehouse_id)
+        .bind(order_only_other.order_id)
+        .execute(&fx.pool)
+        .await
+        .expect("改配送任务仓");
+
+    let (status, mixed_cs) = create_settlement(
+        &fx,
+        "commission",
+        "scope-mix-cs",
+        fx.salesperson_id,
+        "2026-12-01",
+        "2026-12-31",
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::CREATED,
+        "生成混合提成结算失败：{mixed_cs}"
+    );
+    let mixed_cs_no = mixed_cs["settlement_no"].as_str().expect("单号").to_owned();
+    assert_eq!(mixed_cs["accrual_cent"], 4000);
+    assert_eq!(mixed_cs["items"].as_array().map(Vec::len), Some(2));
+
+    let (status, other_cs) = create_settlement(
+        &fx,
+        "commission",
+        "scope-other-cs",
+        fx.salesperson_id,
+        "2027-01-01",
+        "2027-01-31",
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::CREATED,
+        "生成他仓提成结算失败：{other_cs}"
+    );
+    let other_cs_no = other_cs["settlement_no"].as_str().expect("单号").to_owned();
+
+    let (status, mixed_dfs) = create_settlement(
+        &fx,
+        "delivery-fee",
+        "scope-mix-dfs",
+        fx.courier_id,
+        "2026-12-01",
+        "2026-12-31",
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::CREATED,
+        "生成混合配送费结算失败：{mixed_dfs}"
+    );
+    let mixed_dfs_no = mixed_dfs["settlement_no"]
+        .as_str()
+        .expect("单号")
+        .to_owned();
+    assert_eq!(mixed_dfs["accrual_cent"], 6000);
+    assert_eq!(mixed_dfs["items"].as_array().map(Vec::len), Some(2));
+
+    let (status, other_dfs) = create_settlement(
+        &fx,
+        "delivery-fee",
+        "scope-other-dfs",
+        fx.courier_id,
+        "2027-01-01",
+        "2027-01-31",
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::CREATED,
+        "生成他仓配送费结算失败：{other_dfs}"
+    );
+    let other_dfs_no = other_dfs["settlement_no"]
+        .as_str()
+        .expect("单号")
+        .to_owned();
+
+    let permissions = vec![
+        "commission.settle".to_owned(),
+        "delivery_fee.settle".to_owned(),
+        "export.execute".to_owned(),
+    ];
+    let allowed_token = add_scoped_staff(
+        &fx,
+        "scopeallow",
+        false,
+        &[fx.warehouse_id],
+        "all",
+        None,
+        permissions,
+        None,
+    )
+    .await;
+
+    // 提成详情：混合单只保留允许仓行，金额合计按裁剪后重算。
+    let (status, detail) = call(
+        &fx.router,
+        Method::GET,
+        &format!("/api/v1/admin/commission/settlements/{mixed_cs_no}"),
+        &allowed_token,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "受限仓查看混合单失败：{detail}");
+    let items = detail["items"].as_array().expect("items");
+    assert_eq!(items.len(), 1, "只应保留允许仓库明细：{detail}");
+    assert_eq!(items[0]["order_item_id"], order_allowed.order_item_id);
+    assert_eq!(detail["accrual_cent"], 2000);
+    assert_eq!(detail["reversal_cent"], 0);
+    assert_eq!(detail["adjustment_cent"], 0);
+    assert!(
+        detail["paid_cent"].is_null(),
+        "受限视图不得下发已付：{detail}"
+    );
+    assert!(
+        detail["closing_unpaid_cent"].is_null(),
+        "受限视图不得下发待付：{detail}"
+    );
+    assert!(
+        detail["payments"].is_null(),
+        "受限视图不得下发付款记录：{detail}"
+    );
+
+    // 仅含他仓明细的提成单：无交集详情 404。
+    let (status, body) = call(
+        &fx.router,
+        Method::GET,
+        &format!("/api/v1/admin/commission/settlements/{other_cs_no}"),
+        &allowed_token,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::NOT_FOUND,
+        "跨仓提成详情必须 404：{body}"
+    );
+
+    // 提成列表：混合单裁剪后返回，他仓单不可见。
+    let list_uri = format!(
+        "/api/v1/admin/commission/settlements?subject_id={}",
+        fx.salesperson_id
+    );
+    let (status, list) = call(
+        &fx.router,
+        Method::GET,
+        &list_uri,
+        &allowed_token,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "受限仓提成列表失败：{list}");
+    assert_eq!(list["page"]["total"], 1);
+    let rows = list["items"].as_array().expect("items");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["settlement_no"], mixed_cs_no.as_str());
+    assert_eq!(rows[0]["items"].as_array().map(Vec::len), Some(1));
+    assert_eq!(
+        rows[0]["items"][0]["order_item_id"],
+        order_allowed.order_item_id
+    );
+    assert_eq!(rows[0]["accrual_cent"], 2000);
+    assert!(
+        rows[0]["paid_cent"].is_null(),
+        "受限列表已付应为 null：{list}"
+    );
+    assert!(
+        rows[0]["closing_unpaid_cent"].is_null(),
+        "受限列表待付应为 null：{list}"
+    );
+    assert!(
+        rows[0]["payments"].is_null(),
+        "受限列表付款记录应为 null：{list}"
+    );
+
+    // 提成导出：与列表同源，仅混合单且金额为裁剪后合计。
+    let (status, csv) = get_text(
+        &fx.router,
+        &format!(
+            "/api/v1/admin/commission/settlements/export?subject_id={}",
+            fx.salesperson_id
+        ),
+        &allowed_token,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "受限仓提成导出失败：{csv}");
+    let lines: Vec<&str> = csv.lines().collect();
+    assert_eq!(lines.len(), 2, "应只有表头 + 混合单一行：{csv}");
+    assert!(lines[1].starts_with(&format!("{mixed_cs_no},")), "{csv}");
+    let cols: Vec<&str> = lines[1].split(',').collect();
+    assert_eq!(
+        cols[5..10].join(","),
+        "2000,0,0,,",
+        "导出金额必须按裁剪后重算且受限视图 paid/closing 留空：{csv}"
+    );
+    assert!(!csv.contains(&other_cs_no), "跨仓结算单不得导出：{csv}");
+
+    // 配送费详情/列表/导出同口径。
+    let (status, detail) = call(
+        &fx.router,
+        Method::GET,
+        &format!("/api/v1/admin/delivery-fee/settlements/{mixed_dfs_no}"),
+        &allowed_token,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "受限仓查看混合配送费单失败：{detail}"
+    );
+    let items = detail["items"].as_array().expect("items");
+    assert_eq!(items.len(), 1, "只应保留允许仓库明细：{detail}");
+    assert_eq!(items[0]["task_id"], order_allowed.task_id);
+    assert_eq!(detail["accrual_cent"], 3000);
+    assert_eq!(detail["reversal_cent"], 0);
+    assert!(
+        detail["paid_cent"].is_null(),
+        "受限视图不得下发已付：{detail}"
+    );
+    assert!(
+        detail["closing_unpaid_cent"].is_null(),
+        "受限视图不得下发待付：{detail}"
+    );
+    assert!(
+        detail["payments"].is_null(),
+        "受限视图不得下发付款记录：{detail}"
+    );
+
+    let (status, body) = call(
+        &fx.router,
+        Method::GET,
+        &format!("/api/v1/admin/delivery-fee/settlements/{other_dfs_no}"),
+        &allowed_token,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::NOT_FOUND,
+        "跨仓配送费详情必须 404：{body}"
+    );
+
+    let fee_list_uri = format!(
+        "/api/v1/admin/delivery-fee/settlements?subject_id={}",
+        fx.courier_id
+    );
+    let (status, fee_list) = call(
+        &fx.router,
+        Method::GET,
+        &fee_list_uri,
+        &allowed_token,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "受限仓配送费列表失败：{fee_list}");
+    assert_eq!(fee_list["page"]["total"], 1);
+    let fee_rows = fee_list["items"].as_array().expect("items");
+    assert_eq!(fee_rows[0]["settlement_no"], mixed_dfs_no.as_str());
+    assert_eq!(fee_rows[0]["items"].as_array().map(Vec::len), Some(1));
+    assert_eq!(fee_rows[0]["accrual_cent"], 3000);
+    assert!(
+        fee_rows[0]["paid_cent"].is_null(),
+        "受限列表已付应为 null：{fee_list}"
+    );
+    assert!(
+        fee_rows[0]["closing_unpaid_cent"].is_null(),
+        "受限列表待付应为 null：{fee_list}"
+    );
+    assert!(
+        fee_rows[0]["payments"].is_null(),
+        "受限列表付款记录应为 null：{fee_list}"
+    );
+
+    let (status, fee_csv) = get_text(
+        &fx.router,
+        &format!(
+            "/api/v1/admin/delivery-fee/settlements/export?subject_id={}",
+            fx.courier_id
+        ),
+        &allowed_token,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "受限仓配送费导出失败：{fee_csv}");
+    let fee_lines: Vec<&str> = fee_csv.lines().collect();
+    assert_eq!(
+        fee_lines.len(),
+        2,
+        "应只有表头 + 混合配送费单一行：{fee_csv}"
+    );
+    assert!(
+        fee_lines[1].starts_with(&format!("{mixed_dfs_no},")),
+        "{fee_csv}"
+    );
+    let fee_cols: Vec<&str> = fee_lines[1].split(',').collect();
+    assert_eq!(
+        fee_cols[5..10].join(","),
+        "3000,0,0,,",
+        "导出金额必须按裁剪后重算且受限视图 paid/closing 留空：{fee_csv}"
+    );
+    assert!(
+        !fee_csv.contains(&other_dfs_no),
+        "跨仓配送费结算单不得导出：{fee_csv}"
+    );
+}
+
+/// P0/B2 全范围对照 + 空范围详情 404 + 多页与导出逐字段一致（提成/配送费）。
+#[tokio::test]
+async fn settlement_scope_full_vs_empty_and_pagination_export_consistency() {
+    let tag = format!("m406p{}", run_suffix());
+    let Some(fx) = fixture_required(&tag).await else {
+        return;
+    };
+    let other_wh = seed_extra_warehouse(&fx, "other").await;
+    let order_mix_a = seed_signed_order_in(
+        &fx,
+        "mixA",
+        Some("2026-12-15 10:00:00+08"),
+        fx.customer_id,
+        fx.salesperson_id,
+        fx.warehouse_id,
+    )
+    .await;
+    let _order_mix_b = seed_signed_order_in(
+        &fx,
+        "mixB",
+        Some("2026-12-15 10:00:00+08"),
+        fx.customer_id,
+        fx.salesperson_id,
+        other_wh,
+    )
+    .await;
+    let _order_jan_b = seed_signed_order_in(
+        &fx,
+        "janB",
+        Some("2027-01-15 10:00:00+08"),
+        fx.customer_id,
+        fx.salesperson_id,
+        other_wh,
+    )
+    .await;
+    let _order_feb_a = seed_signed_order_in(
+        &fx,
+        "febA",
+        Some("2027-02-15 10:00:00+08"),
+        fx.customer_id,
+        fx.salesperson_id,
+        fx.warehouse_id,
+    )
+    .await;
+
+    let (status, cs_dec) = create_settlement(
+        &fx,
+        "commission",
+        "scope-p-cs-dec",
+        fx.salesperson_id,
+        "2026-12-01",
+        "2026-12-31",
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "生成混合提成单失败：{cs_dec}");
+    let cs_dec_no = cs_dec["settlement_no"].as_str().expect("单号").to_owned();
+    let (status, cs_jan) = create_settlement(
+        &fx,
+        "commission",
+        "scope-p-cs-jan",
+        fx.salesperson_id,
+        "2027-01-01",
+        "2027-01-31",
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "生成他仓提成单失败：{cs_jan}");
+    let cs_jan_no = cs_jan["settlement_no"].as_str().expect("单号").to_owned();
+    let (status, cs_feb) = create_settlement(
+        &fx,
+        "commission",
+        "scope-p-cs-feb",
+        fx.salesperson_id,
+        "2027-02-01",
+        "2027-02-28",
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "生成二月提成单失败：{cs_feb}");
+    let cs_feb_no = cs_feb["settlement_no"].as_str().expect("单号").to_owned();
+
+    let (status, dfs_dec) = create_settlement(
+        &fx,
+        "delivery-fee",
+        "scope-p-dfs-dec",
+        fx.courier_id,
+        "2026-12-01",
+        "2026-12-31",
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::CREATED,
+        "生成混合配送费单失败：{dfs_dec}"
+    );
+    let dfs_dec_no = dfs_dec["settlement_no"].as_str().expect("单号").to_owned();
+    let (status, dfs_jan) = create_settlement(
+        &fx,
+        "delivery-fee",
+        "scope-p-dfs-jan",
+        fx.courier_id,
+        "2027-01-01",
+        "2027-01-31",
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::CREATED,
+        "生成他仓配送费单失败：{dfs_jan}"
+    );
+    let dfs_jan_no = dfs_jan["settlement_no"].as_str().expect("单号").to_owned();
+    let (status, dfs_feb) = create_settlement(
+        &fx,
+        "delivery-fee",
+        "scope-p-dfs-feb",
+        fx.courier_id,
+        "2027-02-01",
+        "2027-02-28",
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::CREATED,
+        "生成二月配送费单失败：{dfs_feb}"
+    );
+    let dfs_feb_no = dfs_feb["settlement_no"].as_str().expect("单号").to_owned();
+
+    let permissions = vec![
+        "commission.settle".to_owned(),
+        "delivery_fee.settle".to_owned(),
+        "export.execute".to_owned(),
+    ];
+    let allowed_token = add_scoped_staff(
+        &fx,
+        "pageallow",
+        false,
+        &[fx.warehouse_id],
+        "all",
+        None,
+        permissions.clone(),
+        None,
+    )
+    .await;
+    let empty_token =
+        add_scoped_staff(&fx, "pageempty", false, &[], "all", None, permissions, None).await;
+
+    // 全范围对照：提成/配送费详情与列表保持原口径（完整 items、paid/closing/payments 原值）。
+    let (status, full_cs_detail) = call(
+        &fx.router,
+        Method::GET,
+        &format!("/api/v1/admin/commission/settlements/{cs_dec_no}"),
+        &fx.settle_finance,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "全范围提成详情失败：{full_cs_detail}"
+    );
+    assert_eq!(full_cs_detail["items"].as_array().map(Vec::len), Some(2));
+    assert_eq!(full_cs_detail["accrual_cent"], 4000);
+    assert_eq!(full_cs_detail["paid_cent"], 0);
+    assert_eq!(full_cs_detail["closing_unpaid_cent"], 4000);
+    assert_eq!(full_cs_detail["payments"], json!([]));
+
+    let (status, full_dfs_detail) = call(
+        &fx.router,
+        Method::GET,
+        &format!("/api/v1/admin/delivery-fee/settlements/{dfs_dec_no}"),
+        &fx.settle_finance,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "全范围配送费详情失败：{full_dfs_detail}"
+    );
+    assert_eq!(full_dfs_detail["items"].as_array().map(Vec::len), Some(2));
+    assert_eq!(full_dfs_detail["accrual_cent"], 6000);
+    assert_eq!(full_dfs_detail["paid_cent"], 0);
+    assert_eq!(full_dfs_detail["closing_unpaid_cent"], 6000);
+    assert_eq!(full_dfs_detail["payments"], json!([]));
+
+    // 受限视图：items 裁剪、金额重算、paid/closing/payments 为 null。
+    let (status, cs_detail) = call(
+        &fx.router,
+        Method::GET,
+        &format!("/api/v1/admin/commission/settlements/{cs_dec_no}"),
+        &allowed_token,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "受限提成详情失败：{cs_detail}");
+    assert_eq!(cs_detail["items"].as_array().map(Vec::len), Some(1));
+    assert_eq!(
+        cs_detail["items"][0]["order_item_id"],
+        order_mix_a.order_item_id
+    );
+    assert_eq!(cs_detail["accrual_cent"], 2000);
+    assert!(cs_detail["paid_cent"].is_null());
+    assert!(cs_detail["closing_unpaid_cent"].is_null());
+    assert!(cs_detail["payments"].is_null());
+
+    let (status, dfs_detail) = call(
+        &fx.router,
+        Method::GET,
+        &format!("/api/v1/admin/delivery-fee/settlements/{dfs_dec_no}"),
+        &allowed_token,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "受限配送费详情失败：{dfs_detail}");
+    assert_eq!(dfs_detail["items"].as_array().map(Vec::len), Some(1));
+    assert_eq!(dfs_detail["items"][0]["task_id"], order_mix_a.task_id);
+    assert_eq!(dfs_detail["accrual_cent"], 3000);
+    assert!(dfs_detail["paid_cent"].is_null());
+    assert!(dfs_detail["closing_unpaid_cent"].is_null());
+    assert!(dfs_detail["payments"].is_null());
+
+    // 空仓库范围：详情 404（与越权口径一致），列表空页，导出 403。
+    for uri in [
+        format!("/api/v1/admin/commission/settlements/{cs_dec_no}"),
+        format!("/api/v1/admin/delivery-fee/settlements/{dfs_dec_no}"),
+    ] {
+        let (status, body) = call(&fx.router, Method::GET, &uri, &empty_token, None, None).await;
+        assert_eq!(
+            status,
+            StatusCode::NOT_FOUND,
+            "空范围详情必须 404：{uri} {body}"
+        );
+    }
+    let (status, empty_cs_list) = call(
+        &fx.router,
+        Method::GET,
+        &format!(
+            "/api/v1/admin/commission/settlements?subject_id={}",
+            fx.salesperson_id
+        ),
+        &empty_token,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(empty_cs_list["page"]["total"], 0);
+    let (status, empty_dfs_list) = call(
+        &fx.router,
+        Method::GET,
+        &format!(
+            "/api/v1/admin/delivery-fee/settlements?subject_id={}",
+            fx.courier_id
+        ),
+        &empty_token,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(empty_dfs_list["page"]["total"], 0);
+    for uri in [
+        "/api/v1/admin/commission/settlements/export",
+        "/api/v1/admin/delivery-fee/settlements/export",
+    ] {
+        let (status, _) = get_text(&fx.router, uri, &empty_token).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "空范围导出必须 403：{uri}");
+    }
+
+    // 提成受限多页（page_size=1）：total=2（混合单 + 二月允许仓单），他仓一月单被排除。
+    let mut cs_rows = Vec::new();
+    for page in [1_i64, 2_i64] {
+        let (status, body) = call(
+            &fx.router,
+            Method::GET,
+            &format!(
+                "/api/v1/admin/commission/settlements?subject_id={}&page={page}&page_size=1",
+                fx.salesperson_id
+            ),
+            &allowed_token,
+            None,
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "受限提成第 {page} 页失败：{body}");
+        assert_eq!(body["page"]["total"], 2);
+        let page_rows = body["items"].as_array().expect("items");
+        assert_eq!(page_rows.len(), 1);
+        let row = page_rows[0].clone();
+        assert!(row["paid_cent"].is_null(), "受限列表已付 null：{row}");
+        assert!(
+            row["closing_unpaid_cent"].is_null(),
+            "受限列表待付 null：{row}"
+        );
+        assert!(row["payments"].is_null(), "受限列表付款记录 null：{row}");
+        assert_eq!(row["accrual_cent"], 2000);
+        assert_eq!(row["items"].as_array().map(Vec::len), Some(1));
+        assert_ne!(row["settlement_no"], cs_jan_no.as_str());
+        cs_rows.push(row);
+    }
+    assert_eq!(cs_rows[0]["settlement_no"], cs_feb_no.as_str());
+    assert_eq!(cs_rows[1]["settlement_no"], cs_dec_no.as_str());
+    let (status, cs_csv) = get_text(
+        &fx.router,
+        &format!(
+            "/api/v1/admin/commission/settlements/export?subject_id={}&page_size=10",
+            fx.salesperson_id
+        ),
+        &allowed_token,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "受限提成导出失败：{cs_csv}");
+    let csv_rows: Vec<Vec<&str>> = cs_csv
+        .lines()
+        .skip(1)
+        .map(|line| line.split(',').collect())
+        .collect();
+    assert_eq!(
+        csv_rows.len(),
+        cs_rows.len(),
+        "导出行数应与列表一致：{cs_csv}"
+    );
+    for (idx, (csv_row, row)) in csv_rows.iter().zip(cs_rows.iter()).enumerate() {
+        assert_eq!(csv_row.len(), 10);
+        assert_eq!(
+            csv_row[0],
+            row["settlement_no"].as_str().unwrap(),
+            "row {idx}"
+        );
+        assert_eq!(csv_row[1], row["salesperson_id"].to_string(), "row {idx}");
+        assert_eq!(
+            csv_row[2],
+            row["period_start"].as_str().unwrap(),
+            "row {idx}"
+        );
+        assert_eq!(csv_row[3], row["period_end"].as_str().unwrap(), "row {idx}");
+        assert_eq!(csv_row[4], row["status"].as_str().unwrap(), "row {idx}");
+        assert_eq!(csv_row[5], row["accrual_cent"].to_string(), "row {idx}");
+        assert_eq!(csv_row[6], row["reversal_cent"].to_string(), "row {idx}");
+        assert_eq!(csv_row[7], row["adjustment_cent"].to_string(), "row {idx}");
+        assert_eq!(csv_row[8], "", "受限导出 paid 留空 row {idx}");
+        assert_eq!(csv_row[9], "", "受限导出 closing 留空 row {idx}");
+    }
+
+    // 全范围提成多页 + 导出逐字段一致（3 行，含他仓一月单）。
+    let (status, full_cs_list) = call(
+        &fx.router,
+        Method::GET,
+        &format!(
+            "/api/v1/admin/commission/settlements?subject_id={}&page_size=10",
+            fx.salesperson_id
+        ),
+        &fx.settle_finance,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "全范围提成列表失败：{full_cs_list}");
+    assert_eq!(full_cs_list["page"]["total"], 3);
+    let full_cs_rows = full_cs_list["items"].as_array().expect("items");
+    let (status, full_cs_csv) = get_text(
+        &fx.router,
+        &format!(
+            "/api/v1/admin/commission/settlements/export?subject_id={}&page_size=10",
+            fx.salesperson_id
+        ),
+        &fx.settle_finance,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let full_csv_rows: Vec<Vec<&str>> = full_cs_csv
+        .lines()
+        .skip(1)
+        .map(|line| line.split(',').collect())
+        .collect();
+    assert_eq!(full_csv_rows.len(), full_cs_rows.len());
+    for (idx, (csv_row, row)) in full_csv_rows.iter().zip(full_cs_rows.iter()).enumerate() {
+        assert_eq!(
+            csv_row[0],
+            row["settlement_no"].as_str().unwrap(),
+            "full row {idx}"
+        );
+        assert_eq!(
+            csv_row[5],
+            row["accrual_cent"].to_string(),
+            "full row {idx}"
+        );
+        assert_eq!(
+            csv_row[8],
+            row["paid_cent"].as_i64().expect("全范围 paid").to_string(),
+            "full row {idx}"
+        );
+        assert_eq!(
+            csv_row[9],
+            row["closing_unpaid_cent"]
+                .as_i64()
+                .expect("全范围 closing")
+                .to_string(),
+            "full row {idx}"
+        );
+    }
+
+    // 配送费受限多页 + 导出逐字段一致。
+    let mut dfs_rows = Vec::new();
+    for page in [1_i64, 2_i64] {
+        let (status, body) = call(
+            &fx.router,
+            Method::GET,
+            &format!(
+                "/api/v1/admin/delivery-fee/settlements?subject_id={}&page={page}&page_size=1",
+                fx.courier_id
+            ),
+            &allowed_token,
+            None,
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "受限配送费第 {page} 页失败：{body}");
+        assert_eq!(body["page"]["total"], 2);
+        let page_rows = body["items"].as_array().expect("items");
+        assert_eq!(page_rows.len(), 1);
+        let row = page_rows[0].clone();
+        assert!(row["paid_cent"].is_null());
+        assert!(row["closing_unpaid_cent"].is_null());
+        assert!(row["payments"].is_null());
+        assert_eq!(row["accrual_cent"], 3000);
+        assert_eq!(row["items"].as_array().map(Vec::len), Some(1));
+        assert_ne!(row["settlement_no"], dfs_jan_no.as_str());
+        dfs_rows.push(row);
+    }
+    assert_eq!(dfs_rows[0]["settlement_no"], dfs_feb_no.as_str());
+    assert_eq!(dfs_rows[1]["settlement_no"], dfs_dec_no.as_str());
+    let (status, dfs_csv) = get_text(
+        &fx.router,
+        &format!(
+            "/api/v1/admin/delivery-fee/settlements/export?subject_id={}&page_size=10",
+            fx.courier_id
+        ),
+        &allowed_token,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "受限配送费导出失败：{dfs_csv}");
+    let fee_csv_rows: Vec<Vec<&str>> = dfs_csv
+        .lines()
+        .skip(1)
+        .map(|line| line.split(',').collect())
+        .collect();
+    assert_eq!(fee_csv_rows.len(), dfs_rows.len());
+    for (idx, (csv_row, row)) in fee_csv_rows.iter().zip(dfs_rows.iter()).enumerate() {
+        assert_eq!(
+            csv_row[0],
+            row["settlement_no"].as_str().unwrap(),
+            "fee row {idx}"
+        );
+        assert_eq!(csv_row[1], row["courier_id"].to_string(), "fee row {idx}");
+        assert_eq!(csv_row[5], row["accrual_cent"].to_string(), "fee row {idx}");
+        assert_eq!(csv_row[8], "", "受限导出 paid 留空 fee row {idx}");
+        assert_eq!(csv_row[9], "", "受限导出 closing 留空 fee row {idx}");
+    }
+
+    // 全范围配送费列表 + 导出对照。
+    let (status, full_dfs_list) = call(
+        &fx.router,
+        Method::GET,
+        &format!(
+            "/api/v1/admin/delivery-fee/settlements?subject_id={}&page_size=10",
+            fx.courier_id
+        ),
+        &fx.settle_finance,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "全范围配送费列表失败：{full_dfs_list}"
+    );
+    assert_eq!(full_dfs_list["page"]["total"], 3);
+    assert_eq!(full_dfs_list["items"][0]["payments"], json!([]));
+    assert!(full_dfs_list["items"][0]["paid_cent"].is_i64());
+    assert!(full_dfs_list["items"][0]["closing_unpaid_cent"].is_i64());
+    let (status, full_dfs_csv) = get_text(
+        &fx.router,
+        &format!(
+            "/api/v1/admin/delivery-fee/settlements/export?subject_id={}&page_size=10",
+            fx.courier_id
+        ),
+        &fx.settle_finance,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        full_dfs_csv.lines().count(),
+        4,
+        "全范围配送费导出 3 行：{full_dfs_csv}"
+    );
+    assert!(!full_dfs_csv.contains(&cs_jan_no));
+    assert!(full_dfs_csv.contains(&dfs_jan_no));
+}
+
+/// B2：非零冲减与部分付款/已结清的裁剪视图不再返回 paid/closing/payments，彻底断开反推通道。
+#[tokio::test]
+async fn settlement_restricted_view_hides_paid_with_reversal_and_partial_payment() {
+    let tag = format!("m406p2{}", run_suffix());
+    let Some(fx) = fixture_required(&tag).await else {
+        return;
+    };
+    let other_wh = seed_extra_warehouse(&fx, "other").await;
+    let order_a = seed_signed_order_in(
+        &fx,
+        "revA",
+        Some("2026-12-15 10:00:00+08"),
+        fx.customer_id,
+        fx.salesperson_id,
+        fx.warehouse_id,
+    )
+    .await;
+    let _order_b = seed_signed_order_in(
+        &fx,
+        "revB",
+        Some("2026-12-15 10:00:00+08"),
+        fx.customer_id,
+        fx.salesperson_id,
+        other_wh,
+    )
+    .await;
+    let (status, created) = create_settlement(
+        &fx,
+        "commission",
+        "scope-p2-cs",
+        fx.salesperson_id,
+        "2026-12-01",
+        "2026-12-31",
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "生成混合提成单失败：{created}");
+    let cs_no = created["settlement_no"].as_str().expect("单号").to_owned();
+    let (status, _) = confirm_settlement(&fx, "commission", &cs_no, "scope-p2-confirm").await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, paid) =
+        pay_settlement(&fx, "commission", &cs_no, "scope-p2-pay1", Some(1000)).await;
+    assert_eq!(status, StatusCode::OK, "部分付款失败：{paid}");
+
+    let permissions = vec![
+        "commission.settle".to_owned(),
+        "delivery_fee.settle".to_owned(),
+        "export.execute".to_owned(),
+    ];
+    let allowed_token = add_scoped_staff(
+        &fx,
+        "revallow",
+        false,
+        &[fx.warehouse_id],
+        "all",
+        None,
+        permissions,
+        None,
+    )
+    .await;
+
+    // 部分付款：全范围视图保留 paid=1000 / closing=3000 / payments 1 条；受限视图三者全为 null。
+    let (status, full) = call(
+        &fx.router,
+        Method::GET,
+        &format!("/api/v1/admin/commission/settlements/{cs_no}"),
+        &fx.settle_finance,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(full["status"], "confirmed");
+    assert_eq!(full["paid_cent"], 1000);
+    assert_eq!(full["closing_unpaid_cent"], 3000);
+    assert_eq!(full["payments"].as_array().map(Vec::len), Some(1));
+    assert_eq!(full["payments"][0]["amount_cent"], 1000);
+
+    let (status, clipped) = call(
+        &fx.router,
+        Method::GET,
+        &format!("/api/v1/admin/commission/settlements/{cs_no}"),
+        &allowed_token,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "受限视图失败：{clipped}");
+    assert_eq!(clipped["status"], "confirmed", "status 必须保留");
+    assert_eq!(clipped["items"].as_array().map(Vec::len), Some(1));
+    assert_eq!(clipped["accrual_cent"], 2000);
+    assert_eq!(clipped["reversal_cent"], 0);
+    assert_eq!(clipped["adjustment_cent"], 0);
+    assert!(clipped["paid_cent"].is_null());
+    assert!(clipped["closing_unpaid_cent"].is_null());
+    assert!(clipped["payments"].is_null());
+
+    // 结清：全范围 paid=4000 / closing=0 / payments 2 条；受限视图仍全为 null、status=paid。
+    let (status, paid_all) = pay_settlement(&fx, "commission", &cs_no, "scope-p2-pay2", None).await;
+    assert_eq!(status, StatusCode::OK, "结清失败：{paid_all}");
+    let (status, full) = call(
+        &fx.router,
+        Method::GET,
+        &format!("/api/v1/admin/commission/settlements/{cs_no}"),
+        &fx.settle_finance,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(full["status"], "paid");
+    assert_eq!(full["paid_cent"], 4000);
+    assert_eq!(full["closing_unpaid_cent"], 0);
+    assert_eq!(full["payments"].as_array().map(Vec::len), Some(2));
+
+    let (status, clipped) = call(
+        &fx.router,
+        Method::GET,
+        &format!("/api/v1/admin/commission/settlements/{cs_no}"),
+        &allowed_token,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(clipped["status"], "paid");
+    assert_eq!(clipped["accrual_cent"], 2000);
+    assert!(clipped["paid_cent"].is_null());
+    assert!(clipped["closing_unpaid_cent"].is_null());
+    assert!(clipped["payments"].is_null());
+
+    // 非零冲减：下一期捕获 refund_reversal（-400）；受限视图保留裁剪后冲减、paid/closing/payments 为 null。
+    let after_sale_no = seed_return_after_sale(&fx, &order_a, "rev", 2, 1800).await;
+    refund_success(&fx, &after_sale_no, "rev").await;
+    assert_eq!(commission_reversal_of(&fx, &after_sale_no).await, 400);
+    let (status, rev_cs) = create_settlement(
+        &fx,
+        "commission",
+        "scope-p2-rev",
+        fx.salesperson_id,
+        "2027-01-01",
+        "2027-01-31",
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "生成冲减结算失败：{rev_cs}");
+    let rev_no = rev_cs["settlement_no"].as_str().expect("单号").to_owned();
+    assert_eq!(rev_cs["accrual_cent"], 0);
+    assert_eq!(rev_cs["reversal_cent"], 400);
+    assert_eq!(rev_cs["items"][0]["kind"], "refund_reversal");
+    assert_eq!(rev_cs["items"][0]["amount_cent"], -400);
+
+    let (status, full) = call(
+        &fx.router,
+        Method::GET,
+        &format!("/api/v1/admin/commission/settlements/{rev_no}"),
+        &fx.settle_finance,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(full["accrual_cent"], 0);
+    assert_eq!(full["reversal_cent"], 400);
+    assert_eq!(full["closing_unpaid_cent"], -400);
+    assert_eq!(full["paid_cent"], 0);
+    assert_eq!(full["payments"], json!([]));
+
+    let (status, clipped) = call(
+        &fx.router,
+        Method::GET,
+        &format!("/api/v1/admin/commission/settlements/{rev_no}"),
+        &allowed_token,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "受限冲减视图失败：{clipped}");
+    assert_eq!(clipped["items"].as_array().map(Vec::len), Some(1));
+    assert_eq!(clipped["items"][0]["amount_cent"], -400);
+    assert_eq!(clipped["accrual_cent"], 0);
+    assert_eq!(clipped["reversal_cent"], 400);
+    assert_eq!(clipped["adjustment_cent"], 0);
+    assert!(clipped["paid_cent"].is_null());
+    assert!(clipped["closing_unpaid_cent"].is_null());
+    assert!(clipped["payments"].is_null());
+}
+
+/// B1：create/confirm/pay/void 写前仓库交集 fail-closed；create 待结算按允许仓库过滤；
+/// 越权写不改变状态/已付/付款记录/资金台账/订单行占用。
+#[tokio::test]
+async fn settlement_write_scope_fail_closed_and_create_filters_pending() {
+    let tag = format!("m406w{}", run_suffix());
+    let Some(fx) = fixture_required(&tag).await else {
+        return;
+    };
+    let other_wh = seed_extra_warehouse(&fx, "w").await;
+    let _order_a_dec = seed_signed_order_in(
+        &fx,
+        "wDecA",
+        Some("2026-12-15 10:00:00+08"),
+        fx.customer_id,
+        fx.salesperson_id,
+        fx.warehouse_id,
+    )
+    .await;
+    let _order_b_dec = seed_signed_order_in(
+        &fx,
+        "wDecB",
+        Some("2026-12-15 10:00:00+08"),
+        fx.customer_id,
+        fx.salesperson_id,
+        other_wh,
+    )
+    .await;
+    let order_b_jan = seed_signed_order_in(
+        &fx,
+        "wJanB",
+        Some("2027-01-15 10:00:00+08"),
+        fx.customer_id,
+        fx.salesperson_id,
+        other_wh,
+    )
+    .await;
+    let order_b_mar = seed_signed_order_in(
+        &fx,
+        "wMarB",
+        Some("2027-03-15 10:00:00+08"),
+        fx.customer_id,
+        fx.salesperson_id,
+        other_wh,
+    )
+    .await;
+    let order_a_apr = seed_signed_order_in(
+        &fx,
+        "wAprA",
+        Some("2027-04-15 10:00:00+08"),
+        fx.customer_id,
+        fx.salesperson_id,
+        fx.warehouse_id,
+    )
+    .await;
+    let order_b_apr = seed_signed_order_in(
+        &fx,
+        "wAprB",
+        Some("2027-04-15 10:00:00+08"),
+        fx.customer_id,
+        fx.salesperson_id,
+        other_wh,
+    )
+    .await;
+
+    let (status, mixed_cs) = create_settlement(
+        &fx,
+        "commission",
+        "scope-w-cs-dec",
+        fx.salesperson_id,
+        "2026-12-01",
+        "2026-12-31",
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::CREATED,
+        "生成混合提成单失败：{mixed_cs}"
+    );
+    let mixed_cs_no = mixed_cs["settlement_no"].as_str().expect("单号").to_owned();
+    let (status, other_cs) = create_settlement(
+        &fx,
+        "commission",
+        "scope-w-cs-jan",
+        fx.salesperson_id,
+        "2027-01-01",
+        "2027-01-31",
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::CREATED,
+        "生成他仓提成单失败：{other_cs}"
+    );
+    let other_cs_no = other_cs["settlement_no"].as_str().expect("单号").to_owned();
+    let (status, mixed_dfs) = create_settlement(
+        &fx,
+        "delivery-fee",
+        "scope-w-dfs-dec",
+        fx.courier_id,
+        "2026-12-01",
+        "2026-12-31",
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::CREATED,
+        "生成混合配送费单失败：{mixed_dfs}"
+    );
+    let mixed_dfs_no = mixed_dfs["settlement_no"]
+        .as_str()
+        .expect("单号")
+        .to_owned();
+    let (status, other_dfs) = create_settlement(
+        &fx,
+        "delivery-fee",
+        "scope-w-dfs-jan",
+        fx.courier_id,
+        "2027-01-01",
+        "2027-01-31",
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::CREATED,
+        "生成他仓配送费单失败：{other_dfs}"
+    );
+    let other_dfs_no = other_dfs["settlement_no"]
+        .as_str()
+        .expect("单号")
+        .to_owned();
+
+    let permissions = vec![
+        "commission.settle".to_owned(),
+        "delivery_fee.settle".to_owned(),
+        "export.execute".to_owned(),
+    ];
+    let allowed_token = add_scoped_staff(
+        &fx,
+        "writeallow",
+        false,
+        &[fx.warehouse_id],
+        "all",
+        None,
+        permissions.clone(),
+        None,
+    )
+    .await;
+    let empty_token = add_scoped_staff(
+        &fx,
+        "writeempty",
+        false,
+        &[],
+        "all",
+        None,
+        permissions,
+        None,
+    )
+    .await;
+
+    // 他仓提成单：confirm/void 404，不改状态/不写付款/台账/明细占用。
+    let before_items = count_commission_items_for_order(&fx, order_b_jan.order_item_id).await;
+    let (status, body) = call(
+        &fx.router,
+        Method::POST,
+        &format!("/api/v1/admin/commission/settlements/{other_cs_no}/confirm"),
+        &allowed_token,
+        Some(&format!("scope-w-confirm-other-{tag}")),
+        None,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::NOT_FOUND,
+        "他仓 confirm 必须 404：{body}"
+    );
+    assert_eq!(commission_db_facts(&fx, &other_cs_no).await.0, "draft");
+    assert_eq!(count_payments(&fx, &other_cs_no).await, 0);
+    assert_eq!(count_settlement_ledger(&fx, &other_cs_no).await, 0);
+    assert_eq!(
+        count_commission_items_for_order(&fx, order_b_jan.order_item_id).await,
+        before_items
+    );
+    let (status, body) = call(
+        &fx.router,
+        Method::POST,
+        &format!("/api/v1/admin/commission/settlements/{other_cs_no}/void"),
+        &allowed_token,
+        Some(&format!("scope-w-void-other-{tag}")),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "他仓 void 必须 404：{body}");
+    assert_eq!(commission_db_facts(&fx, &other_cs_no).await.0, "draft");
+    let remaining: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM commission_settlements WHERE settlement_no = $1")
+            .bind(&other_cs_no)
+            .fetch_one(&fx.pool)
+            .await
+            .expect("读他仓结算单");
+    assert_eq!(remaining, 1, "越权作废不得删除结算单");
+
+    // 全范围确认他仓提成单后，受限 pay 404，不改已付/付款/台账。
+    let (status, _) =
+        confirm_settlement(&fx, "commission", &other_cs_no, "scope-w-full-confirm").await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, body) = call(
+        &fx.router,
+        Method::POST,
+        &format!("/api/v1/admin/commission/settlements/{other_cs_no}/pay"),
+        &allowed_token,
+        Some(&format!("scope-w-pay-other-{tag}")),
+        Some(json!({"method": "bank", "account": "6222***0001"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "他仓 pay 必须 404：{body}");
+    assert_eq!(
+        commission_db_facts(&fx, &other_cs_no).await,
+        ("confirmed".to_owned(), 0, 2000),
+        "越权付款不得改已付/待付"
+    );
+    assert_eq!(count_payments(&fx, &other_cs_no).await, 0);
+    assert_eq!(count_settlement_ledger(&fx, &other_cs_no).await, 0);
+
+    // 他仓配送费单：confirm/void/pay 404，不改状态/已付/付款/台账。
+    let (status, body) = call(
+        &fx.router,
+        Method::POST,
+        &format!("/api/v1/admin/delivery-fee/settlements/{other_dfs_no}/confirm"),
+        &allowed_token,
+        Some(&format!("scope-w-dfs-confirm-other-{tag}")),
+        None,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::NOT_FOUND,
+        "他仓配送费 confirm 404：{body}"
+    );
+    assert_eq!(delivery_fee_db_facts(&fx, &other_dfs_no).await.0, "draft");
+    let (status, body) = call(
+        &fx.router,
+        Method::POST,
+        &format!("/api/v1/admin/delivery-fee/settlements/{other_dfs_no}/void"),
+        &allowed_token,
+        Some(&format!("scope-w-dfs-void-other-{tag}")),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "他仓配送费 void 404：{body}");
+    assert_eq!(delivery_fee_db_facts(&fx, &other_dfs_no).await.0, "draft");
+    let (status, _) = confirm_settlement(
+        &fx,
+        "delivery-fee",
+        &other_dfs_no,
+        "scope-w-dfs-full-confirm",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, body) = call(
+        &fx.router,
+        Method::POST,
+        &format!("/api/v1/admin/delivery-fee/settlements/{other_dfs_no}/pay"),
+        &allowed_token,
+        Some(&format!("scope-w-dfs-pay-other-{tag}")),
+        Some(json!({"method": "bank", "account": "6222***0001"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "他仓配送费 pay 404：{body}");
+    assert_eq!(
+        delivery_fee_db_facts(&fx, &other_dfs_no).await,
+        ("confirmed".to_owned(), 0, 3000)
+    );
+    assert_eq!(count_payments(&fx, &other_dfs_no).await, 0);
+    assert_eq!(count_settlement_ledger(&fx, &other_dfs_no).await, 0);
+
+    // 空仓库范围：confirm/pay/void/create 全部 404 且无任何变化。
+    let (status, body) = call(
+        &fx.router,
+        Method::POST,
+        &format!("/api/v1/admin/commission/settlements/{mixed_cs_no}/confirm"),
+        &empty_token,
+        Some(&format!("scope-w-empty-confirm-{tag}")),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "空范围 confirm 404：{body}");
+    let (status, body) = call(
+        &fx.router,
+        Method::POST,
+        &format!("/api/v1/admin/commission/settlements/{mixed_cs_no}/void"),
+        &empty_token,
+        Some(&format!("scope-w-empty-void-{tag}")),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "空范围 void 404：{body}");
+    assert_eq!(
+        commission_db_facts(&fx, &mixed_cs_no).await,
+        ("draft".to_owned(), 0, 4000)
+    );
+    assert_eq!(count_payments(&fx, &mixed_cs_no).await, 0);
+    assert_eq!(count_settlement_ledger(&fx, &mixed_cs_no).await, 0);
+    let (status, body) = call(
+        &fx.router,
+        Method::POST,
+        &format!("/api/v1/admin/commission/settlements/{other_cs_no}/pay"),
+        &empty_token,
+        Some(&format!("scope-w-empty-pay-{tag}")),
+        Some(json!({"method": "bank", "account": "6222***0001"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "空范围 pay 404：{body}");
+    assert_eq!(
+        commission_db_facts(&fx, &other_cs_no).await,
+        ("confirmed".to_owned(), 0, 2000)
+    );
+    assert_eq!(count_payments(&fx, &other_cs_no).await, 0);
+    assert_eq!(count_settlement_ledger(&fx, &other_cs_no).await, 0);
+    let (status, body) = call(
+        &fx.router,
+        Method::POST,
+        &format!("/api/v1/admin/delivery-fee/settlements/{mixed_dfs_no}/confirm"),
+        &empty_token,
+        Some(&format!("scope-w-empty-dfs-confirm-{tag}")),
+        None,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::NOT_FOUND,
+        "空范围配送费 confirm 404：{body}"
+    );
+    assert_eq!(delivery_fee_db_facts(&fx, &mixed_dfs_no).await.0, "draft");
+
+    // 空范围 create 404：不落单、不占订单行。
+    let (status, body) = call(
+        &fx.router,
+        Method::POST,
+        "/api/v1/admin/commission/settlements",
+        &empty_token,
+        Some(&format!("scope-w-empty-create-{tag}")),
+        Some(json!({
+            "subject_id": fx.salesperson_id,
+            "period_start": "2027-05-01",
+            "period_end": "2027-05-31",
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "空范围 create 404：{body}");
+    let created_empty: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM commission_settlements
+          WHERE salesperson_id = $1 AND period_start = '2027-05-01' AND period_end = '2027-05-31'",
+    )
+    .bind(fx.salesperson_id)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("读空范围创建结果");
+    assert_eq!(created_empty, 0, "空范围不得落结算单");
+
+    // B-NEW-1（裁决）：受限 create 与写接口同口径——混合期间存在范围外候选时整体 404，
+    // 不取号、不落单、不占订单行/任务、不占期间；随后全范围 create 200 含全部候选。
+    let (status, body) = call(
+        &fx.router,
+        Method::POST,
+        "/api/v1/admin/commission/settlements",
+        &allowed_token,
+        Some(&format!("scope-w-allow-create-cs-{tag}")),
+        Some(json!({
+            "subject_id": fx.salesperson_id,
+            "period_start": "2027-04-01",
+            "period_end": "2027-04-30",
+        })),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::NOT_FOUND,
+        "混合期间受限提成 create 必须 404：{body}"
+    );
+    let apr_cs: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM commission_settlements
+          WHERE salesperson_id = $1 AND period_start = '2027-04-01' AND period_end = '2027-04-30'",
+    )
+    .bind(fx.salesperson_id)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("读四月提成结算单");
+    assert_eq!(apr_cs, 0, "混合期间受限 create 不得落结算单");
+    assert_eq!(
+        count_commission_items_for_order(&fx, order_a_apr.order_item_id).await,
+        0,
+        "混合期间受限 create 不得占用允许仓订单行"
+    );
+    assert_eq!(
+        count_commission_items_for_order(&fx, order_b_apr.order_item_id).await,
+        0,
+        "混合期间受限 create 不得占用他仓订单行"
+    );
+    let (status, full_apr_cs) = create_settlement(
+        &fx,
+        "commission",
+        "scope-w-full-cs-apr",
+        fx.salesperson_id,
+        "2027-04-01",
+        "2027-04-30",
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::CREATED,
+        "受限拒绝后全范围提成 create 应成功（期间未被占）：{full_apr_cs}"
+    );
+    assert_eq!(full_apr_cs["items"].as_array().map(Vec::len), Some(2));
+    assert_eq!(full_apr_cs["accrual_cent"], 4000);
+    assert_eq!(full_apr_cs["paid_cent"], 0);
+    assert_eq!(full_apr_cs["closing_unpaid_cent"], 4000);
+    assert_eq!(full_apr_cs["payments"].as_array().map(Vec::len), Some(0));
+
+    let (status, body) = call(
+        &fx.router,
+        Method::POST,
+        "/api/v1/admin/delivery-fee/settlements",
+        &allowed_token,
+        Some(&format!("scope-w-allow-create-dfs-{tag}")),
+        Some(json!({
+            "subject_id": fx.courier_id,
+            "period_start": "2027-04-01",
+            "period_end": "2027-04-30",
+        })),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::NOT_FOUND,
+        "混合期间受限配送费 create 必须 404：{body}"
+    );
+    let apr_dfs: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM delivery_fee_settlements
+          WHERE courier_id = $1 AND period_start = '2027-04-01' AND period_end = '2027-04-30'",
+    )
+    .bind(fx.courier_id)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("读四月配送费结算单");
+    assert_eq!(apr_dfs, 0, "混合期间受限配送费 create 不得落结算单");
+    for task_id in [order_a_apr.task_id, order_b_apr.task_id] {
+        let items: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM delivery_fee_settlement_items WHERE task_id = $1",
+        )
+        .bind(task_id)
+        .fetch_one(&fx.pool)
+        .await
+        .expect("读任务结算明细");
+        assert_eq!(items, 0, "混合期间受限配送费 create 不得占用任务");
+    }
+    let (status, full_apr_dfs) = create_settlement(
+        &fx,
+        "delivery-fee",
+        "scope-w-full-dfs-apr",
+        fx.courier_id,
+        "2027-04-01",
+        "2027-04-30",
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::CREATED,
+        "受限拒绝后全范围配送费 create 应成功（期间未被占）：{full_apr_dfs}"
+    );
+    assert_eq!(full_apr_dfs["items"].as_array().map(Vec::len), Some(2));
+    assert_eq!(full_apr_dfs["accrual_cent"], 6000);
+    assert_eq!(full_apr_dfs["paid_cent"], 0);
+    assert_eq!(full_apr_dfs["closing_unpaid_cent"], 6000);
+    assert_eq!(full_apr_dfs["payments"].as_array().map(Vec::len), Some(0));
+
+    // 全部候选都在允许范围内（五月仅允许仓订单）：受限 create 正常落单，写后响应走 scoped。
+    let order_a_may = seed_signed_order_in(
+        &fx,
+        "wMayA",
+        Some("2027-05-15 10:00:00+08"),
+        fx.customer_id,
+        fx.salesperson_id,
+        fx.warehouse_id,
+    )
+    .await;
+    let (status, created) = call(
+        &fx.router,
+        Method::POST,
+        "/api/v1/admin/commission/settlements",
+        &allowed_token,
+        Some(&format!("scope-w-allow-create-cs-may-{tag}")),
+        Some(json!({
+            "subject_id": fx.salesperson_id,
+            "period_start": "2027-05-01",
+            "period_end": "2027-05-31",
+        })),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::CREATED,
+        "全量在允许范围时受限提成 create 失败：{created}"
+    );
+    assert_eq!(created["items"].as_array().map(Vec::len), Some(1));
+    assert_eq!(
+        created["items"][0]["order_item_id"],
+        order_a_may.order_item_id
+    );
+    assert_eq!(created["accrual_cent"], 2000);
+    assert!(created["paid_cent"].is_null());
+    assert!(created["closing_unpaid_cent"].is_null());
+    assert!(created["payments"].is_null());
+    let created_cs_no = created["settlement_no"].as_str().expect("单号").to_owned();
+    assert_eq!(
+        count_commission_items_for_order(&fx, order_a_may.order_item_id).await,
+        1
+    );
+    let (status, created_dfs) = call(
+        &fx.router,
+        Method::POST,
+        "/api/v1/admin/delivery-fee/settlements",
+        &allowed_token,
+        Some(&format!("scope-w-allow-create-dfs-may-{tag}")),
+        Some(json!({
+            "subject_id": fx.courier_id,
+            "period_start": "2027-05-01",
+            "period_end": "2027-05-31",
+        })),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::CREATED,
+        "全量在允许范围时受限配送费 create 失败：{created_dfs}"
+    );
+    assert_eq!(created_dfs["items"].as_array().map(Vec::len), Some(1));
+    assert_eq!(created_dfs["items"][0]["task_id"], order_a_may.task_id);
+    assert_eq!(created_dfs["accrual_cent"], 3000);
+    assert!(created_dfs["paid_cent"].is_null());
+    assert!(created_dfs["closing_unpaid_cent"].is_null());
+    assert!(created_dfs["payments"].is_null());
+    let created_dfs_no = created_dfs["settlement_no"]
+        .as_str()
+        .expect("单号")
+        .to_owned();
+
+    // 期间仅含他仓订单（三月）：受限 create 404，不落单、不占订单行。
+    let (status, body) = call(
+        &fx.router,
+        Method::POST,
+        "/api/v1/admin/commission/settlements",
+        &allowed_token,
+        Some(&format!("scope-w-allow-create-mar-{tag}")),
+        Some(json!({
+            "subject_id": fx.salesperson_id,
+            "period_start": "2027-03-01",
+            "period_end": "2027-03-31",
+        })),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::NOT_FOUND,
+        "他仓期间 create 必须 404：{body}"
+    );
+    let mar_settlements: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM commission_settlements
+          WHERE salesperson_id = $1 AND period_start = '2027-03-01' AND period_end = '2027-03-31'",
+    )
+    .bind(fx.salesperson_id)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("读三月结算单");
+    assert_eq!(mar_settlements, 0);
+    assert_eq!(
+        count_commission_items_for_order(&fx, order_b_mar.order_item_id).await,
+        0,
+        "他仓订单行不得被拒绝的 create 占用"
+    );
+    let (status, body) = call(
+        &fx.router,
+        Method::POST,
+        "/api/v1/admin/delivery-fee/settlements",
+        &allowed_token,
+        Some(&format!("scope-w-allow-create-dfs-mar-{tag}")),
+        Some(json!({
+            "subject_id": fx.courier_id,
+            "period_start": "2027-03-01",
+            "period_end": "2027-03-31",
+        })),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::NOT_FOUND,
+        "他仓期间配送费 create 404：{body}"
+    );
+
+    // R-1（裁决）：跨仓混合已有单一律 404——confirm/pay/void 均不改状态/已付/付款/台账。
+    let (status, body) = call(
+        &fx.router,
+        Method::POST,
+        &format!("/api/v1/admin/commission/settlements/{mixed_cs_no}/confirm"),
+        &allowed_token,
+        Some(&format!("scope-w-allow-confirm-mix-{tag}")),
+        None,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::NOT_FOUND,
+        "混合单受限 confirm 必须 404：{body}"
+    );
+    assert_eq!(
+        commission_db_facts(&fx, &mixed_cs_no).await,
+        ("draft".to_owned(), 0, 4000)
+    );
+    assert_eq!(count_payments(&fx, &mixed_cs_no).await, 0);
+    assert_eq!(count_settlement_ledger(&fx, &mixed_cs_no).await, 0);
+    // 全范围确认后，受限 pay 仍 404。
+    let (status, _) =
+        confirm_settlement(&fx, "commission", &mixed_cs_no, "scope-w-full-confirm-mix").await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, body) = call(
+        &fx.router,
+        Method::POST,
+        &format!("/api/v1/admin/commission/settlements/{mixed_cs_no}/pay"),
+        &allowed_token,
+        Some(&format!("scope-w-allow-pay-mix-{tag}")),
+        Some(json!({"amount_cent": 1000, "method": "bank", "account": "6222***0001"})),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::NOT_FOUND,
+        "混合单受限 pay 必须 404：{body}"
+    );
+    assert_eq!(
+        commission_db_facts(&fx, &mixed_cs_no).await,
+        ("confirmed".to_owned(), 0, 4000)
+    );
+    assert_eq!(count_payments(&fx, &mixed_cs_no).await, 0);
+    assert_eq!(count_settlement_ledger(&fx, &mixed_cs_no).await, 0);
+    let (status, body) = call(
+        &fx.router,
+        Method::POST,
+        &format!("/api/v1/admin/commission/settlements/{mixed_cs_no}/void"),
+        &allowed_token,
+        Some(&format!("scope-w-allow-void-mix-cs-{tag}")),
+        None,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::NOT_FOUND,
+        "混合单受限 void 必须 404：{body}"
+    );
+
+    // 混合仓配送费单：confirm/void/pay 一律 404，不改状态/已付/付款/台账。
+    let (status, body) = call(
+        &fx.router,
+        Method::POST,
+        &format!("/api/v1/admin/delivery-fee/settlements/{mixed_dfs_no}/confirm"),
+        &allowed_token,
+        Some(&format!("scope-w-allow-confirm-mix-dfs-{tag}")),
+        None,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::NOT_FOUND,
+        "混合配送费单 confirm 必须 404：{body}"
+    );
+    let (status, body) = call(
+        &fx.router,
+        Method::POST,
+        &format!("/api/v1/admin/delivery-fee/settlements/{mixed_dfs_no}/void"),
+        &allowed_token,
+        Some(&format!("scope-w-allow-void-mix-dfs-{tag}")),
+        None,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::NOT_FOUND,
+        "混合配送费单 void 必须 404：{body}"
+    );
+    assert_eq!(
+        delivery_fee_db_facts(&fx, &mixed_dfs_no).await,
+        ("draft".to_owned(), 0, 6000)
+    );
+    let (status, _) = confirm_settlement(
+        &fx,
+        "delivery-fee",
+        &mixed_dfs_no,
+        "scope-w-full-confirm-mix-dfs",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, body) = call(
+        &fx.router,
+        Method::POST,
+        &format!("/api/v1/admin/delivery-fee/settlements/{mixed_dfs_no}/pay"),
+        &allowed_token,
+        Some(&format!("scope-w-allow-pay-mix-dfs-{tag}")),
+        Some(json!({"amount_cent": 1000, "method": "bank", "account": "6222***0001"})),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::NOT_FOUND,
+        "混合配送费单 pay 必须 404：{body}"
+    );
+    assert_eq!(
+        delivery_fee_db_facts(&fx, &mixed_dfs_no).await,
+        ("confirmed".to_owned(), 0, 6000)
+    );
+    assert_eq!(count_payments(&fx, &mixed_dfs_no).await, 0);
+    assert_eq!(count_settlement_ledger(&fx, &mixed_dfs_no).await, 0);
+
+    // 全部明细都在允许范围的受限单：confirm/pay/void 允许，写后响应仍走 scoped（paid/closing/payments null）。
+    let (status, confirmed) = call(
+        &fx.router,
+        Method::POST,
+        &format!("/api/v1/admin/commission/settlements/{created_cs_no}/confirm"),
+        &allowed_token,
+        Some(&format!("scope-w-allow-confirm-clean-{tag}")),
+        None,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "全量在范围内 confirm 失败：{confirmed}"
+    );
+    assert_eq!(confirmed["status"], "confirmed");
+    assert_eq!(confirmed["items"].as_array().map(Vec::len), Some(1));
+    assert_eq!(confirmed["accrual_cent"], 2000);
+    assert!(confirmed["paid_cent"].is_null());
+    assert!(confirmed["closing_unpaid_cent"].is_null());
+    assert!(confirmed["payments"].is_null());
+    let (status, paid) = call(
+        &fx.router,
+        Method::POST,
+        &format!("/api/v1/admin/commission/settlements/{created_cs_no}/pay"),
+        &allowed_token,
+        Some(&format!("scope-w-allow-pay-clean-{tag}")),
+        Some(json!({"amount_cent": 1000, "method": "bank", "account": "6222***0001"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "全量在范围内 pay 失败：{paid}");
+    assert!(paid["paid_cent"].is_null());
+    assert!(paid["closing_unpaid_cent"].is_null());
+    assert!(paid["payments"].is_null());
+    assert_eq!(paid["payment"]["amount_cent"], 1000);
+    assert_eq!(
+        commission_db_facts(&fx, &created_cs_no).await,
+        ("confirmed".to_owned(), 1000, 1000)
+    );
+    let (status, voided) = call(
+        &fx.router,
+        Method::POST,
+        &format!("/api/v1/admin/delivery-fee/settlements/{created_dfs_no}/void"),
+        &allowed_token,
+        Some(&format!("scope-w-allow-void-clean-dfs-{tag}")),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "全量在范围内 void 失败：{voided}");
+    assert_eq!(voided["status"], "voided");
+}
+
+/// 等待其他连接在指定 SQL 上进入锁等待（用于确定性构造写前预检与写后回读之间的并发窗口）。
+async fn wait_for_lock_wait(pool: &PgPool, needle: &str) {
+    let pattern = format!("%{needle}%");
+    for _ in 0..100 {
+        let waiting: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM pg_stat_activity
+              WHERE datname = current_database()
+                AND wait_event_type = 'Lock'
+                AND query ILIKE $1",
+        )
+        .bind(&pattern)
+        .fetch_one(pool)
+        .await
+        .expect("读 pg_stat_activity");
+        if waiting > 0 {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("等待写路径锁阻塞超时：{needle}");
+}
+
+/// B-NEW-1 TOCTOU：写后 scoped 回读的 `items.len() == item_count` 复核不通过时，
+/// confirm/pay 整事务回滚（状态/已付/付款/台账不变，外部并发归属变更保留）。
+#[tokio::test]
+async fn post_write_scope_recheck_rolls_back_on_concurrent_owner_change() {
+    let tag = format!("m406tc{}", run_suffix());
+    let Some(fx) = fixture_required(&tag).await else {
+        return;
+    };
+    seed_signed_order_in(
+        &fx,
+        "tc",
+        Some("2026-12-15 10:00:00+08"),
+        fx.customer_id,
+        fx.salesperson_id,
+        fx.warehouse_id,
+    )
+    .await;
+    let (status, created) = create_settlement(
+        &fx,
+        "delivery-fee",
+        "toctou-dfs",
+        fx.courier_id,
+        "2026-12-01",
+        "2026-12-31",
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::CREATED,
+        "种 TOCTOU 配送费结算单失败：{created}"
+    );
+    let dfs_no = created["settlement_no"].as_str().expect("单号").to_owned();
+
+    // 仅归属维度受限（全仓库、业务员范围 self，身份即客户当前业务员）。
+    let owner_token = add_scoped_staff_full(
+        &fx,
+        "toctou",
+        true,
+        &[],
+        "self",
+        "all",
+        None,
+        vec!["delivery_fee.settle".to_owned()],
+        Some(fx.salesperson_id),
+    )
+    .await;
+    let other_salesperson = seed_extra_identity(&fx, "toctou", "staff").await;
+    let owner_user_id: i64 = sqlx::query_scalar("SELECT user_id FROM identities WHERE id = $1")
+        .bind(fx.salesperson_id)
+        .fetch_one(&fx.pool)
+        .await
+        .expect("读业务员用户");
+    let owner_of_customer = || async {
+        let owner: Option<i64> =
+            sqlx::query_scalar("SELECT salesperson_id FROM customers WHERE id = $1")
+                .bind(fx.customer_id)
+                .fetch_one(&fx.pool)
+                .await
+                .expect("读客户归属");
+        owner
+    };
+    let reassign_customer = |owner: i64| {
+        let pool = fx.pool.clone();
+        let customer_id = fx.customer_id;
+        async move {
+            sqlx::query("UPDATE customers SET salesperson_id = $1 WHERE id = $2")
+                .bind(owner)
+                .bind(customer_id)
+                .execute(&pool)
+                .await
+                .expect("改客户归属");
+        }
+    };
+
+    // confirm：锁确认人 users 行，使 confirm 在预检后、写 confirmed_by 的 FK 检查处阻塞；
+    // 阻塞期间并发改客户归属并提交，解除锁后写后 scoped 回读数量不等 → 404 回滚。
+    let mut lock_tx = fx.pool.begin().await.expect("开启 confirm 阻塞事务");
+    sqlx::query("SELECT id FROM users WHERE id = $1 FOR UPDATE")
+        .bind(owner_user_id)
+        .fetch_one(&mut *lock_tx)
+        .await
+        .expect("锁确认人");
+    let router = fx.router.clone();
+    let token = owner_token.clone();
+    let confirm_path = format!("/api/v1/admin/delivery-fee/settlements/{dfs_no}/confirm");
+    let confirm_key = format!("toctou-confirm-{tag}");
+    let confirm_task = tokio::spawn(async move {
+        call(
+            &router,
+            Method::POST,
+            &confirm_path,
+            &token,
+            Some(&confirm_key),
+            None,
+        )
+        .await
+    });
+    wait_for_lock_wait(&fx.pool, "UPDATE delivery_fee_settlements").await;
+    sqlx::query("UPDATE customers SET salesperson_id = $1 WHERE id = $2")
+        .bind(other_salesperson)
+        .bind(fx.customer_id)
+        .execute(&mut *lock_tx)
+        .await
+        .expect("并发改客户归属");
+    lock_tx.commit().await.expect("提交并发客户归属变更");
+    let (status, body) = confirm_task.await.expect("confirm 任务");
+    assert_eq!(
+        status,
+        StatusCode::NOT_FOUND,
+        "写后复核不等 confirm 必须 404：{body}"
+    );
+    assert_eq!(
+        delivery_fee_db_facts(&fx, &dfs_no).await,
+        ("draft".to_owned(), 0, 3000),
+        "写后复核失败不得提交确认状态"
+    );
+    assert_eq!(count_payments(&fx, &dfs_no).await, 0);
+    assert_eq!(count_settlement_ledger(&fx, &dfs_no).await, 0);
+    assert_eq!(
+        owner_of_customer().await,
+        Some(other_salesperson),
+        "外部并发归属变更应保留"
+    );
+
+    // 恢复归属并由全范围确认，进入 pay 的 TOCTOU 注入。
+    reassign_customer(fx.salesperson_id).await;
+    let (status, _) = confirm_settlement(&fx, "delivery-fee", &dfs_no, "toctou-full-confirm").await;
+    assert_eq!(status, StatusCode::OK);
+
+    // pay：锁今日 JF 取号行，使 pay 在预检后、取号处阻塞；阻塞期间并发改归属并提交，
+    // 解除锁后写后 scoped 回读数量不等 → 404 回滚付款/台账/状态。
+    sqlx::query(
+        "INSERT INTO document_sequence (prefix, business_date, last_serial)
+         VALUES ('JF', (now() AT TIME ZONE 'Asia/Shanghai')::date, 0)
+         ON CONFLICT DO NOTHING",
+    )
+    .execute(&fx.pool)
+    .await
+    .expect("确保 JF 取号行");
+    let mut lock_tx = fx.pool.begin().await.expect("开启 pay 阻塞事务");
+    sqlx::query(
+        "SELECT last_serial FROM document_sequence
+          WHERE prefix = 'JF'
+            AND business_date = (now() AT TIME ZONE 'Asia/Shanghai')::date
+          FOR UPDATE",
+    )
+    .fetch_one(&mut *lock_tx)
+    .await
+    .expect("锁 JF 取号行");
+    let router = fx.router.clone();
+    let token = owner_token.clone();
+    let pay_path = format!("/api/v1/admin/delivery-fee/settlements/{dfs_no}/pay");
+    let pay_key = format!("toctou-pay-{tag}");
+    let pay_task = tokio::spawn(async move {
+        call(
+            &router,
+            Method::POST,
+            &pay_path,
+            &token,
+            Some(&pay_key),
+            Some(json!({"amount_cent": 1000, "method": "bank", "account": "6222***0001"})),
+        )
+        .await
+    });
+    wait_for_lock_wait(&fx.pool, "next_document_no").await;
+    sqlx::query("UPDATE customers SET salesperson_id = $1 WHERE id = $2")
+        .bind(other_salesperson)
+        .bind(fx.customer_id)
+        .execute(&mut *lock_tx)
+        .await
+        .expect("并发改客户归属");
+    lock_tx.commit().await.expect("提交并发客户归属变更");
+    let (status, body) = pay_task.await.expect("pay 任务");
+    assert_eq!(
+        status,
+        StatusCode::NOT_FOUND,
+        "写后复核不等 pay 必须 404：{body}"
+    );
+    assert_eq!(
+        delivery_fee_db_facts(&fx, &dfs_no).await,
+        ("confirmed".to_owned(), 0, 3000),
+        "写后复核失败不得提交付款/状态"
+    );
+    assert_eq!(count_payments(&fx, &dfs_no).await, 0);
+    assert_eq!(count_settlement_ledger(&fx, &dfs_no).await, 0);
+    assert_eq!(
+        owner_of_customer().await,
+        Some(other_salesperson),
+        "外部并发归属变更应保留"
+    );
+}
+
+/// B3：配送费归属维度（客户当前归属 `customers.salesperson_id`）统一谓词：
+/// 明细过滤、列表 EXISTS、详情判定与合计重算三处同源；归属维度无交集详情 404。
+#[tokio::test]
+async fn delivery_fee_owner_dimension_unified_predicate_and_detail_404() {
+    let tag = format!("m406b3{}", run_suffix());
+    let Some(fx) = fixture_required(&tag).await else {
+        return;
+    };
+    let sales2 = seed_extra_identity(&fx, "sales2", "staff").await;
+    let customer2 = seed_extra_customer(&fx, "c2", sales2).await;
+    let sales_cross = seed_extra_identity(&fx, "salescross", "staff").await;
+    let customer_cross = seed_extra_customer(&fx, "ccross", sales_cross).await;
+    let wh_b = seed_extra_warehouse(&fx, "b").await;
+
+    // 十二月：同仓混合归属（客户 1 归属 sales1，客户 2 归属 sales2）。
+    let order1 = seed_signed_order_in(
+        &fx,
+        "ownDec1",
+        Some("2026-12-15 10:00:00+08"),
+        fx.customer_id,
+        fx.salesperson_id,
+        fx.warehouse_id,
+    )
+    .await;
+    let _order2 = seed_signed_order_in(
+        &fx,
+        "ownDec2",
+        Some("2026-12-15 10:00:00+08"),
+        customer2,
+        sales2,
+        fx.warehouse_id,
+    )
+    .await;
+    // 一月：仅 sales2 归属。
+    let _order3 = seed_signed_order_in(
+        &fx,
+        "ownJan2",
+        Some("2027-01-15 10:00:00+08"),
+        customer2,
+        sales2,
+        fx.warehouse_id,
+    )
+    .await;
+    // 二月：跨维度错配（A 仓+sales2；B 仓+sales_cross），无单行同时命中 A 仓+sales_cross。
+    let _order_x = seed_signed_order_in(
+        &fx,
+        "ownFebX",
+        Some("2027-02-15 10:00:00+08"),
+        customer2,
+        sales2,
+        fx.warehouse_id,
+    )
+    .await;
+    let _order_y = seed_signed_order_in(
+        &fx,
+        "ownFebY",
+        Some("2027-02-15 10:00:00+08"),
+        customer_cross,
+        sales_cross,
+        wh_b,
+    )
+    .await;
+
+    let (status, dec) = create_settlement(
+        &fx,
+        "delivery-fee",
+        "scope-b3-dec",
+        fx.courier_id,
+        "2026-12-01",
+        "2026-12-31",
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "生成十二月配送费单失败：{dec}");
+    let dec_no = dec["settlement_no"].as_str().expect("单号").to_owned();
+    let (status, jan) = create_settlement(
+        &fx,
+        "delivery-fee",
+        "scope-b3-jan",
+        fx.courier_id,
+        "2027-01-01",
+        "2027-01-31",
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "生成一月配送费单失败：{jan}");
+    let jan_no = jan["settlement_no"].as_str().expect("单号").to_owned();
+    let (status, feb) = create_settlement(
+        &fx,
+        "delivery-fee",
+        "scope-b3-feb",
+        fx.courier_id,
+        "2027-02-01",
+        "2027-02-28",
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "生成二月配送费单失败：{feb}");
+    let feb_no = feb["settlement_no"].as_str().expect("单号").to_owned();
+
+    let permissions = vec![
+        "delivery_fee.settle".to_owned(),
+        "export.execute".to_owned(),
+    ];
+    let owner_token = add_scoped_staff_full(
+        &fx,
+        "owner",
+        true,
+        &[],
+        "self",
+        "all",
+        None,
+        permissions.clone(),
+        Some(fx.salesperson_id),
+    )
+    .await;
+    let cross_token = add_scoped_staff_full(
+        &fx,
+        "crossdim",
+        false,
+        &[fx.warehouse_id],
+        "self",
+        "all",
+        None,
+        permissions,
+        Some(sales_cross),
+    )
+    .await;
+
+    // 全范围对照：十二月含两行 6000，一月含 sales2 一行 3000。
+    let (status, full_dec) = call(
+        &fx.router,
+        Method::GET,
+        &format!("/api/v1/admin/delivery-fee/settlements/{dec_no}"),
+        &fx.settle_finance,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(full_dec["items"].as_array().map(Vec::len), Some(2));
+    assert_eq!(full_dec["accrual_cent"], 6000);
+    assert_eq!(full_dec["paid_cent"], 0);
+    assert_eq!(full_dec["closing_unpaid_cent"], 6000);
+    assert_eq!(full_dec["payments"], json!([]));
+    let (status, full_jan) = call(
+        &fx.router,
+        Method::GET,
+        &format!("/api/v1/admin/delivery-fee/settlements/{jan_no}"),
+        &fx.settle_finance,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(full_jan["accrual_cent"], 3000);
+    assert_eq!(full_jan["closing_unpaid_cent"], 3000);
+
+    // 归属受限详情：只保留 sales1 归属行；一月仅 sales2 归属 → 404。
+    let (status, detail) = call(
+        &fx.router,
+        Method::GET,
+        &format!("/api/v1/admin/delivery-fee/settlements/{dec_no}"),
+        &owner_token,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "归属受限详情失败：{detail}");
+    assert_eq!(detail["items"].as_array().map(Vec::len), Some(1));
+    assert_eq!(detail["items"][0]["task_id"], order1.task_id);
+    assert_eq!(detail["accrual_cent"], 3000);
+    assert_eq!(detail["reversal_cent"], 0);
+    assert_eq!(detail["adjustment_cent"], 0);
+    assert!(detail["paid_cent"].is_null());
+    assert!(detail["closing_unpaid_cent"].is_null());
+    assert!(detail["payments"].is_null());
+    let (status, body) = call(
+        &fx.router,
+        Method::GET,
+        &format!("/api/v1/admin/delivery-fee/settlements/{jan_no}"),
+        &owner_token,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::NOT_FOUND,
+        "归属无交集详情必须 404：{body}"
+    );
+
+    // N-2：可结算配送费明细同样按客户当前归属裁剪（与详情/列表/合计同谓词）。
+    let items_uri = format!(
+        "/api/v1/admin/delivery-fee/items?subject_id={}&period_start=2026-12-01&period_end=2026-12-31",
+        fx.courier_id
+    );
+    let (status, owner_items) = call(
+        &fx.router,
+        Method::GET,
+        &items_uri,
+        &owner_token,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "归属受限明细失败：{owner_items}");
+    assert_eq!(owner_items["page"]["total"], 1);
+    assert_eq!(owner_items["items"].as_array().map(Vec::len), Some(1));
+    assert_eq!(owner_items["items"][0]["task_id"], order1.task_id);
+    let (status, full_items) = call(
+        &fx.router,
+        Method::GET,
+        &items_uri,
+        &fx.settle_finance,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(full_items["page"]["total"], 2);
+
+    // 归属受限列表：只返回十二月（一月排除），items/合计与详情一致。
+    let (status, list) = call(
+        &fx.router,
+        Method::GET,
+        &format!(
+            "/api/v1/admin/delivery-fee/settlements?subject_id={}&page_size=10",
+            fx.courier_id
+        ),
+        &owner_token,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "归属受限列表失败：{list}");
+    assert_eq!(list["page"]["total"], 1);
+    let rows = list["items"].as_array().expect("items");
+    assert_eq!(rows[0]["settlement_no"], dec_no.as_str());
+    assert_eq!(rows[0]["items"].as_array().map(Vec::len), Some(1));
+    assert_eq!(rows[0]["accrual_cent"], 3000);
+    assert!(rows[0]["paid_cent"].is_null());
+    assert!(rows[0]["closing_unpaid_cent"].is_null());
+    assert!(rows[0]["payments"].is_null());
+
+    // 归属受限导出：与列表/详情一致（一月不出现）。
+    let (status, csv) = get_text(
+        &fx.router,
+        &format!(
+            "/api/v1/admin/delivery-fee/settlements/export?subject_id={}&page_size=10",
+            fx.courier_id
+        ),
+        &owner_token,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "归属受限导出失败：{csv}");
+    let lines: Vec<&str> = csv.lines().collect();
+    assert_eq!(lines.len(), 2, "仅十二月一行：{csv}");
+    assert!(lines[1].starts_with(&format!("{dec_no},")));
+    let cols: Vec<&str> = lines[1].split(',').collect();
+    assert_eq!(cols[5..10].join(","), "3000,0,0,,");
+    assert!(!csv.contains(&jan_no));
+
+    // 跨维度错配（A 仓+sales_cross）：二月无单行同时命中 → 详情 404、列表/导出均排除；
+    // 列表 EXISTS 与明细过滤同谓词（若拆成两个独立 EXISTS 会误选中二月单）。
+    let (status, body) = call(
+        &fx.router,
+        Method::GET,
+        &format!("/api/v1/admin/delivery-fee/settlements/{feb_no}"),
+        &cross_token,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::NOT_FOUND,
+        "跨维度错配详情必须 404：{body}"
+    );
+    let (status, cross_list) = call(
+        &fx.router,
+        Method::GET,
+        &format!(
+            "/api/v1/admin/delivery-fee/settlements?subject_id={}&page_size=10",
+            fx.courier_id
+        ),
+        &cross_token,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "跨维度列表失败：{cross_list}");
+    assert_eq!(
+        cross_list["page"]["total"], 0,
+        "跨维度错配单不得入选：{cross_list}"
+    );
+    let (status, cross_items) = call(
+        &fx.router,
+        Method::GET,
+        &format!(
+            "/api/v1/admin/delivery-fee/items?subject_id={}&period_start=2027-02-01&period_end=2027-02-28",
+            fx.courier_id
+        ),
+        &cross_token,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "跨维度明细失败：{cross_items}");
+    assert_eq!(
+        cross_items["page"]["total"], 0,
+        "跨维度错配任务不得出现在明细：{cross_items}"
+    );
+    let (status, cross_csv) = get_text(
+        &fx.router,
+        &format!(
+            "/api/v1/admin/delivery-fee/settlements/export?subject_id={}&page_size=10",
+            fx.courier_id
+        ),
+        &cross_token,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        cross_csv.lines().count(),
+        1,
+        "跨维度导出只能有表头：{cross_csv}"
+    );
+    assert!(
+        !cross_csv.contains(&feb_no),
+        "二月错配单不得导出：{cross_csv}"
+    );
+
+    // B-NEW-1：归属受限 create 与写接口同口径——三月混合归属期间存在范围外候选，整体 404，
+    // 不落单、不占任务、不占期间；随后全范围 create 200 含全部候选。
+    let order_mar1 = seed_signed_order_in(
+        &fx,
+        "ownMar1",
+        Some("2027-03-15 10:00:00+08"),
+        fx.customer_id,
+        fx.salesperson_id,
+        fx.warehouse_id,
+    )
+    .await;
+    let order_mar2 = seed_signed_order_in(
+        &fx,
+        "ownMar2",
+        Some("2027-03-15 10:00:00+08"),
+        customer2,
+        sales2,
+        fx.warehouse_id,
+    )
+    .await;
+    let (status, body) = call(
+        &fx.router,
+        Method::POST,
+        "/api/v1/admin/delivery-fee/settlements",
+        &owner_token,
+        Some(&format!("scope-b3-create-mar-{tag}")),
+        Some(json!({
+            "subject_id": fx.courier_id,
+            "period_start": "2027-03-01",
+            "period_end": "2027-03-31",
+        })),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::NOT_FOUND,
+        "混合归属期间受限 create 必须 404：{body}"
+    );
+    let mar_settlements: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM delivery_fee_settlements
+          WHERE courier_id = $1 AND period_start = '2027-03-01' AND period_end = '2027-03-31'",
+    )
+    .bind(fx.courier_id)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("读三月配送费结算单");
+    assert_eq!(mar_settlements, 0, "混合归属受限 create 不得落结算单");
+    for task_id in [order_mar1.task_id, order_mar2.task_id] {
+        let items: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM delivery_fee_settlement_items WHERE task_id = $1",
+        )
+        .bind(task_id)
+        .fetch_one(&fx.pool)
+        .await
+        .expect("读归属任务结算明细");
+        assert_eq!(items, 0, "混合归属受限 create 不得占用任务");
+    }
+    let (status, full_mar) = create_settlement(
+        &fx,
+        "delivery-fee",
+        "scope-b3-full-mar",
+        fx.courier_id,
+        "2027-03-01",
+        "2027-03-31",
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::CREATED,
+        "受限拒绝后全范围配送费 create 应成功（期间未被占）：{full_mar}"
+    );
+    assert_eq!(full_mar["items"].as_array().map(Vec::len), Some(2));
+    assert_eq!(full_mar["accrual_cent"], 6000);
+    assert_eq!(full_mar["paid_cent"], 0);
+    assert_eq!(full_mar["closing_unpaid_cent"], 6000);
+    assert_eq!(full_mar["payments"].as_array().map(Vec::len), Some(0));
+
+    // 全部候选都在本人归属（四月仅 sales1 任务）：归属受限 create 正常落单，写后响应 scoped。
+    let order_apr = seed_signed_order_in(
+        &fx,
+        "ownApr1",
+        Some("2027-04-15 10:00:00+08"),
+        fx.customer_id,
+        fx.salesperson_id,
+        fx.warehouse_id,
+    )
+    .await;
+    let (status, created) = call(
+        &fx.router,
+        Method::POST,
+        "/api/v1/admin/delivery-fee/settlements",
+        &owner_token,
+        Some(&format!("scope-b3-create-apr-{tag}")),
+        Some(json!({
+            "subject_id": fx.courier_id,
+            "period_start": "2027-04-01",
+            "period_end": "2027-04-30",
+        })),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::CREATED,
+        "全量在本人归属时受限 create 失败：{created}"
+    );
+    assert_eq!(created["items"].as_array().map(Vec::len), Some(1));
+    assert_eq!(created["items"][0]["task_id"], order_apr.task_id);
+    assert_eq!(created["accrual_cent"], 3000);
+    assert!(created["paid_cent"].is_null());
+    assert!(created["closing_unpaid_cent"].is_null());
+    assert!(created["payments"].is_null());
+}
+
+/// N-3：冲减符号与 manual_adjustment 归集；paid_cent>0 时负 closing 的全量/裁剪视图对照。
+#[tokio::test]
+async fn settlement_recompute_signs_manual_adjustment_and_paid_negative_closing() {
+    let tag = format!("m406n3{}", run_suffix());
+    let Some(fx) = fixture_required(&tag).await else {
+        return;
+    };
+    let other_wh = seed_extra_warehouse(&fx, "n3").await;
+    let order_a = seed_signed_order_in(
+        &fx,
+        "n3A",
+        Some("2026-12-15 10:00:00+08"),
+        fx.customer_id,
+        fx.salesperson_id,
+        fx.warehouse_id,
+    )
+    .await;
+    let order_b = seed_signed_order_in(
+        &fx,
+        "n3B",
+        Some("2026-12-15 10:00:00+08"),
+        fx.customer_id,
+        fx.salesperson_id,
+        other_wh,
+    )
+    .await;
+
+    // 提成：先结清（paid_cent=4000），再直接补 refund_reversal(-400) 与 manual_adjustment(-150)，
+    // 形成 paid_cent>0 且 closing=-550 的结算单。
+    let (status, cs) = create_settlement(
+        &fx,
+        "commission",
+        "n3-cs",
+        fx.salesperson_id,
+        "2026-12-01",
+        "2026-12-31",
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "生成提成单失败：{cs}");
+    let cs_no = cs["settlement_no"].as_str().expect("单号").to_owned();
+    let (status, _) = confirm_settlement(&fx, "commission", &cs_no, "n3-cs-confirm").await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = pay_settlement(&fx, "commission", &cs_no, "n3-cs-pay", None).await;
+    assert_eq!(status, StatusCode::OK);
+    sqlx::query(
+        "INSERT INTO commission_settlement_items
+           (settlement_id, order_item_id, kind, amount_cent, source_type, note)
+         SELECT id, $2, 'refund_reversal', -400, 'after_sale', 'n3 冲减'
+           FROM commission_settlements WHERE settlement_no = $1",
+    )
+    .bind(&cs_no)
+    .bind(order_a.order_item_id)
+    .execute(&fx.pool)
+    .await
+    .expect("种 refund_reversal");
+    sqlx::query(
+        "INSERT INTO commission_settlement_items
+           (settlement_id, order_item_id, kind, amount_cent, source_type, note)
+         SELECT id, $2, 'manual_adjustment', -150, 'manual', 'n3 调整'
+           FROM commission_settlements WHERE settlement_no = $1",
+    )
+    .bind(&cs_no)
+    .bind(order_a.order_item_id)
+    .execute(&fx.pool)
+    .await
+    .expect("种 manual_adjustment");
+    sqlx::query(
+        "UPDATE commission_settlements
+            SET reversal_cent = 400, adjustment_cent = -150, closing_unpaid_cent = -550
+          WHERE settlement_no = $1",
+    )
+    .bind(&cs_no)
+    .execute(&fx.pool)
+    .await
+    .expect("更新提成单合计");
+
+    let (status, full) = call(
+        &fx.router,
+        Method::GET,
+        &format!("/api/v1/admin/commission/settlements/{cs_no}"),
+        &fx.settle_finance,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "全量提成详情失败：{full}");
+    assert_eq!(full["status"], "paid");
+    assert_eq!(full["accrual_cent"], 4000);
+    assert_eq!(full["reversal_cent"], 400);
+    assert_eq!(full["adjustment_cent"], -150);
+    assert_eq!(full["paid_cent"], 4000);
+    assert_eq!(
+        full["closing_unpaid_cent"], -550,
+        "paid>0 且负 closing：{full}"
+    );
+    assert_eq!(full["payments"].as_array().map(Vec::len), Some(1));
+
+    let permissions = vec![
+        "commission.settle".to_owned(),
+        "delivery_fee.settle".to_owned(),
+        "export.execute".to_owned(),
+    ];
+    let allowed_token = add_scoped_staff(
+        &fx,
+        "n3allow",
+        false,
+        &[fx.warehouse_id],
+        "all",
+        None,
+        permissions,
+        None,
+    )
+    .await;
+    let (status, clipped) = call(
+        &fx.router,
+        Method::GET,
+        &format!("/api/v1/admin/commission/settlements/{cs_no}"),
+        &allowed_token,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "裁剪提成详情失败：{clipped}");
+    assert_eq!(clipped["status"], "paid");
+    assert_eq!(clipped["items"].as_array().map(Vec::len), Some(3));
+    assert_eq!(clipped["accrual_cent"], 2000);
+    assert_eq!(
+        clipped["reversal_cent"], 400,
+        "refund_reversal 符号归集：{clipped}"
+    );
+    assert_eq!(
+        clipped["adjustment_cent"], -150,
+        "manual_adjustment 负向归集：{clipped}"
+    );
+    assert!(clipped["paid_cent"].is_null());
+    assert!(clipped["closing_unpaid_cent"].is_null());
+    assert!(clipped["payments"].is_null());
+
+    // 配送费：shortage_reversal(-500) 归入 reversal，manual_adjustment(-100/+200) 归入 adjustment。
+    let (status, dfs) = create_settlement(
+        &fx,
+        "delivery-fee",
+        "n3-dfs",
+        fx.courier_id,
+        "2026-12-01",
+        "2026-12-31",
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "生成配送费单失败：{dfs}");
+    let dfs_no = dfs["settlement_no"].as_str().expect("单号").to_owned();
+    sqlx::query(
+        "INSERT INTO delivery_fee_settlement_items
+           (settlement_id, task_id, kind, amount_cent, qty_received_base, note)
+         SELECT id, $2, 'shortage_reversal', -500, 0, 'n3 少货冲减'
+           FROM delivery_fee_settlements WHERE settlement_no = $1",
+    )
+    .bind(&dfs_no)
+    .bind(order_a.task_id)
+    .execute(&fx.pool)
+    .await
+    .expect("种 shortage_reversal");
+    sqlx::query(
+        "INSERT INTO delivery_fee_settlement_items
+           (settlement_id, task_id, kind, amount_cent, qty_received_base, note)
+         SELECT id, $2, 'manual_adjustment', -100, 0, 'n3 调整A'
+           FROM delivery_fee_settlements WHERE settlement_no = $1",
+    )
+    .bind(&dfs_no)
+    .bind(order_a.task_id)
+    .execute(&fx.pool)
+    .await
+    .expect("种 manual_adjustment A");
+    sqlx::query(
+        "INSERT INTO delivery_fee_settlement_items
+           (settlement_id, task_id, kind, amount_cent, qty_received_base, note)
+         SELECT id, $2, 'manual_adjustment', 200, 0, 'n3 调整B'
+           FROM delivery_fee_settlements WHERE settlement_no = $1",
+    )
+    .bind(&dfs_no)
+    .bind(order_b.task_id)
+    .execute(&fx.pool)
+    .await
+    .expect("种 manual_adjustment B");
+    sqlx::query(
+        "UPDATE delivery_fee_settlements
+            SET reversal_cent = 500, adjustment_cent = 100, closing_unpaid_cent = 5600
+          WHERE settlement_no = $1",
+    )
+    .bind(&dfs_no)
+    .execute(&fx.pool)
+    .await
+    .expect("更新配送费单合计");
+
+    let (status, full) = call(
+        &fx.router,
+        Method::GET,
+        &format!("/api/v1/admin/delivery-fee/settlements/{dfs_no}"),
+        &fx.settle_finance,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "全量配送费详情失败：{full}");
+    assert_eq!(full["items"].as_array().map(Vec::len), Some(5));
+    assert_eq!(full["accrual_cent"], 6000);
+    assert_eq!(full["reversal_cent"], 500);
+    assert_eq!(full["adjustment_cent"], 100);
+    assert_eq!(full["closing_unpaid_cent"], 5600);
+
+    let (status, clipped) = call(
+        &fx.router,
+        Method::GET,
+        &format!("/api/v1/admin/delivery-fee/settlements/{dfs_no}"),
+        &allowed_token,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "裁剪配送费详情失败：{clipped}");
+    assert_eq!(clipped["items"].as_array().map(Vec::len), Some(3));
+    assert_eq!(clipped["accrual_cent"], 3000);
+    assert_eq!(
+        clipped["reversal_cent"], 500,
+        "shortage_reversal 符号归集：{clipped}"
+    );
+    assert_eq!(
+        clipped["adjustment_cent"], -100,
+        "manual_adjustment 按裁剪后明细归集：{clipped}"
+    );
+    assert!(clipped["paid_cent"].is_null());
+    assert!(clipped["closing_unpaid_cent"].is_null());
+    assert!(clipped["payments"].is_null());
 }
 
 /// 草稿作废与重新生成；confirmed / paid 不可作废。

@@ -33,10 +33,14 @@ fn database_url() -> String {
 }
 
 fn run_suffix() -> String {
-    std::time::SystemTime::now()
+    use std::sync::atomic::{AtomicU64, Ordering};
+    // 并发用例可能在同一纳秒窗口启动；追加序号避免 `short`（后 8 位）碰撞导致 cleanup 误删他例数据。
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|duration| duration.as_nanos().to_string())
-        .unwrap_or_else(|_| "0".to_owned())
+        .unwrap_or_else(|_| "0".to_owned());
+    format!("{nanos}{:03}", SEQ.fetch_add(1, Ordering::Relaxed) % 1000)
 }
 
 async fn send(router: &Router, request: Request<Body>) -> (StatusCode, Value) {

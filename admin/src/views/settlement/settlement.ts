@@ -133,6 +133,9 @@ export function settlementRowActionEnabled(
   action: 'confirm_settlement' | 'pay_settlement' | 'void_settlement',
   hasPermission: boolean,
 ): boolean {
+  // 受限/裁剪视图 `closing_unpaid_cent` 为 null（不返回全单应付）：付款动作不可达，
+  // 不得把 null 当 0 或凭未知金额跨仓付款。
+  if (action === 'pay_settlement' && row.closing_unpaid_cent === null) return false
   const status = typeof row.status === 'string' ? row.status : ''
   const fromRow = Array.isArray(row.allowed_actions)
     ? row.allowed_actions.filter((item): item is string => typeof item === 'string')
