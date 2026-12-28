@@ -2459,6 +2459,7 @@ async fn password_attempt_rate_limit_returns_429_and_audits_denied() {
     let secrets_before_rl = snapshot_secrets(&pool).await;
 
     // 固定窗口限频在整分钟边界会翻篇；循环累计到触发 429，避免用例恰跨窗口边界误报。
+    let mut mismatch_attempts = 0i64;
     let mut locked_body: Option<Value> = None;
     for attempt in 0..25 {
         let (status, body) = put_key(
@@ -2479,6 +2480,7 @@ async fn password_attempt_rate_limit_returns_429_and_audits_denied() {
                 attempt >= 10,
                 "未超过失败上限不应 429（仅失败 {attempt} 次）：{body}"
             );
+            mismatch_attempts = attempt as i64;
             locked_body = Some(body);
             break;
         }
@@ -2517,7 +2519,7 @@ async fn password_attempt_rate_limit_returns_429_and_audits_denied() {
     .fetch_one(&pool)
     .await
     .expect("查密码错误拒绝审计");
-    assert_eq!(mismatch_audits, 10);
+    assert_eq!(mismatch_audits, mismatch_attempts);
     let rate_limited_audits: i64 = sqlx::query_scalar(
         "SELECT count(*)::bigint FROM audit_logs
           WHERE actor_user_id = $1 AND action = 'settings.confirm.denied'
