@@ -4536,8 +4536,8 @@ paths:
         销售额 = Σ `orders.payable_cent`；今日/本月按店铺时区（`SHOP_TZ_OFFSET_MINUTES`）自然日/自然月；
         新增客户 = `customers.salesperson_id=本人` 且 `customers.created_at` 落在区间的客户数；
         金额单位分（`*_cent`），无数据返回 0。
-        B4（LEO 已定）：按权限组 `warehouse_ids` 与 `months_limit` 裁剪——订单仅统计允许仓库，
-        新增客户需存在允许仓库订单，且时间窗不早于 `now - months_limit`；
+        B4（LEO 已定）：按权限组 `warehouse_ids` 与 `months_limit` 裁剪——订单销售额/订单数仅统计允许仓库，
+        新增客户按客户归属与时间窗裁剪（客户无仓库维度），且时间窗不早于 `now - months_limit`；
         仓库范围为空（`all_warehouses=false` 且 `warehouse_ids=[]`）fail-closed 返回 403。
       responses:
         '200':

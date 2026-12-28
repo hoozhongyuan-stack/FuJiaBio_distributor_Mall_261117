@@ -383,7 +383,7 @@ impl OrderRepository for PgOrders {
             let tx = downcast_tx(tx)?;
             // 口径：归属人取订单快照 orders.salesperson_id；排除已取消/已关闭订单；
             // 销售额 = Σ orders.payable_cent；新增客户按 customers.salesperson_id + created_at 归入区间；
-            // 仓库范围受限（warehouse_ids=Some）时订单与新增客户均按授权仓库裁剪。
+            // 仓库范围受限（warehouse_ids=Some）时订单口径按授权仓库裁剪（客户无仓库维度，仅按归属/月份裁剪）。
             let row = sqlx::query(
                 r#"
                 SELECT
@@ -421,10 +421,6 @@ impl OrderRepository for PgOrders {
                   FROM customers
                  WHERE salesperson_id = $1
                    AND created_at >= $4 AND created_at < $5
-                   AND ($6::bigint[] IS NULL OR EXISTS (
-                         SELECT 1 FROM orders o2
-                          WHERE o2.customer_id = customers.id
-                            AND o2.warehouse_id = ANY($6)))
                 "#,
             )
             .bind(salesperson_id.get())
@@ -432,7 +428,6 @@ impl OrderRepository for PgOrders {
             .bind(today_to)
             .bind(month_from)
             .bind(month_to)
-            .bind(warehouse_ids.map(|ids| ids.to_vec()))
             .fetch_one(&mut **tx)
             .await
             .map_err(map_sqlx_error)?;

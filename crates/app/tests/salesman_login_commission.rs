@@ -1844,7 +1844,7 @@ async fn b4_salesman_commission_and_performance_trim_by_warehouse_and_fail_close
         "他仓订单不得出现：{body}"
     );
 
-    // 业绩：订单仅统计允许仓库；新增客户需存在允许仓库订单（仅他仓客户不计入）。
+    // 业绩：订单仅统计允许仓库；新增客户按客户归属与时间窗统计（客户无仓库维度）。
     let (status, body) = get(&fx.router, "/api/v1/salesman/performance", &token).await;
     assert_eq!(status, StatusCode::OK, "业绩查询失败：{body}");
     assert_eq!(
@@ -1854,8 +1854,8 @@ async fn b4_salesman_commission_and_performance_trim_by_warehouse_and_fail_close
     assert_eq!(body["today_order_count"], 1);
     assert_eq!(body["month_sales_cent"], 10000);
     assert_eq!(body["month_order_count"], 1);
-    assert_eq!(body["today_new_customer_count"], 1);
-    assert_eq!(body["month_new_customer_count"], 1);
+    assert_eq!(body["today_new_customer_count"], 2);
+    assert_eq!(body["month_new_customer_count"], 2);
 
     // 空仓库范围 fail-closed：两个端点均 403。
     let empty_sales = seed_identity(
