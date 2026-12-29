@@ -1112,6 +1112,73 @@ test('D1 订单列表：staff 入口无栈兜底回工作台，与 picker 兜底
   }
 })
 
+test('D1 订单列表：业务员空态 WXML 三元文案 + goEmptyAction reLaunch 工作台 + 业务员无栈 403/404 描述三态', async (t) => {
+  // 1) 静态 WXML：空态标题/说明/按钮三元 + 403/404 描述三态
+  const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+  const wxml = readFileSync(path.join(ROOT, 'pages/order/list/index.wxml'), 'utf8')
+  assert.ok(wxml.includes("staffEntry ? '名下客户还没有订单'"), '空态标题 staffEntry 三元须含业务员口径「名下客户还没有订单」')
+  assert.ok(wxml.includes("staffEntry ? '客户下单后，进度会显示在这里'"), '空态说明 staffEntry 三元须含业务员口径「客户下单后…」')
+  assert.ok(wxml.includes("staffEntry ? '回到工作台' : '去下单'"), '空态按钮 staffEntry 三元须切「回到工作台」/「去下单」')
+  // 403 描述三态：业务员无栈「请回到工作台或切换账号后重试」
+  assert.ok(wxml.includes("'该账号没有查看订单的权限，请回到工作台或切换账号后重试'"), '403 描述须含业务员无栈「回到工作台」口径')
+  // 404 描述三态：业务员无栈「请回到工作台后重试」
+  assert.ok(wxml.includes("'未找到可查看的订单列表（可能已失效或暂不可用），请回到工作台后重试'"), '404 描述须含业务员无栈「回到工作台」口径')
+  // 客户无栈原文案仍在
+  assert.ok(wxml.includes("'该账号没有查看订单的权限，请回到首页或切换账号后重试'"), '403 客户无栈「回到首页」文案须保留')
+  assert.ok(wxml.includes("'未找到可查看的订单列表（可能已失效或暂不可用），请回到首页后重试'"), '404 客户无栈「回到首页」文案须保留')
+
+  // 2) goEmptyAction：staffEntry 走 reLaunch 工作台，否则 goIndex(switchTab)
+  setupTimers(t)
+  resetWx()
+  const staffEmpty = loadPage('pages/order/list/index.ts', {
+    fetchOrders: async () => ({ items: [], page: { page: 1, page_size: 20, total: 0 } }),
+  })
+  staffEmpty.page.onLoad({ staff: '1' })
+  await flush()
+  tickSkeletonExit(t)
+  assert.equal(staffEmpty.page.data.staffEntry, true, 'staff=1 入口应 staffEntry=true')
+  staffEmpty.page.goEmptyAction()
+  assert.equal(wxState.reLaunch.at(-1).url, '/packages/salesman/pages/home/index', 'goEmptyAction 在 staffEntry 时须 reLaunch 工作台')
+
+  resetWx()
+  const customerEmpty = loadPage('pages/order/list/index.ts', {
+    fetchOrders: async () => ({ items: [], page: { page: 1, page_size: 20, total: 0 } }),
+  })
+  customerEmpty.page.onLoad()
+  await flush()
+  tickSkeletonExit(t)
+  assert.equal(customerEmpty.page.data.staffEntry, false, '客户入口应 staffEntry=false')
+  customerEmpty.page.goEmptyAction()
+  assert.equal(wxState.switchTab.at(-1).url, '/pages/index/index', 'goEmptyAction 在客户入口须 switchTab 去下单')
+
+  // 3) 业务员无栈 403/404：errorKind 落到 forbidden/notFound 分支
+  resetWx()
+  const originalGetCurrentPages = globalThis.getCurrentPages
+  globalThis.getCurrentPages = () => [{}] // 无栈
+  try {
+    const fobiddenPage = loadPage('pages/order/list/index.ts', {
+      fetchOrders: async () => { throw apiError(403, '没有权限') },
+    })
+    fobiddenPage.page.onLoad({ staff: '1' })
+    await flush()
+    tickSkeletonExit(t)
+    assert.equal(fobiddenPage.page.data.errorKind, 'forbidden', '403 应落 errorKind=forbidden')
+    assert.equal(fobiddenPage.page.data.backLabel, '回到工作台', '业务员无栈 403 backLabel 应=回到工作台')
+
+    resetWx()
+    const notFoundPage = loadPage('pages/order/list/index.ts', {
+      fetchOrders: async () => { throw apiError(404, '订单列表不存在') },
+    })
+    notFoundPage.page.onLoad({ staff: '1' })
+    await flush()
+    tickSkeletonExit(t)
+    assert.equal(notFoundPage.page.data.errorKind, 'notFound', '404 应落 errorKind=notFound')
+    assert.equal(notFoundPage.page.data.backLabel, '回到工作台', '业务员无栈 404 backLabel 应=回到工作台')
+  } finally {
+    globalThis.getCurrentPages = originalGetCurrentPages
+  }
+})
+
 test('P-SAL-P2-6 customer-picker：搜索框内 clearKeyword 清空关键词并复位结果/分页（finished 复位）', async (t) => {
   setupTimers(t)
   resetWx()
