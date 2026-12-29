@@ -33,7 +33,14 @@
   <block wx:else>
     <view class="card">
       <view class="card-title">跟进客户</view>
-      <block wx:if="{{selectedCustomerId > 0}}">
+      <!-- 体验补丁：客户卡水合期间显示「客户信息加载中」并禁用选择与提交 -->
+      <block wx:if="{{loading}}">
+        <view class="picker-row picker-row--disabled">
+          <view class="picker-value">客户信息加载中…</view>
+        </view>
+        <view class="muted customer-meta">正在加载客户档案，加载完成前不可选择或提交</view>
+      </block>
+      <block wx:elif="{{selectedCustomerId > 0}}">
         <view class="picker-row" bindtap="goCustomerPicker">
           <view class="picker-value">{{selectedLabel}} ›</view>
         </view>
@@ -71,10 +78,10 @@
         <view class="error-actions" wx:if="{{requestId}}" bindtap="copyRequestId">复制 request_id：{{requestId}}</view>
       </view>
       <view
-        class="btn btn-primary submit-btn {{submitting ? 'btn-disabled' : ''}}"
+        class="btn btn-primary submit-btn {{submitting || loading ? 'btn-disabled' : ''}}"
         bindtap="onSubmit"
       >
-        {{submitting ? '保存中…' : '保存跟进'}}
+        {{submitting ? '保存中…' : loading ? '客户信息加载中…' : '保存跟进'}}
       </view>
     </view>
 

@@ -150,8 +150,9 @@
     <view class="entry entry-link" bindtap="goOrders">
       <image class="entry-icon" src="/packages/salesman/assets/icons/neutral/receipt@3x.png" mode="aspectFit" />
       <view class="col entry-body">
-        <view class="entry-title">我的订单</view>
-        <view class="muted">查看当前身份（或代客客户）的订单</view>
+        <view class="entry-title">客户订单</view>
+        <!-- 副标题随代客态：代客时带客户公司名标记；非代客回退默认文案 -->
+        <view class="muted">{{actingCompany !== '' ? '代客订单 · ' + actingCompany : '查看名下客户的订单'}}</view>
       </view>
       <image class="entry-chevron" src="/packages/salesman/assets/icons/neutral/chevron-right@3x.png" mode="aspectFit" />
     </view>

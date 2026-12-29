@@ -2945,6 +2945,17 @@ paths:
                   status:
                     type: string
                     enum: [pending, approved, rejected, disabled]
+                  attribution_applied:
+                    type: boolean
+                    description: >-
+                      D10（B-SEC-1）：邀请归属是否已生效。`attributed`（新建归属）/ `reassigned`
+                      （驳回重提改派，customers.salesperson_id 已改给新业务员）/ `kept_existing`
+                      （原归属本就是该业务员）均为 true；`no_token` / `invalid_token` /
+                      `inactive_salesperson`（绑定身份非 kind=salesperson 或 status≠active）/
+                      `state_not_eligible`（pending·approved·disabled 不写归属）为 false，
+                      但注册仍完成、不阻断。响应幂等语义：同一注册单超时重试第二次，前一次已把
+                      状态推进到 pending/approved 时，后续提交走 `state_not_eligible` → 本字段为
+                      false，属预期重试结果，库内既有归属已生效，前端不得提示归属未生效或失败。
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -3082,6 +3093,9 @@ paths:
             返回来源业务员（`salesperson_name` 取业务员档案姓名，未建档/为空时 `null`，前端用中性文案）
             与当前归属；本端点只记录来源命中，`ownership_changed` 恒为 false，不改归属。
             归属仅由注册申请邀请归因（仅新建/驳回重提、业务员在职）、后台审核指派或后台交接写入。
+            D10：`attributable` 表示该邀请现在是否可归因到来源业务员——绑定身份 `kind=salesperson`
+            且 `status=active` 时为 true；为 `false` 时附不含敏感信息的原因码
+            `attribution_blocked_reason`（enum: `inactive_salesperson`）。
           content:
             application/json:
               schema:
@@ -3094,8 +3108,15 @@ paths:
                     type: integer
                     format: int64
                     nullable: true
+                  attributable:
+                    type: boolean
+                    description: 邀请是否可归因到来源业务员（绑定身份 kind=salesperson 且 status=active）。
+                  attribution_blocked_reason:
+                    type: [string, 'null']
+                    enum: [inactive_salesperson, null]
+                    description: 不可归因原因码（不含敏感信息）；可归因时为 null。
         '404':
-          description: 邀请不存在/已停用/已过期（`NOT_FOUND`）
+          description: 邀请不存在/邀请行已停用/已过期（`NOT_FOUND`）
           content:
             application/json:
               schema:
@@ -4260,6 +4281,8 @@ paths:
         与客户侧 `POST /invites/{token}/resolve` 同语义：返回来源业务员（`salesperson_name` 取业务员档案姓名，
         未建档/为空时 `null`，前端用中性文案）与当前归属，只记录来源命中，`ownership_changed` 恒为 false，
         不改归属；归属仅由注册申请邀请归因（仅新建/驳回重提、业务员在职）、后台审核指派或后台交接写入。
+        D10：同口径返回 `attributable`（绑定身份 kind=salesperson 且 status=active）与
+        `attribution_blocked_reason`（enum: `inactive_salesperson`，不含敏感信息）。
       parameters:
         - name: token
           in: path
@@ -4277,8 +4300,19 @@ paths:
                   salesperson_name: { type: string, nullable: true }
                   ownership_changed: { type: boolean }
                   current_owner_id: { type: integer, format: int64, nullable: true }
+                  attributable:
+                    type: boolean
+                    description: 邀请是否可归因到来源业务员（绑定身份 kind=salesperson 且 status=active）。
+                  attribution_blocked_reason:
+                    type: [string, 'null']
+                    enum: [inactive_salesperson, null]
+                    description: 不可归因原因码（不含敏感信息）；可归因时为 null。
         '404':
-          $ref: '#/components/responses/NotFound'
+          description: 邀请不存在/邀请行已停用/已过期（`NOT_FOUND`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
 
   /sales/visits:
     post:

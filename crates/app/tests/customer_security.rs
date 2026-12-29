@@ -1738,6 +1738,18 @@ async fn invite_registration_attribution_state_gates_and_audit() {
         "resolve 应返回业务员档案姓名：{resolved}"
     );
     assert_eq!(resolved["ownership_changed"].as_bool(), Some(false));
+    // D10：有效邀请（业务员存在、kind=salesperson 且启用）resolve 返回 attributable=true、原因码 null。
+    assert_eq!(
+        resolved["attributable"].as_bool(),
+        Some(true),
+        "D10 有效邀请 attributable 应为 true：{resolved}"
+    );
+    // B-SEC-1：null 断言锁「字段存在且为 JSON null」（.as_str()==None 在字段缺失时也成立，锁不住契约）。
+    assert_eq!(
+        resolved.get("attribution_blocked_reason"),
+        Some(&Value::Null),
+        "D10 有效邀请原因码应为显式 JSON null：{resolved}"
+    );
 
     // 1) 新建 + 有效 token：落归属 A、命中、归属变更、审计字段正确且不含明文 token。
     let phone_1 = format!("1{}{short}", 7);
@@ -1756,6 +1768,12 @@ async fn invite_registration_attribution_state_gates_and_audit() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "带邀请注册失败：{app_1}");
+    // D10：有效邀请真正写归属时注册响应 attribution_applied=true。
+    assert_eq!(
+        app_1["attribution_applied"].as_bool(),
+        Some(true),
+        "D10 有效邀请注册应 attribution_applied=true：{app_1}"
+    );
     let customer_1 = app_1["customer_id"].as_i64().expect("customer_id");
     let owner_1: Option<i64> =
         sqlx::query_scalar("SELECT salesperson_id FROM customers WHERE id = $1")
@@ -1909,6 +1927,12 @@ async fn invite_registration_attribution_state_gates_and_audit() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "无邀请申请失败：{app_2}");
+    // B-SEC-1：no_token（不带邀请）普通注册响应 attribution_applied=false，不写归属。
+    assert_eq!(
+        app_2["attribution_applied"].as_bool(),
+        Some(false),
+        "B-SEC-1 no_token（不带邀请）应 attribution_applied=false：{app_2}"
+    );
     let customer_2 = app_2["customer_id"].as_i64().expect("customer_id");
     let audit_2_none = latest_application_audit(&pool, customer_2).await;
     assert_eq!(
@@ -2006,6 +2030,13 @@ async fn invite_registration_attribution_state_gates_and_audit() {
         StatusCode::OK,
         "驳回后换邀请重提失败：{reapplied_3}"
     );
+    // B-SEC-1：reassigned 表示归属已改派给新业务员 B，attribution_applied 必须为 true
+    //（库内 customers.salesperson_id 已实际改写，前端不得再提示「归属未生效」）。
+    assert_eq!(
+        reapplied_3["attribution_applied"].as_bool(),
+        Some(true),
+        "B-SEC-1 驳回重提改派(reassigned)应 attribution_applied=true：{reapplied_3}"
+    );
     let owner_3: Option<i64> =
         sqlx::query_scalar("SELECT salesperson_id FROM customers WHERE id = $1")
             .bind(customer_3)
@@ -2045,6 +2076,84 @@ async fn invite_registration_attribution_state_gates_and_audit() {
     assert_eq!(attr_3["result"].as_str(), Some("reassigned"));
     assert!(!audit_3.to_string().contains(&invite_b_token));
 
+    // 5b) 客户已归属 B 时再次驳回并带 B 的邀请重提：kept_existing（原归属即该业务员），
+    // attribution_applied 仍为 true；不新增归属变更（归属未变），仍记来源命中。
+    // 归属变更条数与重提前比较，而非写死绝对值。
+    let changes_before_kept: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM customer_ownership_changes
+          WHERE customer_id = $1 AND reason = '注册申请邀请归因'",
+    )
+    .bind(customer_3)
+    .fetch_one(&pool)
+    .await
+    .expect("查 kept_existing 前归属变更条数");
+    let (status_reject, _) = post(
+        &router,
+        &format!("/api/v1/admin/customers/{customer_3}/review"),
+        Some(&admin),
+        Some(json!({"decision": "reject", "reject_reason": "需复核"})),
+    )
+    .await;
+    assert_eq!(status_reject, StatusCode::OK, "二次驳回失败");
+    let (status, kept_3) = post(
+        &router,
+        "/api/v1/customers/applications",
+        Some(&token_3),
+        Some(json!({
+            "company_name": format!("驳回重提客户-{short}"),
+            "contact_name": "赵六",
+            "phone": phone_3,
+            "invite_token": invite_b_token,
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "kept_existing 重提失败：{kept_3}");
+    assert_eq!(
+        kept_3["attribution_applied"].as_bool(),
+        Some(true),
+        "B-SEC-1 kept_existing（原归属即该业务员）应 attribution_applied=true：{kept_3}"
+    );
+    let owner_kept: Option<i64> =
+        sqlx::query_scalar("SELECT salesperson_id FROM customers WHERE id = $1")
+            .bind(customer_3)
+            .fetch_one(&pool)
+            .await
+            .expect("查 kept_existing 归属");
+    assert_eq!(
+        owner_kept,
+        Some(sales_b_seed.identity_id),
+        "kept_existing 归属应保持 B 不变"
+    );
+    let changes_kept: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM customer_ownership_changes
+          WHERE customer_id = $1 AND reason = '注册申请邀请归因'",
+    )
+    .bind(customer_3)
+    .fetch_one(&pool)
+    .await
+    .expect("查 kept_existing 归属变更条数");
+    assert_eq!(
+        changes_kept, changes_before_kept,
+        "kept_existing 不新增归属变更（归属未变）"
+    );
+    let hits_kept: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM salesperson_invite_hits WHERE invite_id = $1 AND customer_id = $2",
+    )
+    .bind(invite_b_id)
+    .bind(customer_3)
+    .fetch_one(&pool)
+    .await
+    .expect("查 kept_existing 命中");
+    assert_eq!(
+        hits_kept, 2,
+        "kept_existing 仍记来源命中（上一次改派 + 本次保持）"
+    );
+    let audit_kept = latest_application_audit(&pool, customer_3).await;
+    assert_eq!(
+        audit_kept["invite_attribution"]["result"].as_str(),
+        Some("kept_existing")
+    );
+
     // 6) 业务员停用：有效邀请行仍解析到该业务员，但归因忽略、不记命中、不阻断注册。
     let (sales_d_seed, sales_d_login) =
         seed_staff(&pool, "invd", short, &all_perms, "own", "salesperson").await;
@@ -2059,11 +2168,35 @@ async fn invite_registration_attribution_state_gates_and_audit() {
     assert_eq!(status, StatusCode::OK, "创建邀请 D 失败：{invite_d_body}");
     let invite_d_id = invite_d_body["invite_id"].as_i64().expect("invite_id");
     let invite_d_token = invite_d_body["token"].as_str().expect("token").to_owned();
+    // D10：停用业务员后邀请仍 200 可解析，但 attributable=false 并附原因码（不含敏感信息）。
+    // 注意：resolve 端点本身记录一次匿名来源命中（U02 语义）；下方 hits 断言以「注册归因不额外记命中」为准。
     sqlx::query("UPDATE identities SET status = 'disabled' WHERE id = $1")
         .bind(sales_d_seed.identity_id)
         .execute(&pool)
         .await
         .expect("停用业务员 D");
+    let (status, resolved_d) = post(
+        &router,
+        &format!("/api/v1/invites/{invite_d_token}/resolve"),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "D10 停用业务员邀请仍应 200 可解析：{resolved_d}"
+    );
+    assert_eq!(
+        resolved_d["attributable"].as_bool(),
+        Some(false),
+        "D10 停用业务员 attributable 应为 false：{resolved_d}"
+    );
+    assert_eq!(
+        resolved_d["attribution_blocked_reason"].as_str(),
+        Some("inactive_salesperson"),
+        "D10 停用业务员原因码应为 inactive_salesperson：{resolved_d}"
+    );
     let phone_4 = format!("1{}{short}", 0);
     let token_4 = mini_login(&router, &phone_4).await;
     let (status, app_4) = post(
@@ -2079,6 +2212,12 @@ async fn invite_registration_attribution_state_gates_and_audit() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "业务员停用不应阻断注册：{app_4}");
+    // D10：停用业务员时注册仍完成，但 attribution_applied=false、不写归属。
+    assert_eq!(
+        app_4["attribution_applied"].as_bool(),
+        Some(false),
+        "D10 停用业务员注册应 attribution_applied=false：{app_4}"
+    );
     let customer_4 = app_4["customer_id"].as_i64().expect("customer_id");
     let owner_4: Option<i64> =
         sqlx::query_scalar("SELECT salesperson_id FROM customers WHERE id = $1")
@@ -2093,7 +2232,11 @@ async fn invite_registration_attribution_state_gates_and_audit() {
             .fetch_one(&pool)
             .await
             .expect("查停用业务员命中");
-    assert_eq!(hits_4, 0, "业务员停用不得记录邀请命中");
+    // D10：停用业务员时，注册归因本身不得写归属/写命中；唯一命中来自上面那次匿名 resolve（U02 来源记录）。
+    assert_eq!(
+        hits_4, 1,
+        "业务员停用：注册归因不得额外记命中（仅匿名 resolve 的来源命中）"
+    );
     let audit_4 = latest_application_audit(&pool, customer_4).await;
     let attr_4 = &audit_4["invite_attribution"];
     assert_eq!(attr_4["invite_id"].as_i64(), Some(invite_d_id));
@@ -2111,6 +2254,29 @@ async fn invite_registration_attribution_state_gates_and_audit() {
     .fetch_one(&pool)
     .await
     .expect("种非业务员邀请");
+    // B-SEC-1：非业务员（kind=staff）邀请 resolve 仍 200，但 attributable=false 且原因码 inactive_salesperson。
+    let (status, resolved_kind) = post(
+        &router,
+        &format!("/api/v1/invites/{kind_token}/resolve"),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "非业务员邀请仍应 200 可解析：{resolved_kind}"
+    );
+    assert_eq!(
+        resolved_kind["attributable"].as_bool(),
+        Some(false),
+        "B-SEC-1 非业务员邀请 attributable 应为 false：{resolved_kind}"
+    );
+    assert_eq!(
+        resolved_kind["attribution_blocked_reason"].as_str(),
+        Some("inactive_salesperson"),
+        "B-SEC-1 非业务员邀请原因码应为 inactive_salesperson：{resolved_kind}"
+    );
     let phone_5 = format!("1{}{short}", 1);
     let token_5 = mini_login(&router, &phone_5).await;
     let (status, app_5) = post(
@@ -2126,6 +2292,11 @@ async fn invite_registration_attribution_state_gates_and_audit() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "非业务员邀请不应阻断注册：{app_5}");
+    assert_eq!(
+        app_5["attribution_applied"].as_bool(),
+        Some(false),
+        "B-SEC-1 非业务员邀请注册应 attribution_applied=false：{app_5}"
+    );
     let customer_5 = app_5["customer_id"].as_i64().expect("customer_id");
     let owner_5: Option<i64> =
         sqlx::query_scalar("SELECT salesperson_id FROM customers WHERE id = $1")
@@ -2134,6 +2305,17 @@ async fn invite_registration_attribution_state_gates_and_audit() {
             .await
             .expect("查非业务员归属");
     assert_eq!(owner_5, None);
+    let hits_5: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM salesperson_invite_hits WHERE invite_id = $1")
+            .bind(kind_invite_id)
+            .fetch_one(&pool)
+            .await
+            .expect("查非业务员命中");
+    // B-SEC-1：非业务员邀请唯一命中来自上面那次匿名 resolve（U02），注册归因不额外写命中。
+    assert_eq!(
+        hits_5, 1,
+        "非业务员邀请：注册归因不得额外记命中（仅匿名 resolve 来源命中）"
+    );
     let audit_5 = latest_application_audit(&pool, customer_5).await;
     assert_eq!(
         audit_5["invite_attribution"]["result"].as_str(),
@@ -2181,6 +2363,11 @@ async fn invite_registration_attribution_state_gates_and_audit() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "过期邀请不应阻断注册：{app_6}");
+    assert_eq!(
+        app_6["attribution_applied"].as_bool(),
+        Some(false),
+        "B-SEC-1 过期邀请（invalid_token）应 attribution_applied=false：{app_6}"
+    );
     let customer_6 = app_6["customer_id"].as_i64().expect("customer_id");
     let owner_6: Option<i64> =
         sqlx::query_scalar("SELECT salesperson_id FROM customers WHERE id = $1")
@@ -2230,6 +2417,11 @@ async fn invite_registration_attribution_state_gates_and_audit() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "停用邀请不应阻断注册：{app_7}");
+    assert_eq!(
+        app_7["attribution_applied"].as_bool(),
+        Some(false),
+        "B-SEC-1 停用邀请行（invalid_token）应 attribution_applied=false：{app_7}"
+    );
     let customer_7 = app_7["customer_id"].as_i64().expect("customer_id");
     let owner_7: Option<i64> =
         sqlx::query_scalar("SELECT salesperson_id FROM customers WHERE id = $1")
@@ -2278,6 +2470,11 @@ async fn invite_registration_attribution_state_gates_and_audit() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "disabled 重提失败：{app_8_again}");
+    assert_eq!(
+        app_8_again["attribution_applied"].as_bool(),
+        Some(false),
+        "B-SEC-1 disabled 重提（state_not_eligible）应 attribution_applied=false：{app_8_again}"
+    );
     let owner_8: Option<i64> =
         sqlx::query_scalar("SELECT salesperson_id FROM customers WHERE id = $1")
             .bind(customer_8)
@@ -2329,6 +2526,58 @@ async fn invite_registration_attribution_state_gates_and_audit() {
             .is_some_and(|items| items.iter().any(|item| item["field"] == "invite_token")),
         "422 应字段定位 invite_token：{too_long}"
     );
+
+    // 11) D10 不存在邀请：resolve 404（不返回 attributable）；注册带无效 token 仍完成、attribution_applied=false。
+    let missing_token = format!("missing-token-{short}");
+    let (status, missing_body) = post(
+        &router,
+        &format!("/api/v1/invites/{missing_token}/resolve"),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::NOT_FOUND,
+        "D10 不存在邀请 resolve 应 404：{missing_body}"
+    );
+    assert_eq!(
+        missing_body["code"].as_str(),
+        Some("NOT_FOUND"),
+        "D10 不存在邀请应返回 NOT_FOUND 错误码：{missing_body}"
+    );
+    let phone_missing = format!("1{}{short}", 6);
+    let token_missing = mini_login(&router, &phone_missing).await;
+    let (status, app_missing) = post(
+        &router,
+        "/api/v1/customers/applications",
+        Some(&token_missing),
+        Some(json!({
+            "company_name": format!("无效邀请客户-{short}"),
+            "contact_name": "钱十一",
+            "phone": phone_missing,
+            "invite_token": missing_token,
+        })),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "D10 无效邀请不应阻断注册：{app_missing}"
+    );
+    assert_eq!(
+        app_missing["attribution_applied"].as_bool(),
+        Some(false),
+        "D10 无效邀请注册应 attribution_applied=false：{app_missing}"
+    );
+    let customer_missing = app_missing["customer_id"].as_i64().expect("customer_id");
+    let owner_missing: Option<i64> =
+        sqlx::query_scalar("SELECT salesperson_id FROM customers WHERE id = $1")
+            .bind(customer_missing)
+            .fetch_one(&pool)
+            .await
+            .expect("查无效邀请归属");
+    assert_eq!(owner_missing, None, "D10 无效邀请不得落归属");
 
     cleanup(&pool, short).await;
 }

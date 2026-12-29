@@ -1,4 +1,5 @@
 <view class="page-plain list-page {{reduceMotion ? 'reduce-motion' : ''}}">
+  <!-- 页标题统一由导航栏（wx.setNavigationBarTitle）承载，页内不再重复渲染同文案 header，避免双标题。 -->
   <view class="tabs tabs--pill tabs--six">
     <view
       class="tab {{index === activeIndex ? 'tab-active' : ''}}"
@@ -64,20 +65,20 @@
     <view class="empty__action" bindtap="retry">重新加载</view>
   </view>
 
-  <!-- 403：当前账号无订单查看权限 -->
+  <!-- 403：当前账号无订单查看权限（描述随 backLabel 三态切换：客户无栈回首页 / 业务员无栈回工作台 / 有栈返回上一页） -->
   <view class="empty" wx:elif="{{errorKind === 'forbidden'}}">
     <image class="empty__icon" src="/assets/empty/empty-permission@3x.png" mode="aspectFit" />
     <view class="empty__title">当前账号不能查看订单</view>
-    <view class="empty__desc">该账号没有查看订单的权限，可返回或切换账号后重试</view>
+    <view class="empty__desc">{{backLabel === '回到首页' ? '该账号没有查看订单的权限，请回到首页或切换账号后重试' : backLabel === '回到工作台' ? '该账号没有查看订单的权限，请回到工作台或切换账号后重试' : '该账号没有查看订单的权限，可返回或切换账号后重试'}}</view>
     <view class="empty__action" bindtap="goBack">{{backLabel}}</view>
     <view class="empty__link" wx:if="{{requestId}}" bindtap="copyRequestId">复制 request_id：{{requestId}}</view>
   </view>
 
-  <!-- 404：订单列表不存在或暂不可用 -->
+  <!-- 404：订单列表不存在或暂不可用（描述随 backLabel 三态切换：客户无栈回首页 / 业务员无栈回工作台 / 有栈返回上一页） -->
   <view class="empty" wx:elif="{{errorKind === 'notFound'}}">
     <image class="empty__icon" src="/assets/empty/empty-error@3x.png" mode="aspectFit" />
     <view class="empty__title">订单列表不存在或暂不可用</view>
-    <view class="empty__desc">未找到可查看的订单列表（可能已失效或暂不可用），请返回后重试</view>
+    <view class="empty__desc">{{backLabel === '回到首页' ? '未找到可查看的订单列表（可能已失效或暂不可用），请回到首页后重试' : backLabel === '回到工作台' ? '未找到可查看的订单列表（可能已失效或暂不可用），请回到工作台后重试' : '未找到可查看的订单列表（可能已失效或暂不可用），请返回后重试'}}</view>
     <view class="empty__action" bindtap="goBack">{{backLabel}}</view>
     <view class="empty__link" wx:if="{{requestId}}" bindtap="copyRequestId">复制 request_id：{{requestId}}</view>
   </view>
@@ -98,12 +99,12 @@
     <view class="empty__action" bindtap="onClearFilters">清空筛选条件</view>
   </view>
 
-  <!-- E1 正常无数据：各 Tab 共用，按 Tab 微调首句 -->
+  <!-- E1 正常无数据：各 Tab 共用，按 Tab 微调首句；业务员入口(staffEntry)改名下客户口径 -->
   <view class="empty" wx:elif="{{items.length === 0}}">
     <image class="empty__icon" src="/assets/empty/empty-order@3x.png" mode="aspectFit" />
-    <view class="empty__title">{{emptyText}}</view>
-    <view class="empty__desc">选好商品提交订单后，进度会显示在这里</view>
-    <view class="empty__action" bindtap="goIndex">去下单</view>
+    <view class="empty__title">{{staffEntry ? '名下客户还没有订单' : emptyText}}</view>
+    <view class="empty__desc">{{staffEntry ? '客户下单后，进度会显示在这里' : '选好商品提交订单后，进度会显示在这里'}}</view>
+    <view class="empty__action" bindtap="goEmptyAction">{{staffEntry ? '回到工作台' : '去下单'}}</view>
   </view>
 
   <block wx:else>

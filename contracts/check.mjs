@@ -4551,11 +4551,44 @@ for (const path of M5_05_PATHS) {
       `邀请归因注册：客户侧 resolve 描述缺少口径标记 ${marker}`,
     )
   }
+  // B-CONTRACT-1：resolve 404 文案必须区分「邀请行已停用」与「已过期」，
+  // 防止回退成旧版「已停用」含糊表述而丢失行级停用语义。
+  const customerResolve404 = String(customerResolve?.responses?.['404']?.description ?? '')
+  check(
+    customerResolve404.includes('邀请不存在/邀请行已停用/已过期'),
+    '邀请归因注册(B-CONTRACT-1)：客户侧 resolve 404 文案必须含「邀请不存在/邀请行已停用/已过期」',
+  )
   const customerResolveProps =
     customerResolve?.responses?.['200']?.content?.['application/json']?.schema?.properties ?? {}
   check(
     Boolean(customerResolveProps.salesperson_name),
     '邀请归因注册：客户侧 resolve 响应缺少 salesperson_name',
+  )
+  // D10：resolve 返回 attributable 布尔 + 不含敏感信息的原因码。
+  check(
+    customerResolveProps.attributable?.type === 'boolean',
+    '邀请归因注册(D10)：客户侧 resolve 响应缺少 attributable(boolean)',
+  )
+  // B-CONTRACT-1：可空枚举须 type 同时含 string 与 null（可归因时运行时返回 null）。
+  check(
+    Array.isArray(customerResolveProps.attribution_blocked_reason?.type) &&
+      customerResolveProps.attribution_blocked_reason.type.includes('string') &&
+      customerResolveProps.attribution_blocked_reason.type.includes('null'),
+    '邀请归因注册(D10)：客户侧 attribution_blocked_reason 必须 type=[string,"null"]',
+  )
+  // B-SEC-1：原因码 enum 精确为 [inactive_salesperson, null]，attributable 描述含 kind=salesperson 且 status=active。
+  check(
+    Array.isArray(customerResolveProps.attribution_blocked_reason?.enum) &&
+      customerResolveProps.attribution_blocked_reason.enum.length === 2 &&
+      customerResolveProps.attribution_blocked_reason.enum[0] === 'inactive_salesperson' &&
+      customerResolveProps.attribution_blocked_reason.enum[1] === null,
+    '邀请归因注册(D10/B-SEC-1)：客户侧 attribution_blocked_reason 必须 enum=[inactive_salesperson,null]',
+  )
+  check(
+    String(customerResolveProps.attributable?.description ?? '')
+      .includes('kind=salesperson') &&
+      String(customerResolveProps.attributable?.description ?? '').includes('status=active'),
+    '邀请归因注册(D10/B-SEC-1)：客户侧 attributable 描述须为「kind=salesperson 且 status=active」',
   )
 
   const salesResolve = doc?.paths?.['/sales/invites/{token}/resolve']?.post
@@ -4572,6 +4605,59 @@ for (const path of M5_05_PATHS) {
     Boolean(salesResolveProps.salesperson_name),
     '邀请归因注册：业务员侧 resolve 响应缺少 salesperson_name',
   )
+  check(
+    salesResolveProps.attributable?.type === 'boolean',
+    '邀请归因注册(D10)：业务员侧 resolve 响应缺少 attributable(boolean)',
+  )
+  // B-CONTRACT-1：业务员侧同口径可空枚举。
+  check(
+    Array.isArray(salesResolveProps.attribution_blocked_reason?.type) &&
+      salesResolveProps.attribution_blocked_reason.type.includes('string') &&
+      salesResolveProps.attribution_blocked_reason.type.includes('null'),
+    '邀请归因注册(D10)：业务员侧 attribution_blocked_reason 必须 type=[string,"null"]',
+  )
+  check(
+    Array.isArray(salesResolveProps.attribution_blocked_reason?.enum) &&
+      salesResolveProps.attribution_blocked_reason.enum.length === 2 &&
+      salesResolveProps.attribution_blocked_reason.enum[0] === 'inactive_salesperson' &&
+      salesResolveProps.attribution_blocked_reason.enum[1] === null,
+    '邀请归因注册(D10/B-SEC-1)：业务员侧 attribution_blocked_reason 必须 enum=[inactive_salesperson,null]',
+  )
+  // B-CONTRACT-1：业务员侧与顾客侧对称——attributable 描述标记护栏（kind=salesperson 且 status=active）。
+  check(
+    String(salesResolveProps.attributable?.description ?? '').includes('kind=salesperson') &&
+      String(salesResolveProps.attributable?.description ?? '').includes('status=active'),
+    '邀请归因注册(B-CONTRACT-1)：业务员侧 attributable 描述须含 kind=salesperson 且 status=active 口径',
+  )
+  // B-CONTRACT-1：业务员侧 resolve 404 文案护栏（与顾客侧同口径「邀请行已停用」）。
+  const salesResolve404 = String(salesResolve?.responses?.['404']?.description ?? '')
+  check(
+    salesResolve404.includes('邀请不存在/邀请行已停用/已过期'),
+    '邀请归因注册(B-CONTRACT-1)：业务员侧 resolve 404 文案须含「邀请不存在/邀请行已停用/已过期」',
+  )
+
+  // D10：注册响应新增 attribution_applied。
+  const appRespProps =
+    appPost?.responses?.['200']?.content?.['application/json']?.schema?.properties ?? {}
+  check(
+    appRespProps.attribution_applied?.type === 'boolean',
+    '邀请归因注册(D10)：POST /customers/applications 200 响应缺少 attribution_applied(boolean)',
+  )
+  // B-SEC-1 负向变异护栏：attribution_applied 描述必须列明三种 true 情形与幂等语义，
+  // 防止有人把口径改回「仅 attributed 为 true」而遗漏 reassigned/kept_existing。
+  const appAttrDesc = String(appRespProps.attribution_applied?.description ?? '')
+  for (const marker of [
+    'reassigned',
+    'kept_existing',
+    'inactive_salesperson',
+    'state_not_eligible',
+    '幂等',
+  ]) {
+    check(
+      appAttrDesc.includes(marker),
+      `邀请归因注册(D10/B-SEC-1)：attribution_applied 描述缺少口径/幂等标记 ${marker}`,
+    )
+  }
 }
 
 // N3：动态零引用检查（覆盖全部 components.schemas；Session 为 M0 基线已知例外）

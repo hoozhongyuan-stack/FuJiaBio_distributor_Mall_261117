@@ -1227,9 +1227,14 @@ impl CustomerRepository for PgCustomers {
             let tx = downcast_tx(tx)?;
             let row = sqlx::query(
                 r#"
-                SELECT i.id, i.salesperson_identity_id, sp.name AS salesperson_name
+                SELECT i.id,
+                       i.salesperson_identity_id,
+                       sp.name AS salesperson_name,
+                       ident.kind AS identity_kind,
+                       ident.status AS identity_status
                   FROM salesperson_invites i
                   LEFT JOIN salespeople sp ON sp.identity_id = i.salesperson_identity_id
+                  LEFT JOIN identities ident ON ident.id = i.salesperson_identity_id
                  WHERE i.token = $1
                    AND i.status = 'active'
                    AND (i.expires_at IS NULL OR i.expires_at > now())
@@ -1251,6 +1256,16 @@ impl CustomerRepository for PgCustomers {
                 .map_err(map_sqlx_error)?
                 .map(|name| name.trim().to_owned())
                 .filter(|name| !name.is_empty());
+            // D10：resolve 与注册归因同口径——仅按 identities.kind/status 判定可归因性
+            // （kind=salesperson 且 status=active 才可归因）；kind≠salesperson 或 status≠active
+            // 均可解析 200，但 attributable=false 并附不含敏感信息的原因码，不写归属。
+            let identity_kind: Option<String> =
+                row.try_get("identity_kind").map_err(map_sqlx_error)?;
+            let identity_status: Option<String> =
+                row.try_get("identity_status").map_err(map_sqlx_error)?;
+            let attributable = identity_kind.as_deref() == Some("salesperson")
+                && identity_status.as_deref() == Some("active");
+            let attribution_blocked_reason = (!attributable).then_some("inactive_salesperson");
 
             sqlx::query(
                 "INSERT INTO salesperson_invite_hits (invite_id, user_id, customer_id) VALUES ($1, $2, $3)",
@@ -1285,6 +1300,8 @@ impl CustomerRepository for PgCustomers {
                 salesperson_name,
                 ownership_changed: false,
                 current_owner_id: current_owner.map(IdentityId::new),
+                attributable,
+                attribution_blocked_reason,
             })
         })
     }

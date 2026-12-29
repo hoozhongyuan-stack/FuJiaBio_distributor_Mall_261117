@@ -85,6 +85,9 @@ impl std::fmt::Debug for ApplicationBody {
 pub struct ApplicationResponse {
     pub customer_id: i64,
     pub status: &'static str,
+    /// D10：邀请是否真正写入归属（业务员停用/非业务员/未建档/无效 token 时为 `false`，
+    /// 但注册仍可完成、不写归属）。
+    pub attribution_applied: bool,
 }
 
 /// 我的档案。
@@ -139,6 +142,10 @@ pub struct InviteResolutionResponse {
     pub salesperson_name: Option<String>,
     pub ownership_changed: bool,
     pub current_owner_id: Option<i64>,
+    /// D10：该邀请现在是否可归因到来源业务员（业务员存在、kind=salesperson 且启用）。
+    pub attributable: bool,
+    /// 不可归因原因码（不含敏感信息）：`inactive_salesperson`；可归因时为 `null`。
+    pub attribution_blocked_reason: Option<&'static str>,
 }
 
 /// 支付方式响应。
@@ -213,6 +220,7 @@ pub async fn submit_application(
     Ok(Json(ApplicationResponse {
         customer_id: outcome.customer_id.get(),
         status: outcome.status.as_str(),
+        attribution_applied: outcome.attribution_applied,
     }))
 }
 
@@ -362,6 +370,8 @@ pub async fn resolve_invite(
         salesperson_name: resolution.salesperson_name,
         ownership_changed: resolution.ownership_changed,
         current_owner_id: resolution.current_owner_id.map(|id| id.get()),
+        attributable: resolution.attributable,
+        attribution_blocked_reason: resolution.attribution_blocked_reason,
     }))
 }
 

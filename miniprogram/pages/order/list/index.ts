@@ -20,6 +20,7 @@ import {
 import { fenTextOrDash } from '../../../utils/money'
 import { getReduceMotion } from '../../../utils/reduceMotion'
 import { describeError, isApiError } from '../../../utils/request'
+import { getActingCustomerProfile, getIdentityKind } from '../../../utils/session'
 import { skeletonGateFor, SkeletonHostPage } from '../../../utils/skeleton'
 
 const PAGE_SIZE = 10
@@ -67,6 +68,7 @@ type ListData = {
   skeletonState: string
   skeletonSlow: boolean
   timedOut: boolean
+  staffEntry: boolean
 }
 
 const TABS = [
@@ -134,6 +136,7 @@ Page({
     skeletonState: 'loading',
     skeletonSlow: false,
     timedOut: false,
+    staffEntry: false,
   } as ListData,
 
   onLoad(query?: Record<string, string | undefined>) {
@@ -141,8 +144,27 @@ Page({
     const index = TABS.findIndex((tab) => tab.key === status)
     const activeIndex = index >= 0 ? index : 0
     const tab = TABS[activeIndex]
-    this.setData({ activeIndex, emptyText: emptyTextFor(tab.key, tab.label) })
+    // D1（B-SEC-1）：staff=1 仅在 identity_kind==='salesperson' 时生效，导航栏标题切
+    // 「名下客户订单」；普通客户手动带 ?staff=1 不改变任何标题/兜底目的地。
+    // 代客态（acting）下标题再叠加客户标记。页内不重复 header，避免双标题。
+    const fromStaff =
+      query !== undefined && query.staff === '1' && getIdentityKind() === 'salesperson'
+    if (fromStaff && typeof wx.setNavigationBarTitle === 'function') {
+      const acting = this.resolveActingTitleSuffix()
+      wx.setNavigationBarTitle({ title: acting === '' ? '名下客户订单' : `代客订单 · ${acting}` })
+    }
+    this.setData({
+      activeIndex,
+      emptyText: emptyTextFor(tab.key, tab.label),
+      staffEntry: fromStaff,
+    })
     void this.loadTab(activeIndex, true)
+  },
+
+  /** 代客态标题后缀：当前有代客客户时取其公司名，否则空（非代客时标题回到「名下客户订单」）。 */
+  resolveActingTitleSuffix(): string {
+    const profile = getActingCustomerProfile()
+    return profile === null ? '' : String(profile.company_name ?? '').trim()
   },
 
   onShow() {
@@ -353,22 +375,39 @@ Page({
     wx.switchTab({ url: '/pages/index/index' })
   },
 
+  /** 空态主按钮：业务员入口回工作台（reLaunch），客户入口去下单（switchTab）。 */
+  goEmptyAction() {
+    if (this.data.staffEntry) {
+      wx.reLaunch({ url: '/packages/salesman/pages/home/index' })
+      return
+    }
+    this.goIndex()
+  },
+
   resolveBackLabel(): string {
     const pages =
       typeof getCurrentPages === 'function' ? getCurrentPages() : []
-    return pages.length > 1 ? '返回上一页' : '回到首页'
+    if (pages.length > 1) return '返回上一页'
+    // 无栈兜底：业务员入口回工作台，客户入口回首页（与目的地 resolveHomeUrl 一致）。
+    return this.data.staffEntry ? '回到工作台' : '回到首页'
   },
 
-  /** 403/404 专用态返回：有页面栈回上一页，无栈兜底回首页（与按钮文案一致）。 */
+  /** 403/404 专用态返回：有页面栈回上一页，无栈兜底（与按钮文案一致）。
+   *  业务员入口（staff=1）无栈兜底回工作台，与 picker 兜底目的地统一；客户入口回客户首页。 */
+  resolveHomeUrl(): string {
+    return this.data.staffEntry ? '/packages/salesman/pages/home/index' : '/pages/index/index'
+  },
+
   goBack() {
-    if (this.resolveBackLabel() === '回到首页') {
-      wx.reLaunch({ url: '/pages/index/index' })
+    const label = this.resolveBackLabel()
+    if (label === '回到首页' || label === '回到工作台') {
+      wx.reLaunch({ url: this.resolveHomeUrl() })
       return
     }
     wx.navigateBack({
       delta: 1,
       fail: () => {
-        wx.reLaunch({ url: '/pages/index/index' })
+        wx.reLaunch({ url: this.resolveHomeUrl() })
       },
     })
   },

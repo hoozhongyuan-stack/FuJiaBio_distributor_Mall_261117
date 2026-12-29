@@ -1,6 +1,6 @@
 // 契约守卫自身的负向回归（标准 YAML 解析器 yaml 见 contracts/package.json）：防 fail-open。
 //
-// 口径：1 正向 + 11 组负向（展开 147 个变异）。
+// 口径：1 正向 + 12 组负向（展开 152 个变异）。
 // 正向：当前 openapi.yaml 必须零失败；
 // 负向：逐组改坏契约文本，守卫必须失败且给出可定位信息：
 //   1) 路径级 200 绑定（18）：pool-detail 5、delivery-tasks items 1、delivery-tasks
@@ -23,6 +23,8 @@
 //   11) 继承 miniBearer 与 responses/200/content 强制（35）：7 个继承端点 text/plain、charset、内联手机号/成本 21 +
 //      responses null/[]、缺 200、缺 content 4 + P-DEL-1 agreements headers example/type 2 +
 //      P-DEL-2 print-jobs confirm/fail、transfer accept/reject 缺 content 4 + PoolTaskDetail items image_key 真字段变异 4。
+//   12) B-CONTRACT-1（5）：attribution_blocked_reason enum 去 null / type 退纯 string、
+//      attribution_applied 描述删 kept_existing / 幂等 marker、resolve 404 文案回退缺「邀请行已停用」。
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
@@ -1245,7 +1247,51 @@ test('负向 11/11：继承 miniBearer 收口与 responses/200/content 强制（
     'PoolTaskDetail.items[].image_key',
     '类型必须为',
   ])
+})
+
+test('负向 12/12：B-CONTRACT-1 attribution_blocked_reason 可空枚举/attribution_applied 描述/404 文案（5 个变异）', () => {
+  // 1) enum 去掉 null → 可空枚举护栏必须失败（运行时 attributable=true 返回 null 会 AJV 失败）
+  const enumDropNull = baseline.replace(
+    "                    enum: [inactive_salesperson, null]\n",
+    "                    enum: [inactive_salesperson]\n",
+  )
+  expectFailure(enumDropNull, 'attribution_blocked_reason enum 去掉 null', [
+    'attribution_blocked_reason 必须 enum=[inactive_salesperson,null]',
+  ])
+
+  // 2) type 退回纯 string（丢 null 类型）→ type 数组护栏必须失败
+  const typeDropNull = baseline.replace(
+    "                  attribution_blocked_reason:\n                    type: [string, 'null']\n",
+    "                  attribution_blocked_reason:\n                    type: string\n",
+  )
+  expectFailure(typeDropNull, 'attribution_blocked_reason type 退回纯 string', [
+    'attribution_blocked_reason 必须 type=[string,"null"]',
+  ])
+
+  // 3) attribution_applied 描述删掉 kept_existing marker 字面词 → 负向变异护栏必须失败
+  const descDropKept = baseline.replace(
+    "`kept_existing`",
+    "`already_owned`",
+  )
+  expectFailure(descDropKept, 'attribution_applied 描述删掉 kept_existing marker', [
+    'attribution_applied',
+    'kept_existing',
+  ])
+
+  // 4) attribution_applied 描述删掉幂等 marker 字面词 → 护栏必须失败
+  const descDropIdem = baseline.replace('响应幂等语义', '响应重复提交语义')
+  expectFailure(descDropIdem, 'attribution_applied 描述删掉幂等 marker', [
+    'attribution_applied',
+    '幂等',
+  ])
+
+  // 5) 404 文案回退成旧版（缺「邀请行已停用」）→ 404 文案护栏必须失败
+  const desc404 = baseline.replaceAll(
+    '邀请不存在/邀请行已停用/已过期',
+    '邀请不存在/已停用/已过期',
+  )
+  expectFailure(desc404, 'resolve 404 文案回退缺「邀请行已停用」', ['404'])
 
   // 计数护栏放在 test() 主体内，避免 Node 22 下 after 钩子失败不改变退出码。
-  assert.equal(mutationTotal, 147, '负向回归必须精确展开 147 个变异')
+  assert.equal(mutationTotal, 152, '负向回归必须精确展开 152 个变异')
 })

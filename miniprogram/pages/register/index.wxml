@@ -4,11 +4,13 @@
     <view class="card-title">邀请来源</view>
     <view class="invite-error" wx:if="{{inviteError}}">{{inviteError}}</view>
     <view class="invite-source-text" wx:else>{{inviteSource || '正在确认邀请来源…'}}</view>
+    <!-- B-2：resolve 成功但来源不可归因（attributable=false）时的中性提示，不展示停用原因、不阻断提交 -->
+    <view class="invite-neutral-hint" wx:if="{{attributionNeutralHint && !inviteError}}">{{attributionNeutralHint}}</view>
     <view class="check-row" wx:if="{{!inviteError}}" bindtap="onToggleInviteConfirm">
       <view class="check-box {{inviteConfirmed ? 'check-box--active' : ''}}">
         <text wx:if="{{inviteConfirmed}}">✓</text>
       </view>
-      <view class="agree-text">我确认通过该邀请注册，提交后由邀请业务员跟进</view>
+      <view class="agree-text">{{attributionNeutralHint ? '我确认使用该邀请注册（来源业务员可能不会自动跟进）' : '我确认通过该邀请注册，提交后由邀请业务员跟进'}}</view>
     </view>
     <view class="invite-clear" wx:if="{{inviteError}}" bindtap="onClearInviteAndContinue">清除邀请信息并继续</view>
     <view class="invite-cancel" wx:else bindtap="onCancelInvite">不通过邀请注册</view>

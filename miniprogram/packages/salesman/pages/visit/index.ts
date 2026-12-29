@@ -239,6 +239,8 @@ Page({
   },
 
   goCustomerPicker() {
+    // 体验补丁：客户卡水合期间禁用选择（加载中不跳选择器，避免水合未完成时改选）。
+    if (this.data.loading) return
     wx.navigateTo({
       url: `/packages/salesman/pages/customer-picker/index?selected_id=${this.data.selectedCustomerId}&source=visit`,
     })
@@ -428,6 +430,8 @@ Page({
 
   async onSubmit() {
     if (this.data.submitting) return
+    // 体验补丁：客户卡水合期间禁用提交。
+    if (this.data.loading) return
     if (this.data.selectedCustomerId <= 0) {
       this.setData({
         errorMessage: '请选择拜访客户',
