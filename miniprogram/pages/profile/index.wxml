@@ -132,19 +132,12 @@
       </view>
     </view>
 
-    <!-- 工作台入口卡（设计稿 profile）：已审核且非代客展示，不按角色分别隐藏 -->
+    <!-- 工作台身份引导卡（LEO 拍板）：已审核且非代客展示，点开说明并引导联系客服 -->
     <view class="card" wx:if="{{approved && !acting}}">
-      <view class="row-line entry-row" bindtap="goSalesman">
+      <view class="row-line entry-row" bindtap="onWorkbenchEntryTap">
         <view class="entry-row-main">
-          <image class="row-icon" src="/assets/icons/neutral/user@3x.png" mode="aspectFit" />
-          <view>业务员工作台</view>
-        </view>
-        <image class="row-chevron" src="/assets/icons/neutral/chevron-right@3x.png" mode="aspectFit" />
-      </view>
-      <view class="row-line entry-row" bindtap="goDelivery">
-        <view class="entry-row-main">
-          <image class="row-icon" src="/assets/icons/neutral/truck@3x.png" mode="aspectFit" />
-          <view>配送员工作台</view>
+          <image class="row-icon" src="/assets/icons/neutral/user-switch@3x.png" mode="aspectFit" />
+          <view>申请 / 切换工作台身份</view>
         </view>
         <image class="row-chevron" src="/assets/icons/neutral/chevron-right@3x.png" mode="aspectFit" />
       </view>

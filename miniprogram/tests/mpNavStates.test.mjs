@@ -2,9 +2,11 @@
  * 小程序导航闭环与签收/拒收页状态（fix/mp-nav-states）。
  *
  * 覆盖：
- * 1) 「我的」已审核且非代客展示业务员/配送员工作台入口，代客时隐藏；
- * 2) 业务员/配送员工作台补「返回商城」「退出登录」（清理真实/开发期令牌并回首页）；提成页 E3 回工作台；
- * 3) 签收/拒收页加载态、加载完成前不可提交，403/404 独立无权限/不存在态及返回工作台出口。
+ * 1) 「我的」已审核且非代客展示工作台身份申请入口，点开说明并引导联系客服；代客时隐藏且可退出后重现；
+ * 2) 业务员/配送员工作台补「返回商城」「退出登录」（清理真实/开发期令牌与购物车角标并回首页），
+ *    出口在加载失败/断网时仍可用；提成页 E3 回工作台；
+ * 3) 签收/拒收页加载态、加载完成前不可提交，403/404 独立无权限/不存在态及返回工作台出口，
+ *    并发刷新旧响应不覆盖新结果。
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -162,7 +164,6 @@ function makeSession(overrides = {}) {
     kind: 'customer',
     acting: null,
     cleared: 0,
-    devMockCleared: 0,
     actingCleared: 0,
     ...overrides,
   }
@@ -181,9 +182,7 @@ function makeSession(overrides = {}) {
     },
     getDevMockToken: () => '',
     setDevMockToken: () => {},
-    clearDevMockToken: () => {
-      state.devMockCleared += 1
-    },
+    clearDevMockToken: () => {},
     getIdentityKind: () => state.kind,
     setIdentityKind: (kind) => {
       state.kind = kind
@@ -208,8 +207,10 @@ function makeSession(overrides = {}) {
   return { stub, state }
 }
 
-function loadPage(relPath, { api = {}, session = makeSession(), extraStubs = {} } = {}) {
+function loadPage(relPath, { api = {}, session, extraStubs = {} } = {}) {
   const { api: proxied, calls } = makeApi(api)
+  const resolvedSession = session === undefined ? makeSession() : session
+  const sessionModule = resolvedSession.stub === undefined ? resolvedSession : resolvedSession.stub
   let captured = null
   globalThis.Page = (config) => {
     captured = config
@@ -217,7 +218,7 @@ function loadPage(relPath, { api = {}, session = makeSession(), extraStubs = {} 
   loadTsModule(path.join(ROOT, relPath), {
     'utils/api': proxied,
     'utils/request': makeRequestStub(),
-    'utils/session': session.stub,
+    'utils/session': sessionModule,
     ...extraStubs,
   })
   assert.notEqual(captured, null, `${relPath} 未调用 Page()`)
@@ -225,7 +226,11 @@ function loadPage(relPath, { api = {}, session = makeSession(), extraStubs = {} 
   page.setData = function setData(patch) {
     Object.assign(this.data, patch)
   }
-  return { page, calls, sessionState: session.state }
+  return { page, calls, sessionState: resolvedSession.state }
+}
+
+function loadRealSession() {
+  return loadTsModule(path.join(ROOT, 'utils/session.ts'))
 }
 
 function apiError(status, message) {
@@ -268,50 +273,108 @@ async function settle(t) {
   await flush()
 }
 
-// ---------- 1. 个人中心工作台入口 ----------
+// ---------- 1. 个人中心工作台身份引导 ----------
 
-test('我的：已审核且非代客展示业务员/配送员工作台入口，代客时隐藏', async (t) => {
+const shopInfoStub = {
+  shop_name: '青屿供应链',
+  service_phone: '400-888-8888',
+  service_note: '工作日处理订单、售后与发票问题',
+  logo_key: '',
+  address: '',
+  business_hours: '周一至周五 9:00-18:00',
+  notice: '',
+  min_order_cent: 0,
+  cod_enabled: true,
+  online_pay_enabled: true,
+}
+
+test('我的：已审核且非代客展示工作台身份引导，点开说明并复用客服入口', async (t) => {
   setupTimers(t)
   resetWx()
-  const approved = loadPage('pages/profile/index.ts', {
-    api: { fetchCustomerProfile: async () => makeProfile() },
+  let shopCalls = 0
+  const guide = loadPage('pages/profile/index.ts', {
+    api: {
+      fetchCustomerProfile: async () => makeProfile(),
+      fetchShopInfo: async () => {
+        shopCalls += 1
+        return shopInfoStub
+      },
+    },
     session: makeSession({ kind: 'customer', acting: null }),
   })
-  approved.page.onShow()
+  guide.page.onShow()
   await settle(t)
-  assert.equal(approved.page.data.approved, true)
-  assert.equal(approved.page.data.acting, false, '非代客时工作台入口可见')
+  assert.equal(guide.page.data.approved, true)
+  assert.equal(guide.page.data.acting, false, '非代客时工作台身份引导可见')
 
-  approved.page.goSalesman()
-  assert.equal(wxState.navigateTo.at(-1).url, '/packages/salesman/pages/home/index')
-  approved.page.goDelivery()
-  assert.equal(wxState.navigateTo.at(-1).url, '/packages/delivery/pages/home/index')
+  // 取消：只关闭说明，不发客服请求
+  wxState.modalConfirm = false
+  guide.page.onWorkbenchEntryTap()
+  assert.equal(wxState.modal.at(-1).title, '申请 / 切换工作台身份')
+  assert.ok(wxState.modal.at(-1).content.includes('当前身份为采购客户'))
+  assert.ok(wxState.modal.at(-1).content.includes('管理员开通'))
+  assert.equal(wxState.modal.at(-1).confirmText, '联系客服')
+  await flush()
+  assert.equal(shopCalls, 0)
+  assert.equal(guide.page.data.serviceVisible, false)
 
-  resetWx()
-  const acting = loadPage('pages/profile/index.ts', {
-    api: { fetchCustomerProfile: async () => makeProfile() },
-    session: makeSession({ kind: 'customer', acting: 7 }),
-  })
-  acting.page.onShow()
-  await settle(t)
-  assert.equal(acting.page.data.acting, true, '代客状态下工作台入口隐藏')
+  // 确认联系客服：复用既有客服中心弹层（GET /shop-info）
+  wxState.modalConfirm = true
+  guide.page.onWorkbenchEntryTap()
+  await flush()
+  assert.equal(shopCalls, 1)
+  assert.equal(guide.page.data.serviceVisible, true)
+  assert.equal(guide.page.data.serviceShopName, '青屿供应链')
 
   const profileWxml = read('pages/profile/index.wxml')
   assert.ok(profileWxml.includes('wx:if="{{approved && !acting}}"'), '入口显隐条件为已审核且非代客')
+  assert.ok(profileWxml.includes('申请 / 切换工作台身份'), '工作台身份引导文案缺失')
+  assert.ok(profileWxml.includes('bindtap="onWorkbenchEntryTap"'), '工作台引导需走说明弹窗与客服入口')
+  assert.ok(profileWxml.includes('业务员工作台') && profileWxml.includes('配送员工作台'), '403 兜底工作台入口不变')
   const indexWxml = read('pages/index/index.wxml')
   assert.ok(indexWxml.includes('配送员工作台'), '首页角色卡统一为配送员工作台')
   assert.ok(!indexWxml.includes('>配送工作台<'), '首页不再保留旧文案配送工作台')
-  assert.ok(profileWxml.includes('配送员工作台'), '我的页入口统一为配送员工作台')
-  assert.ok(!profileWxml.includes('>配送工作台<'), '我的页不再保留旧文案配送工作台')
+})
+
+test('我的：代客中隐藏工作台入口，退出后入口重现', async (t) => {
+  setupTimers(t)
+  resetWx()
+  const session = makeSession({ kind: 'customer', acting: 7 })
+  const { page } = loadPage('pages/profile/index.ts', {
+    api: { fetchCustomerProfile: async () => makeProfile() },
+    session,
+  })
+  page.onShow()
+  await settle(t)
+  assert.equal(page.data.approved, true)
+  assert.equal(page.data.acting, true, '代客状态下工作台入口隐藏')
+
+  page.onLogout()
+  assert.equal(page.data.loggedIn, false)
+  assert.equal(page.data.acting, false, '退出后清理代客标记')
+  assert.equal(session.state.acting, null)
+  assert.equal(wxState.reLaunch.at(-1).url, '/pages/index/index')
+
+  // 退出后以非代客客户重新登录，入口应重新可见
+  session.state.token = 'token-2'
+  page.onShow()
+  await settle(t)
+  assert.equal(page.data.loggedIn, true)
+  assert.equal(page.data.approved, true)
+  assert.equal(page.data.acting, false, '重新登录为非代客后入口重现')
 })
 
 // ---------- 2. 工作台导航闭环 ----------
 
 function assertLogoutBehavior(relPath, kind, exitHandler, exitUrl) {
   resetWx()
+  const session = loadRealSession()
+  session.setToken('real-token')
+  session.setDevMockToken('dev-mock-token')
+  wx.setStorageSync('b2b_cart_badge_count', 5)
   const confirmed = loadPage(relPath, {
     api: { fetchMe: async () => makeMe(kind) },
-    session: makeSession({ kind, acting: 7 }),
+    session,
   })
   assert.equal(typeof confirmed.page[exitHandler], 'function')
   confirmed.page[exitHandler]()
@@ -319,34 +382,72 @@ function assertLogoutBehavior(relPath, kind, exitHandler, exitUrl) {
 
   confirmed.page.onLogout()
   assert.equal(wxState.modal.at(-1).title, '退出登录')
-  assert.equal(confirmed.sessionState.cleared, 1, '退出应清理真实令牌')
-  assert.equal(confirmed.sessionState.devMockCleared, 1, '退出应清理开发期 Mock 令牌')
-  assert.equal(confirmed.sessionState.actingCleared, 1, '退出应清理代客范围')
+  assert.equal(session.getToken(), '', '退出后真实令牌为空')
+  assert.equal(session.getDevMockToken(), '', '退出后 devMock 令牌为空')
+  assert.equal(wx.getStorageSync('dev_mock_token'), '', 'dev_mock_token 存储已清空')
+  assert.equal(wx.getStorageSync('b2b_token'), '', 'b2b_token 存储已清空')
+  assert.equal(wx.getStorageSync('b2b_cart_badge_count'), 0, '退出后购物车角标归零')
   assert.equal(wxState.reLaunch.at(-1).url, '/pages/index/index')
 
   resetWx()
   wxState.modalConfirm = false
+  const cancelSession = loadRealSession()
+  cancelSession.setToken('real-token')
+  cancelSession.setDevMockToken('dev-mock-token')
+  wx.setStorageSync('b2b_cart_badge_count', 5)
   const cancelled = loadPage(relPath, {
     api: { fetchMe: async () => makeMe(kind) },
-    session: makeSession({ kind, acting: 7 }),
+    session: cancelSession,
   })
   cancelled.page.onLogout()
-  assert.equal(cancelled.sessionState.cleared, 0, '取消二次确认不得清理会话')
+  assert.equal(cancelSession.getToken(), 'real-token', '取消二次确认不得清理真实令牌')
+  assert.equal(cancelSession.getDevMockToken(), 'dev-mock-token', '取消二次确认不得清理 devMock 令牌')
+  assert.equal(wx.getStorageSync('b2b_cart_badge_count'), 5, '取消二次确认不得改动角标')
   assert.equal(wxState.reLaunch.length, 0, '取消二次确认不得跳转')
 
   const wxml = read(`${relPath.replace(/\.ts$/, '.wxml')}`)
+  const wxss = read(`${relPath.replace(/\.ts$/, '.wxss')}`)
+  const tsSource = read(relPath)
   assert.ok(wxml.includes('返回商城'), `${relPath} 缺少返回商城入口`)
   assert.ok(wxml.includes(`bindtap="${exitHandler}"`), `${relPath} 返回商城未绑定 ${exitHandler}`)
-  assert.ok(wxml.includes('退出登录'), `${relPath} 缺少退出登录入口`)
-  assert.ok(wxml.includes('bindtap="onLogout"'), `${relPath} 退出登录未绑定 onLogout`)
+  assert.ok(wxml.includes('btn btn-plain account-btn'), `${relPath} 返回商城应为次级按钮`)
+  assert.ok(wxml.includes('class="logout" bindtap="onLogout">退出登录</view>'), `${relPath} 退出登录应为低强调文字链`)
+  const accountIndex = wxml.indexOf('class="account-actions"')
+  assert.ok(accountIndex > wxml.lastIndexOf('</block>'), `${relPath} 账号出口应在 loaded 分支之外`)
+  assert.ok(wxss.includes('gap: var(--space-2)'), `${relPath} 新样式间距应使用 space token`)
+  assert.ok(wxss.includes('margin-top: var(--space-3)'), `${relPath} 新样式间距应使用 space token`)
+  const accountCss = wxss.slice(wxss.indexOf('.account-actions'), wxss.indexOf('.sales-title') > 0 ? wxss.indexOf('.sales-title') : wxss.indexOf('.hero-link'))
+  assert.ok(accountCss.includes('gap: var(--space-2)'), `${relPath} 账号区间距应使用 token`)
+  assert.ok(!/\d+rpx/.test(accountCss), `${relPath} 账号区样式不应写死 rpx`)
+  assert.ok(wxss.includes('.logout'), `${relPath} 缺少低强调退出样式`)
+  assert.ok(!tsSource.includes('clearDevMockToken'), 'clearToken 已含 devMock 清理，无需重复调用')
+  for (const rel of ['packages/delivery/pages/sign/index.wxss', 'packages/delivery/pages/reject/index.wxss']) {
+    const css = read(rel)
+    const block = css.slice(css.indexOf('.loading-state'), css.indexOf('}', css.indexOf('.loading-state')) + 1)
+    assert.ok(block.includes('var(--space-3)'), `${rel} 加载态间距应使用 token`)
+    assert.ok(!/\d+rpx/.test(block), `${rel} 加载态不应写死 rpx`)
+  }
 }
 
-test('业务员工作台：返回商城与退出登录（二次确认、清理双令牌）', () => {
+test('业务员工作台：返回商城与退出登录（二次确认、清理令牌与角标）', () => {
   assertLogoutBehavior('packages/salesman/pages/home/index.ts', 'salesperson', 'goIndex', '/pages/index/index')
 })
 
-test('配送员工作台：返回商城与退出登录（二次确认、清理双令牌）', () => {
+test('配送员工作台：返回商城与退出登录（二次确认、清理令牌与角标）', () => {
   assertLogoutBehavior('packages/delivery/pages/home/index.ts', 'courier', 'goBack', '/pages/index/index')
+})
+
+test('工作台标题与离线文案统一：业务员工作台 / 配送员工作台、拒收页点击重新加载', () => {
+  const salesmanJson = JSON.parse(read('packages/salesman/pages/home/index.json'))
+  assert.equal(salesmanJson.navigationBarTitleText, '业务员工作台')
+  const deliveryJson = JSON.parse(read('packages/delivery/pages/home/index.json'))
+  assert.equal(deliveryJson.navigationBarTitleText, '配送员工作台')
+  const deliveryWxml = read('packages/delivery/pages/home/index.wxml')
+  assert.ok(deliveryWxml.includes('配送员工作台'))
+  assert.ok(!deliveryWxml.includes('进入配送工作台'))
+  const rejectWxml = read('packages/delivery/pages/reject/index.wxml')
+  assert.ok(rejectWxml.includes('检查网络后点击重新加载，已加载的内容仍可查看'))
+  assert.ok(!rejectWxml.includes('下拉刷新'), '拒收页未开启下拉刷新，不得提示下拉刷新')
 })
 
 test('提成页 E3：回到工作台（reLaunch 业务员工作台），不再回首页', () => {
@@ -528,4 +629,95 @@ test('拒收页：加载完成前表单不可见不可提交；403/404 独立态
   assert.ok(wxml.includes('wx:elif="{{detailLoaded}}"'), '表单仅在加载完成后渲染')
   assert.ok(wxml.includes('submitting || loading || !detailLoaded'), '加载完成前禁用提交')
   assert.ok(!wxml.includes('skeleton-host'), '表单页不铺骨架')
+  assert.ok(wxml.includes('检查网络后点击重新加载，已加载的内容仍可查看'))
+})
+
+test('拒收页：500 走 E6、离线走 E7，加载态不误判无权限', async (t) => {
+  setupTimers(t)
+  resetWx()
+  const failed = loadPage('packages/delivery/pages/reject/index.ts', {
+    api: { fetchCourierTask: async () => { throw apiError(500, '服务暂时不可用') } },
+  })
+  failed.page.onLoad({ task_no: 'SH20261215001' })
+  await flush()
+  assert.equal(failed.page.data.loading, false)
+  assert.equal(failed.page.data.detailLoaded, false)
+  assert.equal(failed.page.data.noAccessKind, '')
+  assert.equal(failed.page.data.loadError, '服务暂时不可用')
+  assert.equal(failed.page.data.errorKind, 'failed')
+
+  resetWx()
+  const offline = loadPage('packages/delivery/pages/reject/index.ts', {
+    api: { fetchCourierTask: async () => { throw apiError(0, '网络已断开') } },
+  })
+  offline.page.onLoad({ task_no: 'SH20261215001' })
+  await flush()
+  assert.equal(offline.page.data.loading, false)
+  assert.equal(offline.page.data.detailLoaded, false)
+  assert.equal(offline.page.data.noAccessKind, '')
+  assert.equal(offline.page.data.loadError, '网络已断开')
+  assert.equal(offline.page.data.errorKind, 'offline')
+})
+
+test('签收/拒收加载并发：乱序旧响应不覆盖新结果', async (t) => {
+  setupTimers(t)
+  resetWx()
+  const signFirst = deferred()
+  const signSecond = deferred()
+  let signCalls = 0
+  const sign = loadPage('packages/delivery/pages/sign/index.ts', {
+    api: {
+      fetchCourierTask: () => {
+        signCalls += 1
+        return signCalls === 1 ? signFirst.promise : signSecond.promise
+      },
+      fetchSignPreview: previewStub,
+    },
+  })
+  sign.page.onLoad({ task_no: 'SH20261215001' })
+  sign.page.retry()
+  signSecond.resolve(
+    makeCourierDetail({
+      receiver: '李四',
+      items: [{ order_item_id: 11, product_name: '青屿小麦啤酒', spec_text: '500ml×12', unit_name: '箱', qty: 2, image_path: '' }],
+    }),
+  )
+  await flush()
+  assert.equal(sign.page.data.signerName, '李四')
+  assert.equal(sign.page.data.items[0].qty, 2)
+
+  signFirst.resolve(
+    makeCourierDetail({
+      receiver: '张三',
+      items: [{ order_item_id: 11, product_name: '青屿小麦啤酒', spec_text: '500ml×12', unit_name: '箱', qty: 4, image_path: '' }],
+    }),
+  )
+  await flush()
+  assert.equal(sign.page.data.signerName, '李四', '签收页旧响应不得覆盖新结果')
+  assert.equal(sign.page.data.items[0].qty, 2)
+  assert.equal(sign.page.data.detailLoaded, true)
+  assert.equal(sign.page.data.loading, false)
+
+  const rejectFirst = deferred()
+  const rejectSecond = deferred()
+  let rejectCalls = 0
+  const reject = loadPage('packages/delivery/pages/reject/index.ts', {
+    api: {
+      fetchCourierTask: () => {
+        rejectCalls += 1
+        return rejectCalls === 1 ? rejectFirst.promise : rejectSecond.promise
+      },
+    },
+  })
+  reject.page.onLoad({ task_no: 'SH20261215001' })
+  reject.page.retry()
+  rejectSecond.resolve(makeCourierDetail({ status: 'delivering' }))
+  await flush()
+  assert.equal(reject.page.data.taskStatusText, '配送中')
+
+  rejectFirst.resolve(makeCourierDetail({ status: 'pending_delivery' }))
+  await flush()
+  assert.equal(reject.page.data.taskStatusText, '配送中', '拒收页旧响应不得覆盖新状态')
+  assert.equal(reject.page.data.detailLoaded, true)
+  assert.equal(reject.page.data.loading, false)
 })

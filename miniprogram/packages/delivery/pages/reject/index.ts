@@ -44,6 +44,8 @@ interface RejectData {
   taskNo: string
   loading: boolean
   detailLoaded: boolean
+  /** 详情请求代际：并发刷新时丢弃旧响应，避免覆盖新结果或重置已填表单。 */
+  loadSeq: number
   taskStatusText: string
   taskStatusTone: string
   loadError: string
@@ -67,6 +69,7 @@ Page({
     taskNo: '',
     loading: true,
     detailLoaded: false,
+    loadSeq: 0,
     taskStatusText: '',
     taskStatusTone: '',
     loadError: '',
@@ -95,9 +98,11 @@ Page({
   },
 
   async load() {
+    const seq = this.data.loadSeq + 1
     this.setData({
       loading: true,
       detailLoaded: false,
+      loadSeq: seq,
       noAccessKind: '',
       loadError: '',
       errorKind: '',
@@ -105,6 +110,7 @@ Page({
     })
     try {
       const detail = await fetchCourierTask(this.data.taskNo)
+      if (this.data.loadSeq !== seq) return
       this.setData({
         loading: false,
         detailLoaded: true,
@@ -115,6 +121,7 @@ Page({
       })
     } catch (error) {
       if (isSessionTerminated(error)) return
+      if (this.data.loadSeq !== seq) return
       if (isApiError(error) && (error.status === 403 || error.status === 404)) {
         this.setData({
           loading: false,

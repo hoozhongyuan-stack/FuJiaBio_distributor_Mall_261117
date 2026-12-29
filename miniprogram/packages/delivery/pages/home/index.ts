@@ -20,7 +20,7 @@ import { formatDateTime } from '../../../../utils/format'
 import { fenToYuan } from '../../../../utils/money'
 import { getReduceMotion } from '../../../../utils/reduceMotion'
 import { describeError, isSessionTerminated } from '../../../../utils/request'
-import { clearActingScope, clearDevMockToken, clearToken } from '../../../../utils/session'
+import { clearActingScope, clearToken } from '../../../../utils/session'
 import { skeletonGateFor, SkeletonHostPage } from '../../../../utils/skeleton'
 import { setCartBadge } from '../../../../utils/tabbar'
 
@@ -356,7 +356,6 @@ Page({
       success: (res) => {
         if (!res.confirm) return
         clearToken()
-        clearDevMockToken()
         clearActingScope()
         setCartBadge(0)
         wx.showToast({ title: '已退出登录', icon: 'none' })

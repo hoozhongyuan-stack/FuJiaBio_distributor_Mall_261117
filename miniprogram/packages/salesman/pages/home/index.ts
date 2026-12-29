@@ -8,7 +8,7 @@ import { fetchMe, fetchSalesmanPerformance } from '../../../../utils/api'
 import { fenToYuan } from '../../../../utils/money'
 import { getReduceMotion } from '../../../../utils/reduceMotion'
 import { describeError, isApiError } from '../../../../utils/request'
-import { clearActingScope, clearDevMockToken, clearToken, getActingCustomerProfile } from '../../../../utils/session'
+import { clearActingScope, clearToken, getActingCustomerProfile } from '../../../../utils/session'
 import { skeletonGateFor, SkeletonHostPage } from '../../../../utils/skeleton'
 import { setCartBadge } from '../../../../utils/tabbar'
 
@@ -170,7 +170,6 @@ Page({
       success: (res) => {
         if (!res.confirm) return
         clearToken()
-        clearDevMockToken()
         clearActingScope()
         setCartBadge(0)
         wx.showToast({ title: '已退出登录', icon: 'none' })

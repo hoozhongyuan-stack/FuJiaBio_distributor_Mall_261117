@@ -2118,7 +2118,10 @@ test('S4 静态：骨架/空态/状态标签/无硬编码色/无「暂无」/表
     assert.ok(wxml.includes('网络正常时重试一次通常能恢复'), `${base}.wxml 缺 E6 辅助文案`)
     assert.ok(wxml.includes('>重新加载<'), `${base}.wxml 缺 E6 主操作`)
     assert.ok(wxml.includes('网络已断开'), `${base}.wxml 缺表单离线 E7 主文案`)
-    assert.ok(wxml.includes('检查网络后下拉刷新，已加载的内容仍可查看'), `${base}.wxml 缺表单离线 E7 辅助文案`)
+    const offlineDesc = base.endsWith('/reject/index')
+      ? '检查网络后点击重新加载，已加载的内容仍可查看'
+      : '检查网络后下拉刷新，已加载的内容仍可查看'
+    assert.ok(wxml.includes(offlineDesc), `${base}.wxml 缺表单离线 E7 辅助文案`)
     assert.ok(wxml.includes("errorKind !== 'offline'"), `${base}.wxml 离线不得滥用 E6 文案`)
     assert.ok(!/#[0-9a-fA-F]{3,6}/.test(read(`${base}.wxss`)), `${base}.wxss 不应出现硬编码十六进制色`)
   }

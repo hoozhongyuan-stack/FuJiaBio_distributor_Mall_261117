@@ -63,6 +63,8 @@ interface SignData {
   taskNo: string
   loading: boolean
   detailLoaded: boolean
+  /** 详情请求代际：并发刷新时丢弃旧响应，避免覆盖新结果或重置已填表单。 */
+  loadSeq: number
   loadError: string
   errorKind: string
   /** 403/404 独立态：'' | 'forbidden' | 'not_found' */
@@ -131,6 +133,7 @@ Page({
     taskNo: '',
     loading: true,
     detailLoaded: false,
+    loadSeq: 0,
     loadError: '',
     errorKind: '',
     noAccessKind: '',
@@ -180,12 +183,14 @@ Page({
   },
 
   async loadDetail(keepError = false) {
+    const seq = this.data.loadSeq + 1
     this.setData(
       keepError
-        ? { loading: true, detailLoaded: false, errorKind: '', noAccessKind: '' }
+        ? { loading: true, detailLoaded: false, loadSeq: seq, errorKind: '', noAccessKind: '' }
         : {
             loading: true,
             detailLoaded: false,
+            loadSeq: seq,
             loadError: '',
             errorKind: '',
             noAccessKind: '',
@@ -202,6 +207,7 @@ Page({
     )
     try {
       const detail: CourierTaskDetail = await fetchCourierTask(this.data.taskNo)
+      if (this.data.loadSeq !== seq) return
       const items: SignItemView[] = detail.items.map((item) => ({
         order_item_id: item.order_item_id,
         product_name: item.product_name,
@@ -241,6 +247,7 @@ Page({
       }
     } catch (error) {
       if (isSessionTerminated(error)) return
+      if (this.data.loadSeq !== seq) return
       if (isApiError(error) && (error.status === 403 || error.status === 404)) {
         this.setData({
           loading: false,

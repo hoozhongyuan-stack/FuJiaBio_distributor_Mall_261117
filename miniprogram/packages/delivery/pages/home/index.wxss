@@ -4,13 +4,22 @@
 
 .account-actions {
   display: flex;
-  gap: 16rpx;
+  flex-direction: column;
+  gap: var(--space-2);
   margin-top: var(--space-3);
 }
 
 .account-btn {
-  flex: 1;
-  width: auto;
+  width: 100%;
+}
+
+.logout {
+  margin-top: 0;
+  padding: var(--space-2) 0;
+  text-align: center;
+  color: var(--color-text-tertiary);
+  font-size: var(--font-secondary-size);
+  line-height: var(--font-secondary-line-height);
 }
 
 .hero-link {

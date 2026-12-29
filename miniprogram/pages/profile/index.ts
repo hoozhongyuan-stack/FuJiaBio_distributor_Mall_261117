@@ -411,6 +411,19 @@ Page({
     // 阻止弹层内容区冒泡
   },
 
+  /** 工作台身份引导：采购客户不能直接切换工作台，说明需管理员开通并引导联系客服。 */
+  onWorkbenchEntryTap() {
+    wx.showModal({
+      title: '申请 / 切换工作台身份',
+      content: '当前身份为采购客户，业务员/配送员工作台身份需由管理员开通。如需开通或切换，请联系客服。',
+      confirmText: '联系客服',
+      cancelText: '我知道了',
+      success: (res) => {
+        if (res.confirm) this.onServiceTap()
+      },
+    })
+  },
+
   goSalesman() {
     wx.navigateTo({ url: '/packages/salesman/pages/home/index' })
   },
