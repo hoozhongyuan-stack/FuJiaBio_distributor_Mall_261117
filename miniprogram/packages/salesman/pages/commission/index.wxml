@@ -78,7 +78,7 @@
     <image class="empty__icon" src="/assets/empty/empty-permission@3x.png" mode="aspectFit" />
     <view class="empty__title">当前身份不能查看提成</view>
     <view class="empty__desc">我的提成仅对业务员本人开放，请切换业务员账号后重试</view>
-    <view class="empty__action" bindtap="goHome">回到首页</view>
+    <view class="empty__action" bindtap="goWorkbench">回到工作台</view>
   </view>
 
   <block wx:elif="{{loaded}}">

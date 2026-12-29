@@ -165,5 +165,10 @@
         <view class="btn btn-plain btn-small retry-btn" bindtap="retryExtras">重新加载</view>
       </block>
     </view>
+
+    <view class="account-actions">
+      <view class="btn btn-plain account-btn" bindtap="goBack">返回商城</view>
+      <view class="btn btn-plain account-btn" bindtap="onLogout">退出登录</view>
+    </view>
   </block>
 </view>

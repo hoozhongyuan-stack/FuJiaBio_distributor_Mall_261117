@@ -259,7 +259,7 @@ test('V2-B-04 静态：首页保留 4 主快捷 + 角色卡，移除与「我的
   assert.ok(roleBlock.includes('wx:if="{{isSalesman}}"'))
   assert.ok(roleBlock.includes('wx:elif="{{canAssist}}"'))
   assert.ok(roleBlock.includes('wx:if="{{isCourier}}"'))
-  for (const label of ['业务员工作台', '代客下单', '配送工作台']) {
+  for (const label of ['业务员工作台', '代客下单', '配送员工作台']) {
     assert.ok(roleBlock.includes(label), `角色卡缺少「${label}」`)
   }
   assert.equal((roleBlock.match(/class="secondary-entry"/g) || []).length, 3)
@@ -295,8 +295,28 @@ test('V2-B-04 静态：「我的」页功能区收敛为单一列表并承接迁
     assert.ok(profileWxml.includes(label), `我的页缺少「${label}」入口`)
     assert.ok(profileWxml.includes(`bindtap="${handler}"`), `我的页缺少 ${handler} 绑定`)
   }
-  assert.equal((profileWxml.match(/class="row-line entry-row"/g) || []).length, entries.length)
+  const moreBlock = profileWxml.slice(
+    profileWxml.indexOf('<view class="card-title">更多功能</view>'),
+    profileWxml.indexOf('<view class="logout"'),
+  )
+  assert.equal((moreBlock.match(/class="row-line entry-row"/g) || []).length, entries.length)
   assert.equal((profileWxml.match(/<view class="card-title">更多功能<\/view>/g) || []).length, 1)
+
+  // 工作台入口卡：我的订单卡之后、更多功能之前；已审核且非代客展示，不按角色分别隐藏
+  const workbenchStart = profileWxml.indexOf('wx:if="{{approved && !acting}}"')
+  assert.ok(workbenchStart > profileWxml.indexOf('我的订单卡'), '工作台入口卡应在我的订单卡之后')
+  assert.ok(workbenchStart < profileWxml.indexOf('更多功能'), '工作台入口卡应在更多功能卡之前')
+  const workbenchBlock = profileWxml.slice(
+    profileWxml.lastIndexOf('<view class="card"', workbenchStart),
+    profileWxml.indexOf('</view>\n\n    <!-- 功能区', workbenchStart),
+  )
+  for (const [label, handler] of [
+    ['业务员工作台', 'goSalesman'],
+    ['配送员工作台', 'goDelivery'],
+  ]) {
+    assert.ok(workbenchBlock.includes(label), `工作台入口卡缺少「${label}」`)
+    assert.ok(workbenchBlock.includes(`bindtap="${handler}"`), `工作台入口卡缺少 ${handler}`)
+  }
 
   // D7 唯一归属：分类入口只保留 TabBar / 首页「快速订货」，我的页不再保留第三入口
   assert.ok(!profileWxml.includes('去分类选购'), '我的页不应保留「去分类选购」行')

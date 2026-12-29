@@ -156,5 +156,10 @@
       </view>
       <image class="entry-chevron" src="/packages/salesman/assets/icons/neutral/chevron-right@3x.png" mode="aspectFit" />
     </view>
+
+    <view class="account-actions">
+      <view class="btn btn-plain account-btn" bindtap="goIndex">返回商城</view>
+      <view class="btn btn-plain account-btn" bindtap="onLogout">退出登录</view>
+    </view>
   </block>
 </view>

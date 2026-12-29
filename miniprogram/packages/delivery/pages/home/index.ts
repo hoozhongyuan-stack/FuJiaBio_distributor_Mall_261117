@@ -20,7 +20,9 @@ import { formatDateTime } from '../../../../utils/format'
 import { fenToYuan } from '../../../../utils/money'
 import { getReduceMotion } from '../../../../utils/reduceMotion'
 import { describeError, isSessionTerminated } from '../../../../utils/request'
+import { clearActingScope, clearDevMockToken, clearToken } from '../../../../utils/session'
 import { skeletonGateFor, SkeletonHostPage } from '../../../../utils/skeleton'
+import { setCartBadge } from '../../../../utils/tabbar'
 
 interface CashItemView {
   task_no: string
@@ -342,5 +344,24 @@ Page({
 
   goBack() {
     wx.reLaunch({ url: '/pages/index/index' })
+  },
+
+  /** 退出登录：二次确认后清理真实/开发期令牌与代客范围，回首页。 */
+  onLogout() {
+    wx.showModal({
+      title: '退出登录',
+      content: '退出后需要重新登录才能使用工作台',
+      confirmText: '退出',
+      cancelText: '取消',
+      success: (res) => {
+        if (!res.confirm) return
+        clearToken()
+        clearDevMockToken()
+        clearActingScope()
+        setCartBadge(0)
+        wx.showToast({ title: '已退出登录', icon: 'none' })
+        wx.reLaunch({ url: '/pages/index/index' })
+      },
+    })
   },
 })

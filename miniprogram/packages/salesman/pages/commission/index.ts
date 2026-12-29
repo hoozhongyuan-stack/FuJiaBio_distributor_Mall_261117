@@ -415,7 +415,7 @@ Page({
     void this.load('month', target)
   },
 
-  goHome() {
-    wx.reLaunch({ url: '/pages/index/index' })
+  goWorkbench() {
+    wx.reLaunch({ url: '/packages/salesman/pages/home/index' })
   },
 })

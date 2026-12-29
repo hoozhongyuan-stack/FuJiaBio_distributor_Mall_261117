@@ -62,8 +62,11 @@ interface SignResultView {
 interface SignData {
   taskNo: string
   loading: boolean
+  detailLoaded: boolean
   loadError: string
   errorKind: string
+  /** 403/404 独立态：'' | 'forbidden' | 'not_found' */
+  noAccessKind: string
   canSign: boolean
   requestId: string
   signerName: string
@@ -127,8 +130,10 @@ Page({
   data: {
     taskNo: '',
     loading: true,
+    detailLoaded: false,
     loadError: '',
     errorKind: '',
+    noAccessKind: '',
     canSign: true,
     requestId: '',
     signerName: '',
@@ -177,11 +182,13 @@ Page({
   async loadDetail(keepError = false) {
     this.setData(
       keepError
-        ? { loading: true, errorKind: '' }
+        ? { loading: true, detailLoaded: false, errorKind: '', noAccessKind: '' }
         : {
             loading: true,
+            detailLoaded: false,
             loadError: '',
             errorKind: '',
+            noAccessKind: '',
             requestId: '',
             errorMessage: '',
             fieldErrors: [],
@@ -210,6 +217,8 @@ Page({
       const canSign = detail.allowed_actions.indexOf('sign') >= 0
       this.setData({
         loading: false,
+        detailLoaded: true,
+        noAccessKind: '',
         items,
         recovery: [],
         signerName: detail.receiver,
@@ -232,9 +241,22 @@ Page({
       }
     } catch (error) {
       if (isSessionTerminated(error)) return
+      if (isApiError(error) && (error.status === 403 || error.status === 404)) {
+        this.setData({
+          loading: false,
+          detailLoaded: false,
+          noAccessKind: error.status === 403 ? 'forbidden' : 'not_found',
+          loadError: '',
+          errorKind: '',
+          requestId: '',
+        })
+        return
+      }
       const view = describeError(error)
       this.setData({
         loading: false,
+        detailLoaded: false,
+        noAccessKind: '',
         errorKind: isOfflineError(error) ? 'offline' : 'failed',
         loadError: view.message,
         requestId: view.request_id,
@@ -470,6 +492,7 @@ Page({
   },
 
   async onSubmit() {
+    if (this.data.loading || !this.data.detailLoaded) return
     if (this.data.submitting || !this.data.canSign || this.data.result !== null) return
     if (this.data.uploadingProof) {
       this.setData({ errorMessage: '签收凭证上传中，请稍候' })
@@ -634,5 +657,10 @@ Page({
         wx.redirectTo({ url: '/packages/delivery/pages/tasks/index' })
       },
     })
+  },
+
+  /** 403/404 出口：直接回配送员工作台，避免停留在失效任务上重试。 */
+  goWorkbench() {
+    wx.reLaunch({ url: '/packages/delivery/pages/home/index' })
   },
 })

@@ -25,6 +25,7 @@ import { describeError, isApiError } from '../../utils/request'
 import {
   clearActingScope,
   clearToken,
+  getActingCustomerId,
   getIdentityKind,
   hasToken,
 } from '../../utils/session'
@@ -50,6 +51,7 @@ type ProfileData = {
   noProfile: boolean
   profile: CustomerProfile | null
   approved: boolean
+  acting: boolean
   companyName: string
   contactName: string
   phone: string
@@ -91,6 +93,7 @@ const initialData: ProfileData = {
   noProfile: false,
   profile: null,
   approved: false,
+  acting: false,
   companyName: '',
   contactName: '',
   phone: '',
@@ -130,7 +133,11 @@ Page({
   data: initialData as ProfileData,
 
   onShow() {
-    this.setData({ reduceMotion: getReduceMotion(), devMock: isDevMockSession() })
+    this.setData({
+      reduceMotion: getReduceMotion(),
+      devMock: isDevMockSession(),
+      acting: getActingCustomerId() !== null,
+    })
     syncTabBar(this, 3)
     void this.load()
   },
@@ -420,6 +427,7 @@ Page({
       loggedIn: false,
       profile: null,
       approved: false,
+      acting: false,
       forbidden: false,
       noProfile: false,
       errorMessage: '',

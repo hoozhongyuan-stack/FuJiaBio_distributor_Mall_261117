@@ -43,10 +43,13 @@ interface RejectFieldError {
 interface RejectData {
   taskNo: string
   loading: boolean
+  detailLoaded: boolean
   taskStatusText: string
   taskStatusTone: string
   loadError: string
   errorKind: string
+  /** 403/404 独立态：'' | 'forbidden' | 'not_found' */
+  noAccessKind: string
   requestId: string
   issueTypes: string[]
   issueType: string
@@ -62,11 +65,13 @@ interface RejectData {
 Page({
   data: {
     taskNo: '',
-    loading: false,
+    loading: true,
+    detailLoaded: false,
     taskStatusText: '',
     taskStatusTone: '',
     loadError: '',
     errorKind: '',
+    noAccessKind: '',
     requestId: '',
     issueTypes: DELIVERY_ISSUE_TYPES,
     issueType: '',
@@ -83,27 +88,49 @@ Page({
     const taskNo = query.task_no === undefined ? '' : decodeURIComponent(query.task_no)
     this.setData({ taskNo })
     if (taskNo === '') {
-      this.setData({ loadError: '缺少任务号' })
+      this.setData({ loading: false, loadError: '缺少任务号' })
       return
     }
     void this.load()
   },
 
   async load() {
-    this.setData({ loading: true, loadError: '', errorKind: '', requestId: '' })
+    this.setData({
+      loading: true,
+      detailLoaded: false,
+      noAccessKind: '',
+      loadError: '',
+      errorKind: '',
+      requestId: '',
+    })
     try {
       const detail = await fetchCourierTask(this.data.taskNo)
       this.setData({
         loading: false,
+        detailLoaded: true,
+        noAccessKind: '',
         errorKind: '',
         taskStatusText: deliveryTaskStatusText(detail.status),
         taskStatusTone: deliveryTaskStatusTone(detail.status),
       })
     } catch (error) {
       if (isSessionTerminated(error)) return
+      if (isApiError(error) && (error.status === 403 || error.status === 404)) {
+        this.setData({
+          loading: false,
+          detailLoaded: false,
+          noAccessKind: error.status === 403 ? 'forbidden' : 'not_found',
+          loadError: '',
+          errorKind: '',
+          requestId: '',
+        })
+        return
+      }
       const view = describeError(error)
       this.setData({
         loading: false,
+        detailLoaded: false,
+        noAccessKind: '',
         errorKind: isOfflineError(error) ? 'offline' : 'failed',
         loadError: view.message,
         requestId: view.request_id,
@@ -151,6 +178,7 @@ Page({
   },
 
   async onSubmit() {
+    if (this.data.loading || !this.data.detailLoaded) return
     if (this.data.submitting) return
     const composed = composeIssueReason(this.data.issueType, this.data.reason)
     if (composed === '') {
@@ -192,6 +220,7 @@ Page({
   },
 
   async submitReject(reason: string) {
+    if (this.data.loading || !this.data.detailLoaded) return
     if (this.data.submitting) return
     this.setData({ submitting: true, errorMessage: '', requestId: '', fieldErrors: [] })
     const action = this.data.action
@@ -269,5 +298,10 @@ Page({
         wx.redirectTo({ url: '/packages/delivery/pages/tasks/index' })
       },
     })
+  },
+
+  /** 403/404 出口：直接回配送员工作台，避免停留在失效任务上重试。 */
+  goWorkbench() {
+    wx.reLaunch({ url: '/packages/delivery/pages/home/index' })
   },
 })
