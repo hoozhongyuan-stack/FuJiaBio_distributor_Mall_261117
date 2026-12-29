@@ -2,7 +2,8 @@
  * 我的发票（MP-P14 / W-08）：
  * - 申请列表：`GET /customers/me/invoice-applications`，支持 `status` 与 `order_no` 筛选（B3/B-05）、分页；
  * - 发票抬头管理：顶部入口打开弹层，复用 `GET/POST/PUT/DELETE /customers/me/invoice-titles*` 与订单详情抬头表单校验；
- * - 详情/文件入口按权限占位：后端申请摘要不含发票号/文件字段，详情弹层只展示已有字段并明确提示文件入口未开放；
+ * - 详情与文件：`GET /invoice-applications/{no}`、`GET /invoices/{invoice_no}` 回显发票号/状态/开具日期/红冲，
+ *   附件经 `GET /files/{file_id}` 鉴权下载后打开（PDF 用 openDocument，图片回退 previewImage）；
  * - 空态区分 E1（正常无申请，引导去已完成订单申请开票）与 E2（筛选无结果，清空筛选条件）；
  * - 403 走 E3，8s 超时 E6，离线 E7，骨架/空态/提示条按规范；422 字段走 fieldLabel 中文。
  */
@@ -10,6 +11,9 @@
 import {
   createInvoiceTitle,
   deleteInvoiceTitle,
+  downloadInvoiceFile,
+  fetchInvoice,
+  fetchInvoiceApplication,
   fetchInvoiceTitles,
   fetchMyInvoiceApplications,
   InvoiceApplication,
@@ -19,6 +23,8 @@ import {
 import {
   fieldLabel,
   invoiceApplicationStatusText,
+  invoiceStatusText,
+  invoiceTypeText,
   toInvoiceTitleInput,
   validateInvoiceTitleForm,
 } from '../../../utils/customer'
@@ -29,6 +35,12 @@ import { describeError, isApiError } from '../../../utils/request'
 import { skeletonGateFor, SkeletonHostPage } from '../../../utils/skeleton'
 
 const PAGE_SIZE = 20
+
+interface RedFlushRowView {
+  red_invoice_no: string
+  amount_text: string
+  reason: string
+}
 
 interface InvoiceRowView {
   application_no: string
@@ -41,6 +53,11 @@ interface InvoiceRowView {
   status_text: string
   status_tone: string
   reject_reason: string
+  invoice_no: string
+  invoice_status: string | null
+  invoice_status_text: string
+  issued_date: string
+  invoice_file_id: number | null
 }
 
 interface TitleView {
@@ -72,6 +89,18 @@ interface InvoiceListData {
   errorKind: string
   detailVisible: boolean
   detailItem: InvoiceRowView | null
+  detailLoading: boolean
+  detailError: string
+  detailRequestId: string
+  invoiceTypeLabel: string
+  invoiceAmountText: string
+  redFlushedText: string
+  fileId: number | null
+  canOpenFile: boolean
+  openingFile: boolean
+  fileError: string
+  fileRequestId: string
+  redFlushes: RedFlushRowView[]
   fileNotice: string
   titlesVisible: boolean
   titlesLoading: boolean
@@ -131,7 +160,47 @@ function toRow(application: InvoiceApplication): InvoiceRowView {
     status_text: invoiceApplicationStatusText(application.status),
     status_tone: statusTone(application.status),
     reject_reason: application.reject_reason === null ? '' : application.reject_reason,
+    invoice_no: application.invoice_no === null ? '' : application.invoice_no,
+    invoice_status: application.invoice_status,
+    invoice_status_text: invoiceStatusText(application.invoice_status),
+    issued_date: application.issued_date === null ? '' : application.issued_date,
+    invoice_file_id: application.invoice_file_id,
   }
+}
+
+function unissuedNotice(application: InvoiceApplication): string {
+  if (application.status === 'rejected') {
+    return '申请已被驳回，不会生成发票文件；可查看驳回原因后重新申请。'
+  }
+  if (application.status === 'accepted') {
+    return '商家已受理，完成开票后可在此查看发票号并下载发票文件。'
+  }
+  if (application.status === 'issued') {
+    return '申请状态为已开具，但发票信息尚未同步完整，请稍后刷新重试。'
+  }
+  return '申请已提交，商家受理并开具后可在此下载发票文件。'
+}
+
+function isPositiveFileId(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0
+}
+
+/** 发票 PDF 附件无扩展名时显式按 pdf 打开；图片或 PDF 打开失败回退图片预览。 */
+function openInvoiceFilePath(filePath: string): void {
+  if (/\.(png|jpe?g|webp)$/i.test(filePath)) {
+    wx.previewImage({ urls: [filePath], current: filePath })
+    return
+  }
+  if (typeof wx.openDocument === 'function') {
+    wx.openDocument({
+      filePath,
+      fileType: 'pdf',
+      showMenu: true,
+      fail: () => wx.previewImage({ urls: [filePath], current: filePath }),
+    })
+    return
+  }
+  wx.previewImage({ urls: [filePath], current: filePath })
 }
 
 function isOfflineError(error: unknown): boolean {
@@ -189,7 +258,19 @@ Page({
     errorKind: '',
     detailVisible: false,
     detailItem: null,
-    fileNotice: '发票文件下载入口按权限占位：当前申请摘要不含发票号与文件字段，开票完成后的文件下载将在后续批次接入。',
+    detailLoading: false,
+    detailError: '',
+    detailRequestId: '',
+    invoiceTypeLabel: '',
+    invoiceAmountText: '',
+    redFlushedText: '',
+    fileId: null,
+    canOpenFile: false,
+    openingFile: false,
+    fileError: '',
+    fileRequestId: '',
+    redFlushes: [],
+    fileNotice: '',
     titlesVisible: false,
     titlesLoading: false,
     titlesLoaded: false,
@@ -415,7 +496,130 @@ Page({
     if (applicationNo === undefined || applicationNo === '') return
     const target = this.data.items.find((item) => item.application_no === applicationNo)
     if (target === undefined) return
-    this.setData({ detailVisible: true, detailItem: target })
+    this.setData({
+      detailVisible: true,
+      detailItem: target,
+      detailLoading: true,
+      detailError: '',
+      detailRequestId: '',
+      fileError: '',
+      fileRequestId: '',
+      fileNotice: '',
+      canOpenFile: isPositiveFileId(target.invoice_file_id),
+      fileId: target.invoice_file_id,
+      invoiceTypeLabel: '',
+      invoiceAmountText: '',
+      redFlushedText: '',
+      redFlushes: [],
+    })
+    void this.loadDetail(applicationNo)
+  },
+
+  async loadDetail(applicationNo: string) {
+    if (applicationNo === '') return
+    this.setData({ detailLoading: true, detailError: '', detailRequestId: '' })
+    let application: InvoiceApplication
+    try {
+      application = await fetchInvoiceApplication(applicationNo)
+    } catch (error) {
+      if (!this.data.detailVisible || this.data.detailItem === null || this.data.detailItem.application_no !== applicationNo) return
+      const view = describeError(error)
+      this.setData({
+        detailLoading: false,
+        detailError: requestErrorMessage(error),
+        detailRequestId: view.request_id,
+        fileError: '',
+        fileRequestId: '',
+      })
+      return
+    }
+
+    if (!this.data.detailVisible || this.data.detailItem === null || this.data.detailItem.application_no !== applicationNo) return
+
+    let row = toRow(application)
+    let fileId: number | null = isPositiveFileId(application.invoice_file_id) ? application.invoice_file_id : null
+    let fileNotice = unissuedNotice(application)
+    let invoiceTypeLabel = ''
+    let invoiceAmountText = ''
+    let redFlushedText = ''
+    let redFlushes: RedFlushRowView[] = []
+    let fileError = ''
+    let fileRequestId = ''
+
+    if (application.invoice_no !== null && application.invoice_no !== '') {
+      try {
+        const invoice = await fetchInvoice(application.invoice_no)
+        if (!this.data.detailVisible || this.data.detailItem === null || this.data.detailItem.application_no !== applicationNo) return
+        const invoiceFileId = isPositiveFileId(invoice.file_id) ? invoice.file_id : fileId
+        fileId = invoiceFileId
+        row = {
+          ...row,
+          invoice_no: invoice.invoice_no,
+          invoice_status: invoice.status,
+          invoice_status_text: invoiceStatusText(invoice.status),
+          issued_date: invoice.issued_date === undefined ? row.issued_date : invoice.issued_date,
+          invoice_file_id: fileId,
+        }
+        invoiceTypeLabel = invoiceTypeText(invoice.invoice_type)
+        invoiceAmountText = fenTextOrDash(invoice.amount_cent)
+        redFlushedText = fenTextOrDash(invoice.red_flushed_cent)
+        redFlushes = (invoice.red_flushes === undefined ? [] : invoice.red_flushes).map((entry) => ({
+          red_invoice_no: entry.red_invoice_no,
+          amount_text: fenTextOrDash(entry.amount_cent),
+          reason: entry.reason,
+        }))
+        const canDownload = isPositiveFileId(fileId)
+        if (canDownload) {
+          fileNotice =
+            invoice.status === 'fully_red_flushed'
+              ? '该发票已全额红冲，原票附件可查看，请结合红冲记录核对。'
+              : invoice.status === 'partially_red_flushed'
+                ? '该发票存在部分红冲，请结合红冲记录核对金额。'
+                : '发票附件经服务端鉴权后打开。'
+        } else {
+          fileNotice = '已获取发票信息，但附件编号无效，请稍后刷新重试。'
+        }
+      } catch (error) {
+        if (!this.data.detailVisible || this.data.detailItem === null || this.data.detailItem.application_no !== applicationNo) return
+        const view = describeError(error)
+        fileError = `发票详情加载失败：${requestErrorMessage(error)}`
+        fileRequestId = view.request_id
+        fileNotice = isPositiveFileId(fileId)
+          ? '已回显申请中的发票信息，可直接打开附件或重试发票详情。'
+          : '发票详情暂未加载成功，请点击重试。'
+      }
+    }
+
+    const canOpenFile = isPositiveFileId(fileId)
+    this.setData({
+      detailLoading: false,
+      detailItem: row,
+      items: this.data.items.map((item) => (item.application_no === applicationNo ? row : item)),
+      invoiceTypeLabel,
+      invoiceAmountText,
+      redFlushedText,
+      redFlushes,
+      fileId,
+      canOpenFile,
+      fileNotice,
+      fileError,
+      fileRequestId,
+    })
+  },
+
+  retryDetail() {
+    if (this.data.detailItem === null || this.data.detailLoading) return
+    void this.loadDetail(this.data.detailItem.application_no)
+  },
+
+  copyDetailRequestId() {
+    if (this.data.detailRequestId === '') return
+    wx.setClipboardData({ data: this.data.detailRequestId })
+  },
+
+  copyFileRequestId() {
+    if (this.data.fileRequestId === '') return
+    wx.setClipboardData({ data: this.data.fileRequestId })
   },
 
   closeDetail() {
@@ -426,8 +630,25 @@ Page({
     // 阻止弹层内容区冒泡
   },
 
-  onFileEntry() {
-    wx.showToast({ title: '发票文件下载后续开放', icon: 'none' })
+  async onFileEntry() {
+    if (this.data.openingFile || this.data.detailLoading) return
+    const fileId = this.data.fileId
+    if (!this.data.canOpenFile || fileId === null || !isPositiveFileId(fileId)) {
+      wx.showToast({ title: '发票尚未开具完成，开具后可下载', icon: 'none' })
+      return
+    }
+    this.setData({ openingFile: true, fileError: '', fileRequestId: '' })
+    try {
+      const filePath = await downloadInvoiceFile(fileId)
+      openInvoiceFilePath(filePath)
+    } catch (error) {
+      const view = describeError(error)
+      const message = view.message === '' ? '发票文件打开失败，请稍后重试' : view.message
+      this.setData({ fileError: message, fileRequestId: view.request_id })
+      wx.showToast({ title: message, icon: 'none' })
+    } finally {
+      this.setData({ openingFile: false })
+    }
   },
 
   onOpenTitles() {

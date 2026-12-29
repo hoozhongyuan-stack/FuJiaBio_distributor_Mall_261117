@@ -113,6 +113,9 @@
         <view class="tag--status status-tone--{{item.status_tone}} invoice-status">{{item.status_text}}</view>
       </view>
       <view class="muted invoice-line">抬头 {{item.title_name}} · 税号 {{item.tax_no_text}}</view>
+      <view class="muted invoice-line" wx:if="{{item.invoice_no}}">
+        发票号 <text class="mono num">{{item.invoice_no}}</text> · {{item.invoice_status_text}} · {{item.issued_date}}
+      </view>
       <view class="row invoice-foot">
         <view class="muted">申请号 <text class="mono num">{{item.application_no}}</text></view>
         <view class="price num">¥{{item.amount_text}}</view>
@@ -129,13 +132,14 @@
     <view class="muted list-tip" wx:else>没有更多了</view>
   </block>
 
-  <!-- 申请详情弹层：展示已有申请字段，发票文件入口按权限占位 -->
+  <!-- 发票详情弹层：GET /invoice-applications/{no} 与 GET /invoices/{invoice_no} 实时回显 -->
   <view class="sheet-mask" wx:if="{{detailVisible}}" bindtap="closeDetail">
     <view class="sheet" catchtap="noop">
       <view class="row sheet-head">
-        <view class="sheet-title">发票申请详情</view>
+        <view class="sheet-title">发票详情</view>
         <view class="sheet-close" bindtap="closeDetail">关闭</view>
       </view>
+      <view class="muted" wx:if="{{detailLoading}}">正在刷新发票详情…</view>
       <block wx:if="{{detailItem}}">
         <view class="row-line">
           <view class="muted">申请状态</view>
@@ -165,10 +169,56 @@
           <view class="muted">可开票额度</view>
           <view class="num">¥{{detailItem.available_text}}</view>
         </view>
+        <view class="row-line" wx:if="{{invoiceTypeLabel}}">
+          <view class="muted">发票类型</view>
+          <view>{{invoiceTypeLabel}}</view>
+        </view>
+        <view class="row-line" wx:if="{{detailItem.invoice_no}}">
+          <view class="muted">发票号码</view>
+          <view class="mono num">{{detailItem.invoice_no}}</view>
+        </view>
+        <view class="row-line" wx:if="{{detailItem.invoice_no}}">
+          <view class="muted">发票状态</view>
+          <view>{{detailItem.invoice_status_text}}</view>
+        </view>
+        <view class="row-line" wx:if="{{detailItem.issued_date}}">
+          <view class="muted">开具日期</view>
+          <view class="num">{{detailItem.issued_date}}</view>
+        </view>
+        <view class="row-line" wx:if="{{invoiceAmountText}}">
+          <view class="muted">票面金额</view>
+          <view class="num">¥{{invoiceAmountText}}</view>
+        </view>
+        <view class="row-line" wx:if="{{redFlushedText}}">
+          <view class="muted">累计红冲</view>
+          <view class="num">¥{{redFlushedText}}</view>
+        </view>
         <view class="muted reject-line" wx:if="{{detailItem.reject_reason}}">驳回原因：{{detailItem.reject_reason}}</view>
-        <view class="muted file-notice">{{fileNotice}}</view>
-        <view class="btn btn-plain btn-small file-btn btn-disabled" bindtap="onFileEntry">发票文件（后续开放）</view>
       </block>
+      <view class="notice-bar notice-danger form-error" wx:if="{{detailError}}">
+        <text>{{detailError}}</text>
+        <view class="detail-error-actions">
+          <text class="detail-retry-link" bindtap="retryDetail">重试</text>
+          <text wx:if="{{detailRequestId}}" class="muted detail-req-id" bindtap="copyDetailRequestId">复制 request_id</text>
+        </view>
+      </view>
+      <view wx:if="{{fileError}}">
+        <view class="notice-bar notice-danger">{{fileError}}</view>
+        <view class="muted detail-req-id" wx:if="{{fileRequestId}}" bindtap="copyFileRequestId">request_id：{{fileRequestId}}（点击复制）</view>
+        <view class="detail-retry-link file-retry-link" bindtap="retryDetail">重试加载发票详情</view>
+      </view>
+      <view class="red-flush-box" wx:if="{{redFlushes.length > 0}}">
+        <view class="font-bold">红冲记录</view>
+        <view class="muted red-flush-line" wx:for="{{redFlushes}}" wx:key="red_invoice_no">
+          红冲票号 {{item.red_invoice_no}} · 金额 ¥{{item.amount_text}} · 原因：{{item.reason}}
+        </view>
+      </view>
+      <view class="muted file-notice" wx:if="{{fileNotice && !detailLoading}}">{{fileNotice}}</view>
+      <view
+        wx:if="{{canOpenFile}}"
+        class="btn btn-primary btn-small file-btn {{openingFile ? 'btn-disabled' : ''}}"
+        bindtap="onFileEntry"
+      >{{openingFile ? '正在打开…' : '查看 / 下载发票文件'}}</view>
     </view>
   </view>
 

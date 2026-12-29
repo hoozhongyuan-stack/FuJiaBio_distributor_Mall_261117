@@ -208,7 +208,11 @@
       </view>
     </view>
 
-    <view class="pay-hint" wx:if="{{payHint}}">{{payHint}}</view>
+    <view class="pay-hint" wx:if="{{payHint}}">
+      <view>{{payHint}}</view>
+      <view class="pay-request-id" wx:if="{{payRequestId}}" bindtap="copyPayRequestId">request_id：{{payRequestId}}（点击复制）</view>
+      <view class="pay-retry-link" wx:if="{{canRetryPaySync && !paySyncRequired && !paying}}" bindtap="onRetryPaymentSync">重新确认支付结果 ›</view>
+    </view>
 
     <view class="error-box" wx:if="{{errorMessage}}">
       <view>{{errorMessage}}</view>
@@ -222,9 +226,12 @@
       <view class="price total num">¥{{payableText}}</view>
     </view>
     <view class="row-gap detail-bar-actions" wx:if="{{order.status === 'pending_payment'}}">
-      <view class="btn btn-danger btn-small {{canCancel ? '' : 'btn-disabled'}}" bindtap="onCancel">取消订单</view>
-      <view class="btn btn-primary btn-small {{canPay && !paying ? '' : 'btn-disabled'}}" bindtap="onPay">
-        {{paying ? '支付中…' : '去支付'}}
+      <view class="btn btn-danger btn-small {{canCancel && !paying ? '' : 'btn-disabled'}}" bindtap="onCancel">取消订单</view>
+      <view class="btn btn-primary btn-small" wx:if="{{paySyncRequired && paymentNo}}" bindtap="onRetryPaymentSync">
+        {{paying ? '确认中…' : '重新确认'}}
+      </view>
+      <view class="btn btn-primary btn-small {{canPay && !paying ? '' : 'btn-disabled'}}" wx:else bindtap="onPay">
+        {{paying ? '支付中…' : payButtonText}}
       </view>
     </view>
     <view class="row-gap detail-bar-actions" wx:elif="{{order.status === 'completed'}}">
@@ -253,8 +260,23 @@
         <view class="row-line"><view class="muted">申请状态</view><view>{{invoiceStatusText}}</view></view>
         <view class="row-line"><view class="muted">发票抬头</view><view>{{invoiceTitleLabel}}</view></view>
         <view class="row-line"><view class="muted">开票金额</view><view class="num">¥{{invoiceAmountText}}</view></view>
+        <view class="row-line" wx:if="{{invoiceNo}}"><view class="muted">发票号码</view><view class="mono num">{{invoiceNo}}</view></view>
+        <view class="row-line" wx:if="{{invoiceNo}}"><view class="muted">发票状态</view><view>{{invoiceFactStatusText}}</view></view>
+        <view class="row-line" wx:if="{{invoiceIssuedDate}}"><view class="muted">开具日期</view><view class="num">{{invoiceIssuedDate}}</view></view>
         <view class="error-box" wx:if="{{invoiceRejectReason}}">驳回原因：{{invoiceRejectReason}}</view>
-        <view class="muted invoice-tip">商家受理并开具后，可在「我的发票」查看（后续批次开放）。</view>
+        <view class="muted invoice-tip" wx:if="{{invoiceDetailLoading}}">正在刷新发票详情…</view>
+        <view class="error-box" wx:if="{{invoiceError}}">
+          <view>{{invoiceError}}</view>
+          <view class="error-actions" wx:if="{{invoiceRequestId}}" bindtap="copyInvoiceRequestId">复制 request_id：{{invoiceRequestId}}</view>
+          <view class="invoice-detail-link" bindtap="retryInvoiceDetail">重试加载</view>
+        </view>
+        <view class="muted invoice-tip">{{invoiceNo ? '可查看或下载已开具的发票文件，也可前往「我的发票」查看红冲明细。' : '商家受理并开具后，发票号码与发票文件会显示在此处。'}}</view>
+        <view
+          wx:if="{{invoiceFileId}}"
+          class="btn btn-primary btn-small {{invoiceOpeningFile ? 'btn-disabled' : ''}}"
+          bindtap="onOpenInvoiceFile"
+        >{{invoiceOpeningFile ? '正在打开…' : '查看 / 下载发票文件'}}</view>
+        <view class="invoice-detail-link invoice-list-link" bindtap="goInvoiceList">在「我的发票」中查看 ›</view>
       </block>
 
       <block wx:else>

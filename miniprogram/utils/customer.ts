@@ -315,3 +315,22 @@ export function invoiceApplicationStatusText(status: string): string {
   const text = INVOICE_APPLICATION_STATUS_TEXT[status]
   return text === undefined ? status : text
 }
+
+const INVOICE_STATUS_TEXT: Record<string, string> = {
+  issued: '已开具',
+  partially_red_flushed: '部分红冲',
+  fully_red_flushed: '已红冲',
+}
+
+/** 已开发票状态文案（`invoice_status` / `Invoice.status`）；未开票返回「未开具」。 */
+export function invoiceStatusText(status: string | null | undefined): string {
+  if (status === null || status === undefined || status === '') return '未开具'
+  const text = INVOICE_STATUS_TEXT[status]
+  return text === undefined ? status : text
+}
+
+export function invoiceTypeText(type: string): string {
+  if (type === 'normal') return '电子普通发票'
+  if (type === 'special') return '增值税专用发票'
+  return type
+}

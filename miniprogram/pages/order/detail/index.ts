@@ -10,6 +10,8 @@ import {
   cancelOrder,
   createInvoiceTitle,
   createPayment,
+  downloadInvoiceFile,
+  fetchInvoiceApplication,
   fetchInvoiceTitles,
   fetchMyAfterSales,
   fetchMyInvoiceApplications,
@@ -17,6 +19,7 @@ import {
   InvoiceApplication,
   InvoiceTitle,
   Order,
+  PaymentResult,
 } from '../../../utils/api'
 import {
   afterSaleEntryHint,
@@ -25,6 +28,7 @@ import {
 } from '../../../utils/aftersale'
 import {
   invoiceApplicationStatusText,
+  invoiceStatusText,
   parseInvoiceAmount,
   toInvoiceTitleInput,
   validateInvoiceTitleForm,
@@ -36,15 +40,23 @@ import {
   formatDateTime,
   orderStatusText,
   paymentMethodText,
-  paymentStatusText,
   priceSourceText,
   slotText,
   statusText,
 } from '../../../utils/format'
 import { fenTextOrDash, fenToYuan } from '../../../utils/money'
-import { invokeWechatPay } from '../../../utils/payment'
+import {
+  convergePayment,
+  invokeWechatPay,
+  PaymentConvergenceResult,
+} from '../../../utils/payment'
 import { getReduceMotion } from '../../../utils/reduceMotion'
-import { describeError, isApiError, newIdempotencyKey } from '../../../utils/request'
+import {
+  describeError,
+  isApiError,
+  isSessionTerminated,
+  newIdempotencyKey,
+} from '../../../utils/request'
 import { getIdentityKind } from '../../../utils/session'
 import { skeletonGateFor, SkeletonHostPage } from '../../../utils/skeleton'
 
@@ -116,6 +128,12 @@ type DetailData = {
   invoiceAmountText: string
   invoiceTitleLabel: string
   invoiceRejectReason: string
+  invoiceNo: string
+  invoiceFactStatusText: string
+  invoiceIssuedDate: string
+  invoiceFileId: number | null
+  invoiceOpeningFile: boolean
+  invoiceDetailLoading: boolean
   invoiceVisible: boolean
   invoiceDetailView: boolean
   invoiceLoading: boolean
@@ -139,6 +157,12 @@ type DetailData = {
   payKey: string
   cancelKey: string
   payHint: string
+  paymentNo: string
+  paymentStatus: string
+  payButtonText: string
+  paySyncRequired: boolean
+  canRetryPaySync: boolean
+  payRequestId: string
   noticeMessage: string
   reduceMotion: boolean
   skeletonState: string
@@ -158,6 +182,26 @@ function isStaffViewer(): boolean {
   } catch {
     return false
   }
+}
+
+const activePayPages = new WeakSet<object>()
+
+/** 发票 PDF 附件无扩展名时显式按 pdf 打开；图片或 PDF 打开失败回退图片预览。 */
+function openInvoiceFilePath(filePath: string): void {
+  if (/\.(png|jpe?g|webp)$/i.test(filePath)) {
+    wx.previewImage({ urls: [filePath], current: filePath })
+    return
+  }
+  if (typeof wx.openDocument === 'function') {
+    wx.openDocument({
+      filePath,
+      fileType: 'pdf',
+      showMenu: true,
+      fail: () => wx.previewImage({ urls: [filePath], current: filePath }),
+    })
+    return
+  }
+  wx.previewImage({ urls: [filePath], current: filePath })
 }
 
 Page({
@@ -202,6 +246,12 @@ Page({
     invoiceAmountText: '—',
     invoiceTitleLabel: '',
     invoiceRejectReason: '',
+    invoiceNo: '',
+    invoiceFactStatusText: '',
+    invoiceIssuedDate: '',
+    invoiceFileId: null,
+    invoiceOpeningFile: false,
+    invoiceDetailLoading: false,
     invoiceVisible: false,
     invoiceDetailView: false,
     invoiceLoading: false,
@@ -225,6 +275,12 @@ Page({
     payKey: '',
     cancelKey: '',
     payHint: '',
+    paymentNo: '',
+    paymentStatus: '',
+    payButtonText: '去支付',
+    paySyncRequired: false,
+    canRetryPaySync: false,
+    payRequestId: '',
     noticeMessage: '',
     reduceMotion: false,
     skeletonState: 'loading',
@@ -380,8 +436,15 @@ Page({
           : order.remark.trim(),
       canPay:
         !this.data.staffReadOnly &&
+        !this.data.paySyncRequired &&
+        this.data.paymentStatus !== 'unknown' &&
+        this.data.paymentStatus !== 'succeeded' &&
         order.payment_method === 'online' &&
         (actions.indexOf('pay') >= 0 || order.status === 'pending_payment'),
+      payButtonText:
+        this.data.paymentStatus === 'failed' || this.data.paymentStatus === 'closed'
+          ? '重新支付'
+          : '去支付',
       canCancel:
         !this.data.staffReadOnly &&
         (actions.indexOf('cancel') >= 0 || order.status === 'pending_payment'),
@@ -440,6 +503,10 @@ Page({
         invoiceAmountText: '—',
         invoiceTitleLabel: '',
         invoiceRejectReason: '',
+        invoiceNo: '',
+        invoiceFactStatusText: '',
+        invoiceIssuedDate: '',
+        invoiceFileId: null,
       })
       return
     }
@@ -449,6 +516,68 @@ Page({
       invoiceAmountText: fenTextOrDash(application.amount_requested_cent),
       invoiceTitleLabel: `${application.title_name}${application.tax_no === null ? '' : `（${application.tax_no}）`}`,
       invoiceRejectReason: application.reject_reason === null ? '' : application.reject_reason,
+      invoiceNo: application.invoice_no === null ? '' : application.invoice_no,
+      invoiceFactStatusText: invoiceStatusText(application.invoice_status),
+      invoiceIssuedDate: application.issued_date === null ? '' : application.issued_date,
+      invoiceFileId:
+        application.invoice_file_id !== null && application.invoice_file_id > 0
+          ? application.invoice_file_id
+          : null,
+    })
+  },
+
+  async refreshInvoiceDetail(applicationNo: string) {
+    if (applicationNo === '') return
+    this.setData({
+      invoiceDetailLoading: true,
+      invoiceError: '',
+      invoiceRequestId: '',
+    })
+    try {
+      const application = await fetchInvoiceApplication(applicationNo)
+      this.applyInvoiceApplication(application)
+      this.setData({ invoiceDetailLoading: false })
+    } catch (error) {
+      if (isSessionTerminated(error)) return
+      const view = describeError(error)
+      // 保留已有摘要字段，在弹层内给出错误与重试，不清空发票号。
+      this.setData({
+        invoiceDetailLoading: false,
+        invoiceError: view.message,
+        invoiceRequestId: view.request_id,
+      })
+    }
+  },
+
+  retryInvoiceDetail() {
+    if (this.data.invoiceDetailLoading || this.data.invoiceApplicationNo === '') return
+    void this.refreshInvoiceDetail(this.data.invoiceApplicationNo)
+  },
+
+  async onOpenInvoiceFile() {
+    if (this.data.invoiceOpeningFile) return
+    const fileId = this.data.invoiceFileId
+    if (fileId === null || fileId <= 0) {
+      wx.showToast({ title: '发票开具后可在此下载发票文件', icon: 'none' })
+      return
+    }
+    this.setData({ invoiceOpeningFile: true, invoiceError: '', invoiceRequestId: '' })
+    try {
+      const filePath = await downloadInvoiceFile(fileId)
+      openInvoiceFilePath(filePath)
+    } catch (error) {
+      // downloadStoredFile 不走 request() 的全局 401 跳转，错误文案必须在弹层展示给用户。
+      const view = describeError(error)
+      this.setData({ invoiceError: view.message, invoiceRequestId: view.request_id })
+      wx.showToast({ title: view.message, icon: 'none' })
+    } finally {
+      this.setData({ invoiceOpeningFile: false })
+    }
+  },
+
+  goInvoiceList() {
+    wx.navigateTo({
+      url: `/pages/invoice/list/index?order_no=${encodeURIComponent(this.data.orderNo)}`,
     })
   },
 
@@ -465,12 +594,14 @@ Page({
       return
     }
     if (this.data.invoiceApplicationNo !== '') {
+      const applicationNo = this.data.invoiceApplicationNo
       this.setData({
         invoiceVisible: true,
         invoiceDetailView: true,
         invoiceError: '',
         invoiceRequestId: '',
       })
+      await this.refreshInvoiceDetail(applicationNo)
       return
     }
     this.setData({
@@ -703,6 +834,8 @@ Page({
       wx.showToast({ title: '业务员只读，不能代客户取消订单', icon: 'none' })
       return
     }
+    // 收银台/查单收敛在途时不与取消订单竞态。
+    if (this.data.paying) return
     if (!this.data.canCancel) {
       wx.showToast({ title: '当前状态不可取消', icon: 'none' })
       return
@@ -748,8 +881,11 @@ Page({
     this.setData({
       statusText: statusText(status),
       statusTone: customerStatusTone(status),
-      canPay: actions.indexOf('pay') >= 0,
-      canCancel: actions.indexOf('cancel') >= 0,
+      canPay:
+        !this.data.staffReadOnly &&
+        !this.data.paySyncRequired &&
+        actions.indexOf('pay') >= 0,
+      canCancel: !this.data.staffReadOnly && actions.indexOf('cancel') >= 0,
       errorMessage: '',
       requestId: '',
     })
@@ -757,37 +893,178 @@ Page({
     void this.load()
   },
 
+  applyPaymentOutcome(outcome: PaymentConvergenceResult) {
+    const paymentStatus = outcome.status === '' ? this.data.paymentStatus : outcome.status
+    if (outcome.state === 'succeeded') {
+      this.setData({
+        paymentNo: outcome.paymentNo,
+        paymentStatus: paymentStatus === '' ? 'succeeded' : paymentStatus,
+        payKey: '',
+        payHint: outcome.message,
+        payButtonText: '去支付',
+        paySyncRequired: false,
+        canRetryPaySync: false,
+        payRequestId: '',
+        errorMessage: '',
+        requestId: '',
+      })
+      wx.showToast({ title: '支付成功', icon: 'success' })
+      return
+    }
+    if (outcome.state === 'failed') {
+      this.setData({
+        paymentNo: outcome.paymentNo,
+        paymentStatus,
+        payKey: '',
+        payHint: outcome.message,
+        payButtonText: '重新支付',
+        paySyncRequired: false,
+        canRetryPaySync: false,
+        payRequestId: '',
+        errorMessage: '',
+        requestId: '',
+      })
+      wx.showToast({ title: paymentStatus === 'closed' ? '支付单已关闭' : '支付失败', icon: 'none' })
+      return
+    }
+    const paySyncRequired =
+      paymentStatus === 'unknown' || outcome.queryFailed || paymentStatus === ''
+    this.setData({
+      paymentNo: outcome.paymentNo,
+      paymentStatus,
+      payHint: outcome.message,
+      payButtonText: paySyncRequired ? '支付确认中' : '去支付',
+      paySyncRequired,
+      canRetryPaySync: outcome.paymentNo !== '',
+      payRequestId: outcome.requestId,
+    })
+    wx.showToast({ title: '支付确认中', icon: 'none' })
+  },
+
   async onPay() {
     if (this.data.staffReadOnly) {
       wx.showToast({ title: '业务员只读，不能代客户支付', icon: 'none' })
       return
     }
-    if (!this.data.canPay || this.data.paying) return
+    if (this.data.paying || activePayPages.has(this)) return
+    if (this.data.paySyncRequired || this.data.paymentStatus === 'unknown') {
+      await this.onRetryPaymentSync()
+      return
+    }
+    if (!this.data.canPay) return
     const payKey = this.data.payKey === '' ? newIdempotencyKey('pay') : this.data.payKey
-    this.setData({ paying: true, payKey, errorMessage: '', requestId: '', payHint: '' })
+    activePayPages.add(this)
+    this.setData({
+      paying: true,
+      payKey,
+      payHint: '正在发起支付…',
+      payRequestId: '',
+      paySyncRequired: false,
+      canRetryPaySync: false,
+      errorMessage: '',
+      requestId: '',
+    })
     try {
-      const result = await createPayment(this.data.orderNo, payKey)
-      if (result.prepay === null) {
-        const hint =
-          result.payment === null ? '该订单无需在线支付' : `支付单状态：${paymentStatusText(result.payment.status)}`
-        this.setData({ payHint: hint })
+      let result: PaymentResult
+      try {
+        result = await createPayment(this.data.orderNo, payKey)
+      } catch (error) {
+        if (isSessionTerminated(error)) return
+        if (isApiError(error) && error.status === 409) {
+          this.setData({ payKey: '', paySyncRequired: false, canRetryPaySync: false })
+          this.applyConflict(error.current_status, error.allowed_actions)
+          return
+        }
+        const view = describeError(error)
+        const next: Record<string, unknown> = {
+          errorMessage: view.message,
+          requestId: view.request_id,
+          payHint: '发起支付未完成，可点击「重新支付」重试',
+          payButtonText: '重新支付',
+        }
+        // 网络/5xx 结果不确定时沿用原幂等键重放原请求；明确 4xx 拒绝则换键重试。
+        if (isApiError(error) && error.status >= 400 && error.status < 500) {
+          next.payKey = ''
+        }
+        this.setData(next)
+        return
+      }
+
+      // 支付单已生成后的异常一律不引导重付，保留 payment_no 走「重新确认」查原单。
+      try {
+        if (result.payment !== null) {
+          this.setData({
+            paymentNo: result.payment.payment_no,
+            paymentStatus: result.payment.status,
+            payHint: '正在确认支付结果…',
+          })
+        }
+        if (result.prepay !== null) {
+          // 收银台 success/fail 均不当作入账事实，后续按支付单查单结果收敛。
+          await invokeWechatPay(result.prepay)
+        }
+        if (result.payment !== null) {
+          const outcome = await convergePayment(result.payment.payment_no, {
+            onUpdate: (payment) => this.setData({ paymentStatus: payment.status }),
+          })
+          if (outcome.sessionTerminated) return
+          this.applyPaymentOutcome(outcome)
+          await this.load()
+          return
+        }
+        this.setData({ payHint: '该订单无需在线支付', payKey: '', canRetryPaySync: false })
         await this.load()
-        return
+      } catch (error) {
+        if (isSessionTerminated(error)) return
+        const view = describeError(error)
+        this.setData({
+          paymentStatus: this.data.paymentStatus === '' ? 'unknown' : this.data.paymentStatus,
+          payHint: '支付仍在确认中（确认查询中断），请点击「重新确认」核实结果，请勿重复支付',
+          paySyncRequired: true,
+          canRetryPaySync: this.data.paymentNo !== '',
+          payRequestId: view.request_id,
+        })
+        await this.load()
       }
-      const completed = await invokeWechatPay(result.prepay)
-      this.setData({
-        payHint: completed ? '支付确认中，请稍后刷新查看订单状态' : '支付未完成，结果确认中，请稍后刷新查看',
-      })
-      await this.load()
-    } catch (error) {
-      if (isApiError(error) && error.status === 409) {
-        this.applyConflict(error.current_status, error.allowed_actions)
-        return
-      }
-      const view = describeError(error)
-      this.setData({ errorMessage: view.message, requestId: view.request_id })
     } finally {
+      activePayPages.delete(this)
       this.setData({ paying: false })
     }
+  },
+
+  async onRetryPaymentSync() {
+    if (this.data.paying || activePayPages.has(this)) return
+    const paymentNo = this.data.paymentNo
+    if (paymentNo === '') {
+      wx.showToast({ title: '支付单号缺失，请刷新订单后再试', icon: 'none' })
+      return
+    }
+    activePayPages.add(this)
+    this.setData({ paying: true, payHint: '正在确认支付结果…', payRequestId: '', errorMessage: '', requestId: '' })
+    try {
+      const outcome = await convergePayment(paymentNo, {
+        onUpdate: (payment) => this.setData({ paymentStatus: payment.status }),
+      })
+      if (outcome.sessionTerminated) return
+      this.applyPaymentOutcome(outcome)
+      await this.load()
+    } catch (error) {
+      if (isSessionTerminated(error)) return
+      const view = describeError(error)
+      this.setData({
+        payHint: '支付仍在确认中，请点击「重新确认」重试，请勿重复支付',
+        payRequestId: view.request_id,
+        paySyncRequired: true,
+        canRetryPaySync: true,
+      })
+    } finally {
+      activePayPages.delete(this)
+      this.setData({ paying: false })
+    }
+  },
+
+  copyPayRequestId() {
+    if (this.data.payRequestId === '') return
+    wx.setClipboardData({ data: this.data.payRequestId })
   },
 })

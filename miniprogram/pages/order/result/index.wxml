@@ -62,12 +62,25 @@
       </view>
     </view>
 
-    <view class="pay-hint" wx:if="{{payHint}}">{{payHint}}</view>
+    <view class="pay-hint" wx:if="{{payHint}}">
+      <view>{{payHint}}</view>
+      <view class="pay-request-id" wx:if="{{payRequestId}}" bindtap="copyPayRequestId">request_id：{{payRequestId}}（点击复制）</view>
+      <view class="pay-retry-link" wx:if="{{canRetryPaySync && !paySyncRequired && !paying}}" bindtap="onRetryPaymentSync">重新确认支付结果 ›</view>
+    </view>
     <view class="pay-hint" wx:if="{{payDisabledHint}}">{{payDisabledHint}}</view>
 
     <view class="actions">
-      <view class="btn btn-primary {{canPay && !paying ? '' : 'btn-disabled'}}" wx:if="{{canPay && !staffViewer}}" bindtap="onPay">
-        {{paying ? '支付中…' : '去支付'}}
+      <view
+        class="btn btn-primary"
+        wx:if="{{paySyncRequired && paymentNo && !staffViewer}}"
+        bindtap="onRetryPaymentSync"
+      >{{paying ? '确认中…' : '重新确认支付结果'}}</view>
+      <view
+        class="btn btn-primary {{canPay && !paying ? '' : 'btn-disabled'}}"
+        wx:if="{{canPay && !staffViewer}}"
+        bindtap="onPay"
+      >
+        {{paying ? '支付中…' : payButtonText}}
       </view>
       <view class="btn btn-plain" bindtap="goDetail">查看订单</view>
       <view class="btn btn-plain" bindtap="goIndex">返回首页</view>

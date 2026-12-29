@@ -3,7 +3,7 @@
  * - API 映射：领券/领取、发票筛选（status/order_no）、客户订单 customer_id、业绩、客户详情/编辑、
  *   跟进/拜访/邀请、配送员代收、配送费新字段；
  * - 页面 handler 数据态断言：领券中心状态（已领/领完/未开始/结束）与领取幂等/409/403、
- *   我的发票筛选/分页/详情文件占位/E2/E3、客户详情资料编辑/订单分页/代客/拜访跟进、
+ *   我的发票筛选/分页/详情与文件下载链路/E2/E3、客户详情资料编辑/订单分页/代客/拜访跟进、
  *   跟进与拜访表单（定位/仅相机上传/422 字段中文）、邀请占位、销售业绩、业务员工作台业绩与入口、
  *   提成筛选展开、配送员工作台代收与配送费汇总、我的配送全部 Tab、任务详情货物/配送记录、
  *   异常类型/退仓二次确认、我的配送费 tabs/待签收/逐单跳转；
@@ -323,6 +323,10 @@ function makeInvoiceApplication(overrides = {}) {
     available_cent: 30000,
     reviewed_by: null,
     reviewed_at: null,
+    invoice_no: null,
+    invoice_status: null,
+    issued_date: null,
+    invoice_file_id: null,
     ...overrides,
   }
 }
@@ -943,7 +947,7 @@ test('领券中心领取：成功刷新；网络失败复用幂等键，409 清�
 
 // ---------- MP-P14 我的发票 ----------
 
-test('我的发票：列表加载、status Tab、order_no 筛选、E2 清空、分页与详情文件占位', async (t) => {
+test('我的发票：列表加载、status Tab、order_no 筛选、E2 清空、分页与详情刷新', async (t) => {
   setupTimers(t)
   resetWx()
   const queries = []
@@ -964,6 +968,7 @@ test('我的发票：列表加载、status Tab、order_no 筛选、E2 清空、�
         page: { page: 1, page_size: 20, total: 2 },
       }
     },
+    fetchInvoiceApplication: async () => makeInvoiceApplication(),
   })
   page.onLoad()
   await settle(t)
@@ -983,9 +988,11 @@ test('我的发票：列表加载、status Tab、order_no 筛选、E2 清空、�
   page.onOpenDetail({ currentTarget: { dataset: { no: 'FP202612260001' } } })
   assert.equal(page.data.detailVisible, true)
   assert.equal(page.data.detailItem.order_no, 'XS20261215001')
-  assert.ok(page.data.fileNotice.includes('占位'))
-  page.onFileEntry()
-  assert.equal(wxState.toast.at(-1).title, '发票文件下载后续开放')
+  await settle(t)
+  assert.equal(page.data.detailLoading, false)
+  assert.equal(page.data.canOpenFile, false)
+  assert.ok(page.data.fileNotice.includes('下载发票文件'))
+  assert.ok(!page.data.fileNotice.includes('后续'))
   page.closeDetail()
   assert.equal(page.data.detailVisible, false)
 

@@ -551,9 +551,22 @@ export interface PaymentResult {
   prepay: PrepayInfo | null
 }
 
-/** 发起支付：本地网关；`prepay` 为 null 时只能展示支付单状态。 */
+/** 发起支付：`prepay` 为 null（含 `unknown` 在途支付单）时不拉收银台，改按支付单 GET/sync 查单收敛。 */
 export function createPayment(orderNo: string, idempotencyKey: string): Promise<PaymentResult> {
-  return post<PaymentResult>(`/orders/${orderNo}/payments`, undefined, { idempotencyKey })
+  return post<PaymentResult>(`/orders/${encodeURIComponent(orderNo)}/payments`, undefined, { idempotencyKey })
+}
+
+/** 查询本地支付单（含 `unknown` 状态，仅客户本人）。 */
+export function fetchPayment(paymentNo: string): Promise<PaymentInfo> {
+  return get<PaymentInfo>(`/payments/${encodeURIComponent(paymentNo)}`)
+}
+
+/**
+ * 主动查单并触发服务端入账/状态迁移（仅客户本人）。
+ * 不新增 `Idempotency-Key` 契约参数；重复触发由后端按支付单状态与资金事务幂等收敛。
+ */
+export function syncPayment(paymentNo: string): Promise<PaymentInfo> {
+  return post<PaymentInfo>(`/payments/${encodeURIComponent(paymentNo)}/sync`)
 }
 
 // ---------- 客户自助资料 ----------
@@ -1699,6 +1712,8 @@ export interface InvoiceTitleInput {
   contact_phone?: string
 }
 
+export type InvoiceStatus = 'issued' | 'partially_red_flushed' | 'fully_red_flushed'
+
 export interface InvoiceApplication {
   application_no: string
   order_no: string
@@ -1712,6 +1727,36 @@ export interface InvoiceApplication {
   available_cent: number
   reviewed_by: number | null
   reviewed_at: string | null
+  /** 已开发票号（未开票为 null，V2-B-08 必填字段）。 */
+  invoice_no: string | null
+  /** 已开发票状态（未开票为 null）。 */
+  invoice_status: InvoiceStatus | null
+  /** 发票开具日期 YYYY-MM-DD（未开票为 null）。 */
+  issued_date: string | null
+  /** 发票附件私有文件 id（未开票为 null；下载走 `GET /files/{file_id}`）。 */
+  invoice_file_id: number | null
+}
+
+export interface InvoiceRedFlush {
+  red_invoice_no: string
+  amount_cent: number
+  reason: string
+  file_id: number
+}
+
+/** 已登记发票（契约 `Invoice`；文件仅暴露 `file_id`，不返回 `file_url`）。 */
+export interface Invoice {
+  invoice_no: string
+  application_no?: string
+  order_no?: string
+  invoice_type: string
+  amount_cent: number
+  red_flushed_cent: number
+  status: string
+  issued_date?: string
+  file_id: number
+  file_version?: number
+  red_flushes?: InvoiceRedFlush[]
 }
 
 export function fetchInvoiceTitles(): Promise<{ items: InvoiceTitle[]; page: PageInfo }> {
@@ -1788,6 +1833,21 @@ export function fetchMyInvoiceApplications(
     data.page_size = query.page_size === undefined ? 50 : query.page_size
   }
   return get<{ items: InvoiceApplication[]; page: PageInfo }>('/customers/me/invoice-applications', data)
+}
+
+/** 发票申请详情（`GET /invoice-applications/{application_no}`，客户本人）。 */
+export function fetchInvoiceApplication(applicationNo: string): Promise<InvoiceApplication> {
+  return get<InvoiceApplication>(`/invoice-applications/${encodeURIComponent(applicationNo)}`)
+}
+
+/** 发票详情（`GET /invoices/{invoice_no}`，含 `file_id` 与红冲记录）。 */
+export function fetchInvoice(invoiceNo: string): Promise<Invoice> {
+  return get<Invoice>(`/invoices/${encodeURIComponent(invoiceNo)}`)
+}
+
+/** 发票附件经 `GET /files/{file_id}` 带会话鉴权下载到本地临时路径。 */
+export function downloadInvoiceFile(fileId: number): Promise<string> {
+  return downloadStoredFile(`/files/${fileId}`)
 }
 
 // ---------- 通知中心与订阅（M5-03） ----------

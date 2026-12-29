@@ -111,6 +111,16 @@
   margin-bottom: var(--layout-section-gap);
 }
 
+.pay-request-id {
+  margin-top: 8rpx;
+  font-size: var(--font-caption-size);
+}
+
+.pay-retry-link {
+  margin-top: 10rpx;
+  text-decoration: underline;
+}
+
 .actions {
   display: flex;
   flex-direction: column;

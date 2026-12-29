@@ -198,6 +198,38 @@
   margin-top: 16rpx;
 }
 
+.detail-error-actions {
+  display: flex;
+  gap: 24rpx;
+  margin-top: 8rpx;
+}
+
+.detail-retry-link {
+  color: var(--color-text-link);
+  text-decoration: underline;
+}
+
+.file-retry-link {
+  margin-top: 10rpx;
+}
+
+.detail-req-id {
+  margin-top: 6rpx;
+  font-size: 22rpx;
+}
+
+.red-flush-box {
+  margin-top: 16rpx;
+  padding: 12rpx 16rpx;
+  border-radius: 8rpx;
+  background: var(--color-bg-inset);
+}
+
+.red-flush-line {
+  margin-top: 6rpx;
+  line-height: 1.5;
+}
+
 /* 骨架：与真实 .cell 同构 */
 .sk-line-wrap {
   display: flex;
