@@ -222,6 +222,42 @@ pub fn assert_two_key_details(details: &Value) {
     }
 }
 
+/// E0-3 410 `details` 形状（R1.4/R4.0.1）：`clear` 行级条目恰 `{field:"clear",index,reason}` 三键，
+/// 其余非行级条目（`group`/`query.group`/`values.<键>`）严格 `{field,reason}` 两键且无 `index`/`index:null`。
+pub fn assert_legacy_shop_details(details: &Value) {
+    let arr = details.as_array().expect("details 为数组");
+    assert!(!arr.is_empty(), "details 非空");
+    for item in arr {
+        let obj = item.as_object().expect("detail 为对象");
+        let field = obj
+            .get("field")
+            .and_then(Value::as_str)
+            .expect("field 为字符串");
+        assert_eq!(
+            obj.get("reason").and_then(Value::as_str),
+            Some("payment_fields_require_draft_publish_flow"),
+            "E0-3 details reason 固定：{item}"
+        );
+        if field == "clear" {
+            assert_eq!(obj.len(), 3, "clear 行级 detail 恰三键：{item}");
+            assert!(
+                obj.get("index").and_then(Value::as_u64).is_some(),
+                "clear index 为整数：{item}"
+            );
+        } else {
+            assert!(
+                field == "group" || field == "query.group" || field.starts_with("values."),
+                "非 clear 的 field 白名单：{item}"
+            );
+            assert_eq!(obj.len(), 2, "非行级 detail 恰两键（无 index）：{item}");
+            assert!(
+                obj.get("index").is_none(),
+                "不得含 index 或 index:null：{item}"
+            );
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // RSA 与回调报文工具（openssl CLI + libcrypto AES-256-GCM，不新增 crate）
 // ---------------------------------------------------------------------------

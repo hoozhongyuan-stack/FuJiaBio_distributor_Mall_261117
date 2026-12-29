@@ -785,7 +785,7 @@ async fn ac_legacy_04_to_09_priority_zero_partial_write_and_nonsecret_control() 
             .await
             .unwrap();
 
-    // 6 种组合测 NB-05 优先级（从最低 secret_clear_name 到最高 group_mismatch 逐级叠加触发源）。
+    // 4 组叠加组合测 NB-05 优先级（从最低 secret_clear_name 到最高 group_mismatch 逐级叠加触发源）。
     let cases: Vec<(Value, String, String, &str)> = vec![
         (
             json!({"group": "shop", "values": shop_v, "confirm": true, "clear": ["api_v3_key"]}),
@@ -827,14 +827,7 @@ async fn ac_legacy_04_to_09_priority_zero_partial_write_and_nonsecret_control() 
         .await;
         assert_eq!(s, StatusCode::GONE, "{b}");
         m1c::assert_err_shape(&b, "SETTINGS_LEGACY_WRITE_REMOVED");
-        m1c::assert_two_key_details(&b["details"]);
-        assert!(
-            b["details"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .all(|d| d["reason"] == "payment_fields_require_draft_publish_flow")
-        );
+        m1c::assert_legacy_shop_details(&b["details"]);
         assert!(b.get("reason_code").is_none());
         let (rc, rf): (Option<String>, Value) = sqlx::query_as(
             "SELECT after_data->>'reason_code', after_data->'rejected_fields' FROM audit_logs WHERE actor_user_id = $1 AND action = 'settings.legacy_write.denied' ORDER BY id DESC LIMIT 1",
@@ -856,17 +849,98 @@ async fn ac_legacy_04_to_09_priority_zero_partial_write_and_nonsecret_control() 
         let _ = bg;
     }
 
-    // 攻击直接查 `?group=payment` 带 `clear:["amap_key"]`（非支付组 clear 不触发 410 判据，触发 query 或 group 判据）
-    let (s, _) = m1c::call(
+    // AC-LEGACY-07/08/09 精确 details 定位 + 审计主码（R1.4/R3.6.2/R4.1）
+    for (body, expected_rc, expected_details) in [
+        (
+            json!({"group":"payment","values":{"wechat_mch_id":"1900001234","notify_url":"https://mall.example.com/api/v1/callbacks/wechatpay/order","online_pay_enabled":true},"confirm":true,"clear":[]}),
+            "body_group_payment",
+            json!([
+                {"field":"group","reason":"payment_fields_require_draft_publish_flow"},
+                {"field":"values.notify_url","reason":"payment_fields_require_draft_publish_flow"},
+                {"field":"values.online_pay_enabled","reason":"payment_fields_require_draft_publish_flow"},
+                {"field":"values.wechat_mch_id","reason":"payment_fields_require_draft_publish_flow"},
+            ]),
+        ),
+        (
+            json!({"group":"shop","values":{"shop_name":"正常店名","wechat_mch_serial_no":"SER","wechatpay_private_key":"-----BEGIN","refund_notify_url":"https://x/refund"},"confirm":true,"clear":[]}),
+            "nested_payment_key",
+            json!([
+                {"field":"values.refund_notify_url","reason":"payment_fields_require_draft_publish_flow"},
+                {"field":"values.wechat_mch_serial_no","reason":"payment_fields_require_draft_publish_flow"},
+                {"field":"values.wechatpay_private_key","reason":"payment_fields_require_draft_publish_flow"},
+            ]),
+        ),
+        (
+            json!({"group":"miniprogram","values":{"miniprogram_app_id":"wx123"},"confirm":true,"clear":["app_secret","wechatpay_api_v3_key"]}),
+            "secret_clear_name",
+            json!([
+                {"field":"clear","index":0,"reason":"payment_fields_require_draft_publish_flow"},
+                {"field":"clear","index":1,"reason":"payment_fields_require_draft_publish_flow"},
+            ]),
+        ),
+    ] {
+        let (s, b) = m1c::call(
+            &router,
+            Method::PUT,
+            "/api/v1/admin/settings/shop",
+            Some(&token),
+            Some(&m1c::idem_key("e0-shape")),
+            Some(body),
+        )
+        .await;
+        assert_eq!(s, StatusCode::GONE, "{b}");
+        m1c::assert_err_shape(&b, "SETTINGS_LEGACY_WRITE_REMOVED");
+        m1c::assert_legacy_shop_details(&b["details"]);
+        assert_eq!(b["details"], expected_details, "E0-3 details 精确形状：{b}");
+        let rc: Option<String> = sqlx::query_scalar(
+            "SELECT after_data->>'reason_code' FROM audit_logs WHERE actor_user_id = $1 AND action = 'settings.legacy_write.denied' ORDER BY id DESC LIMIT 1",
+        ).bind(staff.user_id).fetch_one(&p).await.unwrap();
+        assert_eq!(
+            rc.as_deref(),
+            Some(expected_rc),
+            "{expected_rc} 审计主码：{b}"
+        );
+    }
+
+    // query 攻击特征命中：HTTP details 为非行级 query.group 两键
+    let (s, b) = m1c::call(
         &router,
         Method::PUT,
         "/api/v1/admin/settings/shop?group=payment",
         Some(&token),
-        Some(&m1c::idem_key("pri")),
+        Some(&m1c::idem_key("q-group")),
         Some(json!({"group": "shop", "values": shop_v, "confirm": true, "clear": []})),
     )
     .await;
     assert_eq!(s, StatusCode::GONE);
+    m1c::assert_legacy_shop_details(&b["details"]);
+
+    // AC-LEGACY-09 对照：clear 仅含非密未知键时不触发 410，走普通校验路径（422 VALIDATION_FAILED）。
+    for (body, tag) in [
+        (
+            json!({"group":"miniprogram","values":{"miniprogram_app_id":"wx123"},"confirm":true,"clear":["not_a_secret_field"]}),
+            "ctl-a",
+        ),
+        (
+            json!({"group":"shop","values":shop_v,"confirm":true,"clear":["not_a_secret_field"]}),
+            "ctl-b",
+        ),
+    ] {
+        let (s, b) = m1c::call(
+            &router,
+            Method::PUT,
+            "/api/v1/admin/settings/shop",
+            Some(&token),
+            Some(&m1c::idem_key(tag)),
+            Some(body),
+        )
+        .await;
+        assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{b}");
+        assert_eq!(
+            b["code"], "VALIDATION_FAILED",
+            "非密 clear 不产 410 码：{b}"
+        );
+    }
 
     // 零部分写入：shop_settings 所有列（含 version/updated_at）与草稿表计数完全不变。
     let snap_after: String =

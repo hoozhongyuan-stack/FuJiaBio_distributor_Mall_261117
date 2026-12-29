@@ -351,10 +351,7 @@ fn detect_legacy_shop_denial(
         rejected_fields.push(field);
     }
     for index in secret_clear_rows {
-        details.push(FieldError::new(
-            format!("clear[{index}]"),
-            LEGACY_DETAIL_REASON,
-        ));
+        details.push(FieldError::at(index, "clear", LEGACY_DETAIL_REASON));
         rejected_fields.push(format!("clear[{index}]"));
     }
 
@@ -600,13 +597,21 @@ mod tests {
         )
         .expect("query 攻击特征命中");
         assert_eq!(d.primary_reason, LegacyDenyReasonCode::GroupMismatch);
-        for item in &d.details {
-            let v = serde_json::to_value(item).unwrap();
-            assert!(v.get("index").is_none());
-            assert_eq!(v["reason"], LEGACY_DETAIL_REASON);
-        }
+        assert_eq!(
+            serde_json::to_value(&d.details).unwrap(),
+            json!([{"field":"query.group","reason":LEGACY_DETAIL_REASON}])
+        );
+        assert_eq!(d.rejected_fields, vec!["query.group"]);
 
-        // AC-LEGACY-04：values 下钻，含未知 wechatpay_ 前缀键
+        // AC-LEGACY-07：body.group=payment 定位条目为 group 两键（无 index）
+        let d = detect_legacy_shop_denial("payment", &[], &json!({}), &[]).unwrap();
+        assert_eq!(d.primary_reason, LegacyDenyReasonCode::BodyGroupPayment);
+        assert_eq!(
+            serde_json::to_value(&d.details).unwrap(),
+            json!([{"field":"group","reason":LEGACY_DETAIL_REASON}])
+        );
+
+        // AC-LEGACY-04：values 下钻，含未知 wechatpay_ 前缀键（键级条目无 index）
         let d = detect_legacy_shop_denial(
             "shop",
             &[],
@@ -615,6 +620,13 @@ mod tests {
         )
         .unwrap();
         assert_eq!(d.primary_reason, LegacyDenyReasonCode::NestedPaymentKey);
+        assert_eq!(
+            serde_json::to_value(&d.details).unwrap(),
+            json!([
+                {"field":"values.wechatpay_api_v3_key","reason":LEGACY_DETAIL_REASON},
+                {"field":"values.wechatpay_foo","reason":LEGACY_DETAIL_REASON},
+            ])
+        );
         assert!(
             d.rejected_fields
                 .contains(&"values.wechatpay_api_v3_key".to_owned())
@@ -624,7 +636,7 @@ mod tests {
                 .contains(&"values.wechatpay_foo".to_owned())
         );
 
-        // AC-LEGACY-09：clear 秘密名命中，行级 index 输出
+        // AC-LEGACY-09：clear 秘密名命中，HTTP details 行级输出 field=clear + index（审计 rejected_fields 用 clear[i]）
         let d = detect_legacy_shop_denial(
             "miniprogram",
             &[],
@@ -635,6 +647,32 @@ mod tests {
         assert_eq!(d.primary_reason, LegacyDenyReasonCode::SecretClearName);
         assert_eq!(d.details[0].index, Some(0));
         assert_eq!(d.details[1].index, Some(1));
+        assert_eq!(
+            serde_json::to_value(&d.details).unwrap(),
+            json!([
+                {"field":"clear","index":0,"reason":LEGACY_DETAIL_REASON},
+                {"field":"clear","index":1,"reason":LEGACY_DETAIL_REASON},
+            ])
+        );
         assert_eq!(d.rejected_fields, vec!["clear[0]", "clear[1]"]);
+
+        // 多触发源：group_mismatch 主码最高；clear index 保留原数组下标且跳过非秘密行
+        let d = detect_legacy_shop_denial(
+            "payment",
+            &["shop".to_owned()],
+            &json!({"notify_url":"https://example.invalid/cb"}),
+            &["not_secret".to_owned(), "amap_key".to_owned()],
+        )
+        .unwrap();
+        assert_eq!(d.primary_reason, LegacyDenyReasonCode::GroupMismatch);
+        assert_eq!(
+            serde_json::to_value(&d.details).unwrap(),
+            json!([
+                {"field":"group","reason":LEGACY_DETAIL_REASON},
+                {"field":"query.group","reason":LEGACY_DETAIL_REASON},
+                {"field":"values.notify_url","reason":LEGACY_DETAIL_REASON},
+                {"field":"clear","index":1,"reason":LEGACY_DETAIL_REASON},
+            ])
+        );
     }
 }

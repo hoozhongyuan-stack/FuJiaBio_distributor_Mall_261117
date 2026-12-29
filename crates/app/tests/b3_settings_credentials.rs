@@ -890,13 +890,13 @@ async fn settings_shop_trade_payment_rw_audit_and_close_timeout_isolation() {
             m1c::assert_err_shape(&b, "SETTINGS_LEGACY_WRITE_REMOVED");
             let details = b["details"].as_array().expect("410 必有非空 details");
             assert!(!details.is_empty(), "410 details 非空：{b}");
-            m1c::assert_two_key_details(&b["details"]);
+            m1c::assert_legacy_shop_details(&b["details"]);
             assert!(
                 details.iter().all(|d| d["reason"] == "payment_fields_require_draft_publish_flow"),
                 "details reason 应为 payment_fields_require_draft_publish_flow（{expected_reason}）：{b}"
             );
         }
-        // 多触发源优先级：group="payment" + query group 不同 → body_group_payment 优先。
+        // 多触发源优先级：body group="payment" + query group=shop 不一致 → group_mismatch 优先（R3.6.2）。
         let (s, b) = put_key(
             &router,
             "/api/v1/admin/settings/shop?group=shop",
