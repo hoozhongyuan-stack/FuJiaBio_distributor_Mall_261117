@@ -849,8 +849,8 @@ async fn ac_legacy_04_to_09_priority_zero_partial_write_and_nonsecret_control() 
         let _ = bg;
     }
 
-    // AC-LEGACY-07/08/09 精确 details 定位 + 审计主码（R1.4/R3.6.2/R4.1）
-    for (body, expected_rc, expected_details) in [
+    // AC-LEGACY-07/08/09 精确 details 定位 + 审计主码/rejected_fields（R1.4/R3.6.2/R4.1）
+    for (body, expected_rc, expected_details, expected_rf) in [
         (
             json!({"group":"payment","values":{"wechat_mch_id":"1900001234","notify_url":"https://mall.example.com/api/v1/callbacks/wechatpay/order","online_pay_enabled":true},"confirm":true,"clear":[]}),
             "body_group_payment",
@@ -859,6 +859,12 @@ async fn ac_legacy_04_to_09_priority_zero_partial_write_and_nonsecret_control() 
                 {"field":"values.notify_url","reason":"payment_fields_require_draft_publish_flow"},
                 {"field":"values.online_pay_enabled","reason":"payment_fields_require_draft_publish_flow"},
                 {"field":"values.wechat_mch_id","reason":"payment_fields_require_draft_publish_flow"},
+            ]),
+            json!([
+                "group",
+                "values.notify_url",
+                "values.online_pay_enabled",
+                "values.wechat_mch_id"
             ]),
         ),
         (
@@ -869,6 +875,11 @@ async fn ac_legacy_04_to_09_priority_zero_partial_write_and_nonsecret_control() 
                 {"field":"values.wechat_mch_serial_no","reason":"payment_fields_require_draft_publish_flow"},
                 {"field":"values.wechatpay_private_key","reason":"payment_fields_require_draft_publish_flow"},
             ]),
+            json!([
+                "values.refund_notify_url",
+                "values.wechat_mch_serial_no",
+                "values.wechatpay_private_key"
+            ]),
         ),
         (
             json!({"group":"miniprogram","values":{"miniprogram_app_id":"wx123"},"confirm":true,"clear":["app_secret","wechatpay_api_v3_key"]}),
@@ -877,6 +888,7 @@ async fn ac_legacy_04_to_09_priority_zero_partial_write_and_nonsecret_control() 
                 {"field":"clear","index":0,"reason":"payment_fields_require_draft_publish_flow"},
                 {"field":"clear","index":1,"reason":"payment_fields_require_draft_publish_flow"},
             ]),
+            json!(["clear[0]", "clear[1]"]),
         ),
     ] {
         let (s, b) = m1c::call(
@@ -892,17 +904,21 @@ async fn ac_legacy_04_to_09_priority_zero_partial_write_and_nonsecret_control() 
         m1c::assert_err_shape(&b, "SETTINGS_LEGACY_WRITE_REMOVED");
         m1c::assert_legacy_shop_details(&b["details"]);
         assert_eq!(b["details"], expected_details, "E0-3 details 精确形状：{b}");
-        let rc: Option<String> = sqlx::query_scalar(
-            "SELECT after_data->>'reason_code' FROM audit_logs WHERE actor_user_id = $1 AND action = 'settings.legacy_write.denied' ORDER BY id DESC LIMIT 1",
+        let (rc, rf): (Option<String>, Value) = sqlx::query_as(
+            "SELECT after_data->>'reason_code', after_data->'rejected_fields' FROM audit_logs WHERE actor_user_id = $1 AND action = 'settings.legacy_write.denied' ORDER BY id DESC LIMIT 1",
         ).bind(staff.user_id).fetch_one(&p).await.unwrap();
         assert_eq!(
             rc.as_deref(),
             Some(expected_rc),
             "{expected_rc} 审计主码：{b}"
         );
+        assert_eq!(
+            rf, expected_rf,
+            "审计 rejected_fields（clear[i] 口径）：{rf}"
+        );
     }
 
-    // query 攻击特征命中：HTTP details 为非行级 query.group 两键
+    // AC-LEGACY-03 query 攻击特征命中：HTTP details 为非行级 query.group 两键（无 index），审计主码 group_mismatch
     let (s, b) = m1c::call(
         &router,
         Method::PUT,
@@ -914,6 +930,24 @@ async fn ac_legacy_04_to_09_priority_zero_partial_write_and_nonsecret_control() 
     .await;
     assert_eq!(s, StatusCode::GONE);
     m1c::assert_legacy_shop_details(&b["details"]);
+    assert_eq!(
+        b["details"],
+        json!([{"field":"query.group","reason":"payment_fields_require_draft_publish_flow"}]),
+        "AC-LEGACY-03 details 恰 field/reason 两键：{b}"
+    );
+    assert!(
+        b.get("reason_code").is_none(),
+        "响应无顶层 reason_code：{b}"
+    );
+    let (rc, rf): (Option<String>, Value) = sqlx::query_as(
+        "SELECT after_data->>'reason_code', after_data->'rejected_fields' FROM audit_logs WHERE actor_user_id = $1 AND action = 'settings.legacy_write.denied' ORDER BY id DESC LIMIT 1",
+    ).bind(staff.user_id).fetch_one(&p).await.unwrap();
+    assert_eq!(
+        rc.as_deref(),
+        Some("group_mismatch"),
+        "query+body 不一致主码：{b}"
+    );
+    assert_eq!(rf, json!(["query.group"]), "审计 rejected_fields：{rf}");
 
     // AC-LEGACY-09 对照：clear 仅含非密未知键时不触发 410，走普通校验路径（422 VALIDATION_FAILED）。
     for (body, tag) in [
