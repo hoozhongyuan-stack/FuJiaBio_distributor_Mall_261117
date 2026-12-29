@@ -1510,3 +1510,422 @@ fn v2_with_pk(origin: &str) -> Value {
     v["platform_keys"] = json!([m1c::pk_item("PK-AP3", "plat_ap3", None)]);
     v
 }
+
+#[tokio::test]
+#[ignore = "需要真实数据库"]
+async fn b4_emergency_retire_after_regular_window_and_callback_401() {
+    let _guard = m1c::DB_TEST_LOCK.lock().await;
+    let p = m1c::admin_pool().await;
+    m1c::reset_m1_state(&p).await;
+    let mc = Arc::new(b2b_core::MockClock::new(
+        chrono::DateTime::from_timestamp(Utc::now().timestamp(), 0).unwrap(),
+    ));
+    let (router, _, _) = m1c::build_m1_router(
+        &m1c::app_database_url(),
+        m1c::test_cipher(),
+        WriteFenceMode::Off,
+        false,
+        Default::default(),
+        true,
+        Some(mc.clone()),
+    )
+    .await;
+    let tag = m1c::run_tag();
+    let staff = m1c::seed_staff(&p, &tag, "b4em", &[m1c::M1_CODE], m1c::PASSWORD).await;
+    let token = m1c::login_staff(&router, &staff.login_name, m1c::PASSWORD).await;
+    let origin = m1c::public_base().trim_end_matches('/').to_owned();
+
+    let k1_id = format!("K1B4{}", &m1c::run_tag()[..8]);
+    let k2_id = format!("K2B4{}", &m1c::run_tag()[..8]);
+    let pk1 = m1c::pk_item(&k1_id, "plat_b4_k1", Some(mc.now() - Duration::hours(1)));
+    let pk2 = m1c::pk_item(&k2_id, "plat_b4_k2", Some(mc.now() - Duration::hours(1)));
+
+    // 1) 初始两 key 发布（均 active，retired_after 为远期）。
+    let vals0 = json!({"platform_keys": [pk1.clone(), pk2.clone()]});
+    let mut v0 = m1c::payment_values("1900001234", "wx0123456789abcdef", false, &origin);
+    for (k, val) in vals0.as_object().unwrap() {
+        v0[k] = val.clone();
+    }
+    let (_, dr0, _) = m1c::state_group(&p, "payment").await;
+    let (s, b) = m1c::e2d_pass(
+        &router,
+        &token,
+        "payment",
+        dr0,
+        v0,
+        m1c::payment_secrets(),
+        json!([]),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "初始草稿：{b}");
+    let dr0 = b["draft_revision"].as_i64().unwrap();
+    let (s, b) = m1c::e2p(
+        &router,
+        &token,
+        &["payment"],
+        json!({"payment": dr0}),
+        m1c::shop_version(&p).await,
+        json!({}),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "初始发布：{b}");
+    let ver1 = m1c::shop_version(&p).await;
+
+    // 2) 首次省略 K1（不带 emergency）→ K1 进入常规窗口：status 仍为 active、retired_after 有限期。
+    let mut v1 = m1c::payment_values("1900001234", "wx0123456789abcdef", false, &origin);
+    v1["platform_keys"] = json!([pk2.clone()]);
+    let (_, dr_state, _) = m1c::state_group(&p, "payment").await;
+    let (s, b) = m1c::e2d_pass(
+        &router,
+        &token,
+        "payment",
+        dr_state,
+        v1,
+        m1c::payment_secrets(),
+        json!([]),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "省略草稿：{b}");
+    let dr_omit = b["draft_revision"].as_i64().unwrap();
+    let (s, b) = m1c::e2p(
+        &router,
+        &token,
+        &["payment"],
+        json!({"payment": dr_omit}),
+        m1c::shop_version(&p).await,
+        json!({}),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "常规窗口发布：{b}");
+    let ver2 = m1c::shop_version(&p).await;
+    assert!(ver2 > ver1);
+
+    let (st1, ret1, em1): (String, DateTime<Utc>, bool) = sqlx::query_as(
+        "SELECT status, retired_after, emergency_retired FROM wechat_platform_keys WHERE key_id = $1",
+    )
+    .bind(&k1_id)
+    .fetch_one(&p)
+    .await
+    .unwrap();
+    assert_eq!(st1, "active", "常规窗口内 status 仍为 active");
+    assert!(!em1, "常规窗口 emergency_retired=false");
+    assert!(
+        ret1 > mc.now() && ret1 < far_future_retired_after(),
+        "K1 已进入有限期常规窗口：retired_after={ret1}, now={}",
+        mc.now()
+    );
+
+    // 常规窗口内 K1 签名回调不 401（签名可验；报文 mchid 不符返回 400 IDENTITY_MISMATCH 证明已过验签+解密）。
+    let apiv3: String = m1c::payment_secrets()["api_v3_key"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let bad_pt = json!({
+        "mchid": "1999999999", "appid": "wx0123456789abcdef",
+        "out_trade_no": "M1TREGWIN", "transaction_id": "TXREGWIN1",
+        "trade_state": "SUCCESS", "amount": {"total": 1000},
+    })
+    .to_string();
+    let (body, headers) = m1c::build_signed_callback(
+        &k1_id,
+        "plat_b4_k1",
+        mc.now().timestamp(),
+        &format!("nonce-win-{tag}"),
+        &apiv3,
+        &bad_pt,
+        "transaction",
+        "TRANSACTION.SUCCESS",
+        &format!("ev-win-{tag}"),
+    );
+    let (s, b) =
+        m1c::post_callback(&router, "/api/v1/callbacks/wechatpay/order", &headers, body).await;
+    assert_eq!(
+        s,
+        StatusCode::BAD_REQUEST,
+        "常规窗口内 K1 应通过验签与解密（仅 mchid 不符）: status={s} b={b}"
+    );
+    assert_eq!(b["code"], "PAYMENT_CALLBACK_IDENTITY_MISMATCH", "{b}");
+
+    // 3) 常规窗口后再次省略同一草稿（draft_revision 未变），仅传 emergency_retire_key_ids → K1 立即退役（非 unchanged）。
+    mc.advance(Duration::minutes(5));
+    let (s, b) = m1c::e2p(
+        &router,
+        &token,
+        &["payment"],
+        json!({"payment": dr_omit}),
+        ver2,
+        json!({"emergency_retire_key_ids": [k1_id.clone()]}),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "窗口后紧急退役发布应 200：{b}");
+    let ver3 = m1c::shop_version(&p).await;
+    assert!(
+        ver3 > ver2,
+        "B4：实际紧急退役差异必须使 publish 非 unchanged（version {ver2} → {ver3}）"
+    );
+
+    let (st2, ret2, em2): (String, DateTime<Utc>, bool) = sqlx::query_as(
+        "SELECT status, retired_after, emergency_retired FROM wechat_platform_keys WHERE key_id = $1",
+    )
+    .bind(&k1_id)
+    .fetch_one(&p)
+    .await
+    .unwrap();
+    assert_eq!(st2, "retired", "紧急退役后 status='retired'");
+    assert!(em2, "紧急退役后 emergency_retired=true");
+    assert!(ret2 <= mc.now(), "retired_after 应为 now（立即生效）");
+
+    // 4) 回调 401。
+    let (body2, headers2) = m1c::build_signed_callback(
+        &k1_id,
+        "plat_b4_k1",
+        mc.now().timestamp(),
+        &format!("nonce-em-{tag}"),
+        &apiv3,
+        &bad_pt,
+        "transaction",
+        "TRANSACTION.SUCCESS",
+        &format!("ev-em-{tag}"),
+    );
+    let (s, b) = m1c::post_callback(
+        &router,
+        "/api/v1/callbacks/wechatpay/order",
+        &headers2,
+        body2,
+    )
+    .await;
+    assert_eq!(
+        s,
+        StatusCode::UNAUTHORIZED,
+        "紧急退役后 K1 回调必须 401：{b}"
+    );
+    assert_eq!(b["code"], "PAYMENT_CALLBACK_SIGNATURE_INVALID", "{b}");
+}
+
+#[tokio::test]
+#[ignore = "需要真实数据库"]
+async fn b5_apiv3_previous_expiry_clock_only_cleanup_and_audit() {
+    let _guard = m1c::DB_TEST_LOCK.lock().await;
+    let p = m1c::admin_pool().await;
+    m1c::reset_m1_state(&p).await;
+    let mc = Arc::new(b2b_core::MockClock::new(
+        chrono::DateTime::from_timestamp(Utc::now().timestamp(), 0).unwrap(),
+    ));
+    let (router, state, _) = m1c::build_m1_router(
+        &m1c::app_database_url(),
+        m1c::test_cipher(),
+        WriteFenceMode::Off,
+        false,
+        Default::default(),
+        true,
+        Some(mc.clone()),
+    )
+    .await;
+    let tag = m1c::run_tag();
+    let staff = m1c::seed_staff(&p, &tag, "b5pv", &[m1c::M1_CODE], m1c::PASSWORD).await;
+    let token = m1c::login_staff(&router, &staff.login_name, m1c::PASSWORD).await;
+    let origin = m1c::public_base().trim_end_matches('/').to_owned();
+    let pk = m1c::pk_item(
+        "PK-B5AP3",
+        "plat_b5_ap3",
+        Some(mc.now() - Duration::hours(1)),
+    );
+
+    let k1 = "11145678901234567890123456789012";
+    let k2 = "22245678901234567890123456789012";
+
+    // 初始发布 K1 作为 active api_v3_key。
+    let mut vals1 = m1c::payment_values("1900001234", "wx0123456789abcdef", false, &origin);
+    vals1["platform_keys"] = json!([pk.clone()]);
+    let mut sec1 = m1c::payment_secrets();
+    sec1["api_v3_key"] = json!(k1);
+    let (s, b) = m1c::e2d_pass(
+        &router,
+        &token,
+        "payment",
+        m1c::state_group(&p, "payment").await.1,
+        vals1,
+        sec1,
+        json!([]),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "初始 APIv3 草稿：{b}");
+    let dr1 = b["draft_revision"].as_i64().unwrap();
+    let (s, b) = m1c::e2p(
+        &router,
+        &token,
+        &["payment"],
+        json!({"payment": dr1}),
+        m1c::shop_version(&p).await,
+        json!({}),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "初始 APIv3 发布：{b}");
+
+    // 轮换到 K2 → K1 转入 previous 窗口（2 小时）。
+    let mut vals2 = m1c::payment_values("1900001234", "wx0123456789abcdef", false, &origin);
+    vals2["platform_keys"] = json!([pk.clone()]);
+    let mut sec2 = m1c::payment_secrets();
+    sec2["api_v3_key"] = json!(k2);
+    let (s, b) = m1c::e2d_pass(
+        &router,
+        &token,
+        "payment",
+        m1c::state_group(&p, "payment").await.1,
+        vals2,
+        sec2,
+        json!([]),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "轮换 APIv3 草稿：{b}");
+    let dr2 = b["draft_revision"].as_i64().unwrap();
+    let (s, b) = m1c::e2p(
+        &router,
+        &token,
+        &["payment"],
+        json!({"payment": dr2}),
+        m1c::shop_version(&p).await,
+        json!({"previous_window_hours": 2}),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "轮换 APIv3 发布：{b}");
+
+    let exp: DateTime<Utc> = sqlx::query_scalar::<_, Option<DateTime<Utc>>>(
+        "SELECT apiv3_previous_expires_at FROM shop_settings WHERE id = 1",
+    )
+    .fetch_one(&p)
+    .await
+    .unwrap()
+    .expect("已写入 previous 窗口到期时间");
+
+    let bad_mch_pt = json!({
+        "mchid": "1999999999", "appid": "wx0123456789abcdef",
+        "out_trade_no": "M1TB5OLD", "transaction_id": "TXB5OLD1",
+        "trade_state": "SUCCESS", "amount": {"total": 1000},
+    })
+    .to_string();
+
+    let old_key_callback = |nonce_sfx: &str| {
+        let router = router.clone();
+        let mc = mc.clone();
+        let pt = bad_mch_pt.clone();
+        let sfx = nonce_sfx.to_owned();
+        async move {
+            let (body, headers) = m1c::build_signed_callback(
+                "PK-B5AP3",
+                "plat_b5_ap3",
+                mc.now().timestamp(),
+                &format!("nonce-b5-{sfx}"),
+                k1,
+                &pt,
+                "transaction",
+                "TRANSACTION.SUCCESS",
+                &format!("ev-b5-{sfx}"),
+            );
+            m1c::post_callback(&router, "/api/v1/callbacks/wechatpay/order", &headers, body).await
+        }
+    };
+
+    // 到期前：K1 仍可解密（mchid 不符 → IDENTITY_MISMATCH）。
+    let (s, b) = old_key_callback("before").await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "窗口内 K1 应可解密：{b}");
+    assert_eq!(b["code"], "PAYMENT_CALLBACK_IDENTITY_MISMATCH", "{b}");
+
+    let ver_before_expire = m1c::shop_version(&p).await;
+    let prev_rows_before: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM app_secrets WHERE name = 'wechatpay_api_v3_key_previous'",
+    )
+    .fetch_one(&p)
+    .await
+    .unwrap();
+    assert_eq!(prev_rows_before, 1);
+
+    // 仅推进时钟到到期之后（不做任何 version 递增 / 发布）。
+    mc.advance(Duration::seconds(
+        (exp.timestamp() - mc.now().timestamp()) + 5,
+    ));
+
+    // 解密路径即刻拒绝 previous key（依赖 decrypt_lease now < exp，无需 version 递增）。
+    let (s, b) = old_key_callback("at-exp").await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        b["code"], "PAYMENT_CALLBACK_PAYLOAD_INVALID",
+        "到期（now >= exp）K1 即使未清理未递增 version 也不得解密：{b}"
+    );
+    assert_eq!(
+        m1c::shop_version(&p).await,
+        ver_before_expire,
+        "推进时钟本身不改变 version"
+    );
+
+    // 后台周期同步路径（ConfigSnapshotSync::sync_now）执行 DB 清理 + secret.cleared 审计且不递增 version。
+    let sync_port = state
+        .snapshot_sync_port()
+        .expect("AppState 已装配 ConfigSnapshotSync");
+    sync_port.sync_now().await.expect("后台周期同步成功");
+
+    assert_eq!(
+        m1c::shop_version(&p).await,
+        ver_before_expire,
+        "B5：到期清理不得递增 config version"
+    );
+    let prev_rows_after: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM app_secrets WHERE name = 'wechatpay_api_v3_key_previous'",
+    )
+    .fetch_one(&p)
+    .await
+    .unwrap();
+    assert_eq!(prev_rows_after, 0, "到期后 DB previous 密文行必须删除");
+    let exp_after: Option<DateTime<Utc>> =
+        sqlx::query_scalar("SELECT apiv3_previous_expires_at FROM shop_settings WHERE id = 1")
+            .fetch_one(&p)
+            .await
+            .unwrap();
+    assert!(
+        exp_after.is_none(),
+        "到期后 shop_settings.apiv3_previous_expires_at 清空为 NULL"
+    );
+    assert!(
+        state
+            .settings_snapshot_holder()
+            .current()
+            .payment
+            .apiv3_previous_key
+            .is_none(),
+        "内存快照 holder 中 previous key 同步清空"
+    );
+
+    let (cnt_audit, sample): (i64, Option<Value>) = (
+        sqlx::query_scalar(
+            "SELECT count(*) FROM audit_logs WHERE action = 'secret.cleared' AND after_data->>'name' = 'wechatpay_api_v3_key_previous' AND after_data->>'reason_code' = 'previous_window_expired'",
+        )
+        .fetch_one(&p)
+        .await
+        .unwrap(),
+        sqlx::query_scalar(
+            "SELECT after_data FROM audit_logs WHERE action = 'secret.cleared' AND after_data->>'name' = 'wechatpay_api_v3_key_previous' ORDER BY id DESC LIMIT 1",
+        )
+        .fetch_one(&p)
+        .await
+        .ok(),
+    );
+    assert!(
+        cnt_audit >= 1,
+        "必须写入 reason_code=previous_window_expired 的 secret.cleared 审计"
+    );
+    let sample = sample.unwrap();
+    assert_eq!(sample["schema_version"], 1);
+
+    // 清理后再次以 K1 回调仍不可解，且不重复写清理审计（幂等）。
+    let (s, b) = old_key_callback("after-clean").await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    assert_eq!(b["code"], "PAYMENT_CALLBACK_PAYLOAD_INVALID");
+    sync_port.sync_throttled().await.expect("轻量路径同步成功");
+    let cnt_audit_after: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM audit_logs WHERE action = 'secret.cleared' AND after_data->>'name' = 'wechatpay_api_v3_key_previous' AND after_data->>'reason_code' = 'previous_window_expired'",
+    )
+    .fetch_one(&p)
+    .await
+    .unwrap();
+    assert_eq!(cnt_audit, cnt_audit_after, "重复同步不重复产生过期清理审计");
+}

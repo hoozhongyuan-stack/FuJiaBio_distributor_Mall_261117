@@ -312,6 +312,68 @@ pub fn is_valid_masked_tail(s: &str) -> bool {
         && bytes[4..].iter().all(u8::is_ascii_alphanumeric)
 }
 
+/// 上游渠道错误码白名单（R3.6.3 `ChannelCode`）：`^-?[0-9]{1,10}$` 或 `^[A-Z][A-Z0-9_]{0,31}$`。
+#[must_use]
+pub fn is_valid_channel_code(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    if bytes.is_empty() {
+        return false;
+    }
+    let digits = bytes.strip_prefix(b"-").unwrap_or(bytes);
+    if !digits.is_empty() && digits.len() <= 10 && digits.iter().all(u8::is_ascii_digit) {
+        return true;
+    }
+    bytes.len() <= 32
+        && bytes[0].is_ascii_uppercase()
+        && bytes[1..]
+            .iter()
+            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || *b == b'_')
+}
+
+/// 渠道错误码 newtype：仅允许白名单形态，杜绝把上游原始报文/拼接串写入日志或错误链。
+#[derive(Clone, PartialEq, Eq)]
+pub struct ChannelCode(String);
+
+impl ChannelCode {
+    pub fn parse(value: &str) -> Result<Self, AppError> {
+        if is_valid_channel_code(value) {
+            Ok(Self(value.to_owned()))
+        } else {
+            Err(AppError::Internal("ChannelCode 形态非法".to_owned()))
+        }
+    }
+
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Debug for ChannelCode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("ChannelCode").field(&self.0).finish()
+    }
+}
+
+impl fmt::Display for ChannelCode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl Serialize for ChannelCode {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.0)
+    }
+}
+
+impl<'de> Deserialize<'de> for ChannelCode {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let s = String::deserialize(deserializer)?;
+        Self::parse(&s).map_err(|_| serde::de::Error::custom("invalid ChannelCode"))
+    }
+}
+
 /// 取明文末尾 4 个 ASCII 字母数字字符（跳过尾部 `-`/`=` 等 PEM 字符）生成 `****XXXX`。
 #[must_use]
 pub fn masked_tail_of(plaintext: &str) -> MaskedTail {
@@ -718,6 +780,7 @@ pub struct PaymentLease {
     pub mch_private_key_pem: Option<Zeroizing<String>>,
     pub apiv3_key: Option<Zeroizing<String>>,
     pub apiv3_previous_key: Option<Zeroizing<String>>,
+    pub apiv3_previous_expires_at: Option<DateTime<Utc>>,
     pub platform_keys: Vec<PlatformKeyRuntime>,
     pub identity_locked: bool,
     pub locked_mch_id: String,
@@ -1060,6 +1123,7 @@ mod tests {
                 apiv3_previous_key: Some(Zeroizing::new(
                     "prev-apiv3-secret-abcdefghijklmno".into(),
                 )),
+                apiv3_previous_expires_at: None,
                 platform_keys: vec![],
                 identity_locked: true,
                 locked_mch_id: "1900000001".into(),
@@ -1114,6 +1178,7 @@ mod tests {
             mch_private_key_pem: None,
             apiv3_key: None,
             apiv3_previous_key: None,
+            apiv3_previous_expires_at: None,
             platform_keys: vec![key],
             identity_locked: false,
             locked_mch_id: String::new(),
@@ -1788,5 +1853,52 @@ impl fmt::Debug for SettingsSnapshotHolder {
         f.debug_struct("SettingsSnapshotHolder")
             .field("config_version", &self.current().config_version)
             .finish()
+    }
+}
+
+#[cfg(test)]
+mod c2_channel_code_tests {
+    use super::{ChannelCode, is_valid_channel_code};
+
+    #[test]
+    fn channel_code_matches_spec_regex() {
+        for ok in [
+            "0",
+            "1",
+            "-1",
+            "40001",
+            "1234567890",
+            "-1234567890",
+            "A",
+            "ORDERPAID",
+            "REFUND_ABNORMAL",
+            "A_1",
+            "ABCDEFGHIJKLMNOPQRSTUVWXYZ012345",
+        ] {
+            assert!(is_valid_channel_code(ok), "应允许 ChannelCode: {ok}");
+            assert_eq!(ChannelCode::parse(ok).unwrap().as_str(), ok);
+        }
+        for bad in [
+            "",
+            "-",
+            "--1",
+            "12345678901",
+            "-12345678901",
+            "+1",
+            "1.5",
+            " 1",
+            "1 ",
+            "a",
+            "orderPaid",
+            "_ABC",
+            "1ABC",
+            "A-B",
+            "A:B",
+            "中文",
+            "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456",
+        ] {
+            assert!(!is_valid_channel_code(bad), "应拒绝 ChannelCode: {bad:?}");
+            assert!(ChannelCode::parse(bad).is_err());
+        }
     }
 }

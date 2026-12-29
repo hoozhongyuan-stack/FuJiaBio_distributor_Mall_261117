@@ -882,13 +882,30 @@ async fn ac_legacy_04_to_09_priority_zero_partial_write_and_nonsecret_control() 
             ]),
         ),
         (
-            json!({"group":"miniprogram","values":{"miniprogram_app_id":"wx123"},"confirm":true,"clear":["app_secret","wechatpay_api_v3_key"]}),
+            json!({"group":"shop","values":{"shop_name":"x"},"confirm":true,"clear":["app_secret","wechatpay_api_v3_key"]}),
             "secret_clear_name",
             json!([
                 {"field":"clear","index":0,"reason":"payment_fields_require_draft_publish_flow"},
                 {"field":"clear","index":1,"reason":"payment_fields_require_draft_publish_flow"},
             ]),
             json!(["clear[0]", "clear[1]"]),
+        ),
+        // B2：group 首尾空白/非精确值命中 410，主码 group_mismatch，定位 field=group 两键。
+        (
+            json!({"group":" payment ","values":{"cod_enabled":true},"confirm":true,"clear":[]}),
+            "group_mismatch",
+            json!([
+                {"field":"group","reason":"payment_fields_require_draft_publish_flow"},
+            ]),
+            json!(["group"]),
+        ),
+        (
+            json!({"group":"shop ","values":{"shop_name":"x"},"confirm":true,"clear":[]}),
+            "group_mismatch",
+            json!([
+                {"field":"group","reason":"payment_fields_require_draft_publish_flow"},
+            ]),
+            json!(["group"]),
         ),
     ] {
         let (s, b) = m1c::call(
@@ -949,10 +966,10 @@ async fn ac_legacy_04_to_09_priority_zero_partial_write_and_nonsecret_control() 
     );
     assert_eq!(rf, json!(["query.group"]), "审计 rejected_fields：{rf}");
 
-    // AC-LEGACY-09 对照：clear 仅含非密未知键时不触发 410，走普通校验路径（422 VALIDATION_FAILED）。
+    // AC-LEGACY-09 对照：精确 shop/trade 组且 clear 仅含非密未知键时不触发 410，走普通校验路径（422 VALIDATION_FAILED）。
     for (body, tag) in [
         (
-            json!({"group":"miniprogram","values":{"miniprogram_app_id":"wx123"},"confirm":true,"clear":["not_a_secret_field"]}),
+            json!({"group":"trade","values":{"auto_confirm_days":7},"confirm":true,"clear":["not_a_secret_field"]}),
             "ctl-a",
         ),
         (
@@ -3206,4 +3223,565 @@ async fn draft_publish_conservation_and_immutability_invariants() {
     }
 
     m1c::reset_m1_state(&p).await;
+}
+
+#[tokio::test]
+#[ignore = "需要真实数据库"]
+async fn e0_3_b2_non_exact_group_410_zero_active_and_audit() {
+    let _guard = m1c::DB_TEST_LOCK.lock().await;
+    let p = m1c::admin_pool().await;
+    m1c::reset_m1_state(&p).await;
+    let (router, _, _) = m1c::build_m1_router(
+        &m1c::app_database_url(),
+        m1c::test_cipher(),
+        WriteFenceMode::Off,
+        false,
+        Default::default(),
+        true,
+        None,
+    )
+    .await;
+    let tag = m1c::run_tag();
+    let staff = m1c::seed_staff(
+        &p,
+        &tag,
+        "b2g",
+        &["settings.manage", m1c::M1_CODE],
+        m1c::PASSWORD,
+    )
+    .await;
+    let token = m1c::login_staff(&router, &staff.login_name, m1c::PASSWORD).await;
+    let cust = m1c::seed_customer(&p, &tag, "approved", true).await;
+
+    let shop_before_txt: String =
+        sqlx::query_scalar("SELECT row_to_json(s)::text FROM shop_settings s WHERE id = 1")
+            .fetch_one(&p)
+            .await
+            .unwrap();
+    let secrets_before: i64 = sqlx::query_scalar("SELECT count(*) FROM app_secrets")
+        .fetch_one(&p)
+        .await
+        .unwrap();
+    let audit_before: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM audit_logs WHERE action = 'settings.legacy_write.denied'",
+    )
+    .fetch_one(&p)
+    .await
+    .unwrap();
+
+    let cases = [
+        (" payment ", json!({"cod_enabled": true})),
+        ("shop ", json!({"shop_name": "B2零写入"})),
+        ("payment ", json!({"cod_enabled": true})),
+        (" shop", json!({"shop_name": "B2零写入"})),
+    ];
+    let mut expected_audit = audit_before;
+    for (i, (g, values)) in cases.iter().enumerate() {
+        let body = json!({"group": g, "values": values, "confirm": true, "clear": []});
+        let (s, b) = m1c::call(
+            &router,
+            Method::PUT,
+            "/api/v1/admin/settings/shop",
+            Some(&token),
+            Some(&m1c::idem_key(&format!("b2-staff-{i}"))),
+            Some(body),
+        )
+        .await;
+        assert_eq!(s, StatusCode::GONE, "group {g:?} 必须 410：{b}");
+        m1c::assert_err_shape(&b, "SETTINGS_LEGACY_WRITE_REMOVED");
+        assert_eq!(
+            b["details"],
+            json!([{"field": "group", "reason": "payment_fields_require_draft_publish_flow"}]),
+            "{g:?} details：{b}"
+        );
+        expected_audit += 1;
+        let (result, after): (String, Value) = sqlx::query_as(
+            "SELECT result, after_data FROM audit_logs WHERE action = 'settings.legacy_write.denied' ORDER BY id DESC LIMIT 1",
+        )
+        .fetch_one(&p)
+        .await
+        .unwrap();
+        assert_eq!(result, "failed");
+        assert_eq!(after["reason_code"], "group_mismatch");
+        assert_eq!(after["rejected_fields"], json!(["group"]));
+        assert_eq!(after["route_template"], "/api/v1/admin/settings/shop");
+        assert_eq!(after["schema_version"], 1);
+    }
+
+    // 匿名与非 Staff：同样 410，但不写审计。
+    for (tok, g) in [(None, " payment "), (Some(cust.token.as_str()), "shop ")] {
+        let (s, b) = m1c::call(
+            &router,
+            Method::PUT,
+            "/api/v1/admin/settings/shop",
+            tok,
+            Some(&m1c::idem_key(&format!("b2-anon-{}", tok.is_some()))),
+            Some(json!({"group": g, "values": {}, "confirm": true, "clear": []})),
+        )
+        .await;
+        assert_eq!(s, StatusCode::GONE, "匿名/非 Staff {g:?} 也必须 410：{b}");
+        m1c::assert_err_shape(&b, "SETTINGS_LEGACY_WRITE_REMOVED");
+    }
+
+    let audit_after: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM audit_logs WHERE action = 'settings.legacy_write.denied'",
+    )
+    .fetch_one(&p)
+    .await
+    .unwrap();
+    assert_eq!(audit_after, expected_audit, "匿名/非 Staff 不得多写审计");
+    let shop_after_txt: String =
+        sqlx::query_scalar("SELECT row_to_json(s)::text FROM shop_settings s WHERE id = 1")
+            .fetch_one(&p)
+            .await
+            .unwrap();
+    assert_eq!(
+        shop_before_txt, shop_after_txt,
+        "零 active shop_settings 变化"
+    );
+    let secrets_after: i64 = sqlx::query_scalar("SELECT count(*) FROM app_secrets")
+        .fetch_one(&p)
+        .await
+        .unwrap();
+    assert_eq!(secrets_before, secrets_after, "零 active app_secrets 变化");
+}
+
+#[tokio::test]
+#[ignore = "需要真实数据库"]
+async fn e2p_draft_revisions_optional_partial_and_cas() {
+    let _guard = m1c::DB_TEST_LOCK.lock().await;
+    let p = m1c::admin_pool().await;
+    m1c::reset_m1_state(&p).await;
+    let (router, _, _) = m1c::build_m1_router(
+        &m1c::app_database_url(),
+        m1c::test_cipher(),
+        WriteFenceMode::Off,
+        false,
+        Default::default(),
+        true,
+        None,
+    )
+    .await;
+    let tag = m1c::run_tag();
+    let staff = m1c::seed_staff(
+        &p,
+        &tag,
+        "drp",
+        &["settings.manage", m1c::M1_CODE],
+        m1c::PASSWORD,
+    )
+    .await;
+    let token = m1c::login_staff(&router, &staff.login_name, m1c::PASSWORD).await;
+
+    async fn save_map_draft(
+        router: &axum::Router,
+        p: &sqlx::PgPool,
+        token: &str,
+        val: &str,
+    ) -> i64 {
+        let dr = m1c::state_group(p, "map").await.1;
+        let (s, b) = m1c::e2d_pass(
+            router,
+            token,
+            "map",
+            dr,
+            json!({}),
+            json!({"amap_key": val}),
+            json!([]),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "map 草稿失败：{b}");
+        b["draft_revision"].as_i64().unwrap()
+    }
+
+    async fn publish_map(
+        router: &axum::Router,
+        p: &sqlx::PgPool,
+        token: &str,
+        tag_sfx: &str,
+        extra: Value,
+    ) -> (StatusCode, Value) {
+        let mut body = json!({
+            "groups": ["map"],
+            "expected_version": m1c::shop_version(p).await,
+            "confirm": true,
+            "current_password": m1c::PASSWORD,
+            "attestations": m1c::all_attestations(),
+        });
+        if let (Some(dst), Some(src)) = (body.as_object_mut(), extra.as_object()) {
+            for (k, v) in src {
+                dst.insert(k.clone(), v.clone());
+            }
+        }
+        m1c::call(
+            router,
+            Method::POST,
+            "/api/v1/admin/settings/publish",
+            Some(token),
+            Some(&m1c::idem_key(&format!("drp-{tag_sfx}"))),
+            Some(body),
+        )
+        .await
+    }
+
+    // 1) 完全省略 draft_revisions → 200。
+    let _ = save_map_draft(&router, &p, &token, "b2p-map-key-00000001").await;
+    let (s, b) = publish_map(&router, &p, &token, "omit", json!({})).await;
+    assert_eq!(s, StatusCode::OK, "省略 draft_revisions 必须 200：{b}");
+    assert_eq!(b["unchanged"], false, "map 有秘密变更不得 unchanged：{b}");
+
+    // 2) 传空对象（键集与 groups 不全等）→ 200。
+    let _ = save_map_draft(&router, &p, &token, "b2p-map-key-00000002").await;
+    let (s, b) = publish_map(&router, &p, &token, "empty", json!({"draft_revisions": {}})).await;
+    assert_eq!(s, StatusCode::OK, "空 draft_revisions 对象不得 422：{b}");
+
+    // 3) 多组发布只给部分组 draft_revisions（键集为 groups 子集）→ 200。
+    let dr_map = save_map_draft(&router, &p, &token, "b2p-map-key-00000003").await;
+    let (s, b) = publish_map(
+        &router,
+        &p,
+        &token,
+        "subset",
+        json!({"groups": ["map", "sun_code"], "draft_revisions": {"map": dr_map}}),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "子集 draft_revisions 不得 422：{b}");
+
+    // 4) 给出的键 CAS 不符仍 409。
+    let _ = save_map_draft(&router, &p, &token, "b2p-map-key-00000004").await;
+    let (s, b) = publish_map(
+        &router,
+        &p,
+        &token,
+        "badcas",
+        json!({"draft_revisions": {"map": 999_999}}),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CONFLICT, "CAS 不符应 409：{b}");
+    m1c::assert_err_shape(&b, "DRAFT_REVISION_CONFLICT");
+}
+
+#[tokio::test]
+#[ignore = "需要真实数据库"]
+async fn b1_delegation_guards_and_b63_dto_closed_e8_no_legacy_unparsed() {
+    let _guard = m1c::DB_TEST_LOCK.lock().await;
+    let p = m1c::admin_pool().await;
+    m1c::reset_m1_state(&p).await;
+    let (router, state, _) = m1c::build_m1_router(
+        &m1c::app_database_url(),
+        m1c::test_cipher(),
+        WriteFenceMode::Off,
+        false,
+        Default::default(),
+        true,
+        None,
+    )
+    .await;
+    let tag = m1c::run_tag();
+    let start_max_id: i64 = sqlx::query_scalar("SELECT COALESCE(MAX(id), 0) FROM audit_logs")
+        .fetch_one(&p)
+        .await
+        .unwrap();
+
+    let boot = m1c::seed_staff(
+        &p,
+        &tag,
+        "b1boot",
+        &[
+            "admin.identity",
+            "admin.permission",
+            "audit.view",
+            m1c::M1_CODE,
+        ],
+        m1c::PASSWORD,
+    )
+    .await;
+    let boot_token = m1c::login_staff(&router, &boot.login_name, m1c::PASSWORD).await;
+
+    async fn put_perms(
+        router: &axum::Router,
+        token: &str,
+        gid: i64,
+        perms: Value,
+    ) -> (StatusCode, Value) {
+        m1c::call(
+            router,
+            Method::PUT,
+            &format!("/api/v1/admin/permission-groups/{gid}/permissions"),
+            Some(token),
+            None,
+            Some(json!({"permissions": perms})),
+        )
+        .await
+    }
+
+    async fn group_perms(p: &sqlx::PgPool, gid: i64) -> Vec<String> {
+        sqlx::query_scalar("SELECT permissions FROM permission_groups WHERE id = $1")
+            .bind(gid)
+            .fetch_one(p)
+            .await
+            .unwrap()
+    }
+
+    // --- B1(a) 非 Staff 持 admin.permission：路由层 403 + access.denied，不改目标组 ---
+    let cust = m1c::seed_customer(&p, &tag, "approved", true).await;
+    let g_ns_actor: i64 = sqlx::query_scalar(
+        "INSERT INTO permission_groups (name, all_warehouses, warehouse_ids, salesperson_scope, customer_scope, permissions, can_view_cost) \
+         VALUES ($1, true, '{}', 'all', 'all', ARRAY['admin.permission']::text[], false) RETURNING id",
+    )
+    .bind(format!("m1-grp-b1ns-{tag}"))
+    .fetch_one(&p)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO staff_credentials (identity_id, login_name, password_hash, group_id) VALUES ($1, $2, $3, $4)",
+    )
+    .bind(cust.identity_id)
+    .bind(format!("m1_custlink_{tag}"))
+    .bind(b2b_core::auth::hash_password(m1c::PASSWORD).unwrap())
+    .bind(g_ns_actor)
+    .execute(&p)
+    .await
+    .unwrap();
+    let ns_token = m1c::mint_session(&p, cust.user_id, cust.identity_id, "mini").await;
+
+    let t_ns_target = m1c::seed_staff(&p, &tag, "b1tns", &["order.view"], m1c::PASSWORD).await;
+    let g_t_ns = t_ns_target.group_id;
+    let (s, b) = put_perms(
+        &router,
+        &ns_token,
+        g_t_ns,
+        json!(["admin.permission", "order.view"]),
+    )
+    .await;
+    assert_eq!(
+        s,
+        StatusCode::FORBIDDEN,
+        "非 Staff 持 admin.permission 不得进入委派：{b}"
+    );
+    assert_eq!(b["code"], "FORBIDDEN");
+    assert_eq!(group_perms(&p, g_t_ns).await, vec!["order.view".to_owned()]);
+    let ns_route_denied: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM audit_logs WHERE action = 'access.denied' AND result = 'failed' AND actor_user_id = $1 AND after_data->>'permission_code' = 'admin.permission' AND after_data->>'schema_version' = '1'",
+    )
+    .bind(cust.user_id)
+    .fetch_one(&p)
+    .await
+    .unwrap();
+    assert_eq!(
+        ns_route_denied, 1,
+        "非 Staff 路由拒绝须写版本化 access.denied"
+    );
+
+    // 用例层独立强制 Staff（即使调用方绕过路由直接 execute 也 403）。
+    let actor = b2b_workflows::AuditActor {
+        user_id: Some(b2b_core::UserId::new(cust.user_id)),
+        identity: Some(format!("customer:{}", cust.customer_id)),
+    };
+    let usecase_err = state
+        .update_permissions_workflow()
+        .execute(
+            g_t_ns,
+            vec!["admin.permission".to_owned(), "order.view".to_owned()],
+            &["admin.permission".to_owned()],
+            None,
+            b2b_modules::IdentityKind::Customer,
+            &actor,
+            None,
+        )
+        .await
+        .expect_err("非 Staff 用例层必须拒绝");
+    assert_eq!(usecase_err.http_status(), StatusCode::FORBIDDEN);
+    let ns_total_denied: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM audit_logs WHERE action = 'access.denied' AND result = 'failed' AND actor_user_id = $1 AND after_data->>'permission_code' = 'admin.permission'",
+    )
+    .bind(cust.user_id)
+    .fetch_one(&p)
+    .await
+    .unwrap();
+    assert_eq!(ns_total_denied, 2, "用例层非 Staff 拒绝也写 access.denied");
+
+    // --- B1(b) 全量目标数组 ensure_delegatable：持 admin.permission + credentials.manage 者夹带未持码 → 403 ---
+    let cred_admin = m1c::seed_staff(
+        &p,
+        &tag,
+        "b1ca",
+        &["admin.permission", m1c::M1_CODE],
+        m1c::PASSWORD,
+    )
+    .await;
+    let cred_admin_token = m1c::login_staff(&router, &cred_admin.login_name, m1c::PASSWORD).await;
+    let t_full = m1c::seed_staff(&p, &tag, "b1tfull", &["order.view"], m1c::PASSWORD).await;
+    let (s, b) = put_perms(
+        &router,
+        &cred_admin_token,
+        t_full.group_id,
+        json!([m1c::M1_CODE, "order.view", "cost.view"]),
+    )
+    .await;
+    assert_eq!(
+        s,
+        StatusCode::FORBIDDEN,
+        "全量目标数组超集委派必须拒绝：{b}"
+    );
+    assert_eq!(
+        group_perms(&p, t_full.group_id).await,
+        vec!["order.view".to_owned()]
+    );
+
+    // 非 admin.permission 委派者改非目标码 → 403。
+    let cred_only = m1c::seed_staff(&p, &tag, "b1co", &[m1c::M1_CODE], m1c::PASSWORD).await;
+    let cred_only_token = m1c::login_staff(&router, &cred_only.login_name, m1c::PASSWORD).await;
+    let (s, b) = put_perms(
+        &router,
+        &cred_only_token,
+        t_full.group_id,
+        json!([m1c::M1_CODE, "refund.execute"]),
+    )
+    .await;
+    assert_eq!(s, StatusCode::FORBIDDEN, "非目标码改动必须拒绝：{b}");
+    assert_eq!(
+        group_perms(&p, t_full.group_id).await,
+        vec!["order.view".to_owned()]
+    );
+
+    // --- 审计类别：委派成功 grant_delegation / revoke_delegation；拒绝 *_denied；引导 grant/revoke_bootstrap ---
+    let t_del = m1c::seed_staff(&p, &tag, "b1tdel", &[], m1c::PASSWORD).await;
+    let (s, b) = put_perms(
+        &router,
+        &cred_only_token,
+        t_del.group_id,
+        json!([m1c::M1_CODE]),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "委派授予应 200：{b}");
+    let (s, b) = put_perms(&router, &cred_only_token, t_del.group_id, json!([])).await;
+    assert_eq!(s, StatusCode::OK, "委派撤销应 200：{b}");
+
+    // revoke_delegation_denied：无 credentials.manage 的 admin.permission Staff 试图撤销目标组的该码。
+    let admin_no_cred =
+        m1c::seed_staff(&p, &tag, "b1anc", &["admin.permission"], m1c::PASSWORD).await;
+    let admin_no_cred_token =
+        m1c::login_staff(&router, &admin_no_cred.login_name, m1c::PASSWORD).await;
+    let t_rev = m1c::seed_staff(&p, &tag, "b1trev", &[m1c::M1_CODE], m1c::PASSWORD).await;
+    let (s, b) = put_perms(&router, &admin_no_cred_token, t_rev.group_id, json!([])).await;
+    assert_eq!(s, StatusCode::FORBIDDEN, "无凭据码者撤销凭据码须拒绝：{b}");
+    assert_eq!(
+        group_perms(&p, t_rev.group_id).await,
+        vec![m1c::M1_CODE.to_owned()]
+    );
+
+    // 基线 run()：引导授予 audit.view → grant_bootstrap，再撤销 → revoke_bootstrap。
+    let (s, b) = put_perms(&router, &boot_token, t_del.group_id, json!(["audit.view"])).await;
+    assert_eq!(s, StatusCode::OK, "基线授予 audit.view 应 200：{b}");
+    let (s, b) = put_perms(&router, &boot_token, t_del.group_id, json!([])).await;
+    assert_eq!(s, StatusCode::OK, "基线撤销 audit.view 应 200：{b}");
+
+    // --- B6.3：access.denied 两类写侧（AccessDeniedWorkflow 与 SettingsConfigWorkflow::record_access_denied） ---
+    let t_plain_token = m1c::login_staff(&router, &t_ns_target.login_name, m1c::PASSWORD).await;
+    let (s, _) = m1c::get(&router, "/api/v1/admin/audit-logs", &t_plain_token).await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    let (s, _) = m1c::get(
+        &router,
+        "/api/v1/admin/settings/capabilities",
+        &t_plain_token,
+    )
+    .await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+
+    // 无 permission.change.denied 行；所有新写 permission.change / access.denied 都是版本化 DTO。
+    let legacy_denied_count: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM audit_logs WHERE id > $1 AND action = 'permission.change.denied'",
+    )
+    .bind(start_max_id)
+    .fetch_one(&p)
+    .await
+    .unwrap();
+    assert_eq!(
+        legacy_denied_count, 0,
+        "不得再产生 permission.change.denied 审计"
+    );
+
+    let rows: Vec<(i64, String, Option<Value>, Option<Value>)> = sqlx::query_as(
+        "SELECT id, action, before_data, after_data FROM audit_logs WHERE id > $1 AND action IN ('permission.change', 'access.denied') ORDER BY id",
+    )
+    .bind(start_max_id)
+    .fetch_all(&p)
+    .await
+    .unwrap();
+    assert!(
+        rows.len() >= 11,
+        "应产生足够 permission.change / access.denied 行（7 条 permission.change + 4 条 access.denied）：{}",
+        rows.len()
+    );
+
+    let mut change_kinds = std::collections::BTreeSet::new();
+    let mut saw_access_denied = 0usize;
+    for (id, action, before, after) in &rows {
+        assert!(
+            before.is_none(),
+            "版本化审计 before_data 应为 NULL 以免 E8 legacy_unparsed：id={id}"
+        );
+        let after = after
+            .as_ref()
+            .unwrap_or_else(|| panic!("after_data 非空 id={id}"));
+        assert_eq!(
+            after["schema_version"], 1,
+            "写侧必须带 schema_version=1：id={id} {after}"
+        );
+        if action == "permission.change" {
+            change_kinds.insert(after["change"].as_str().unwrap_or("").to_owned());
+            assert_eq!(after["kind"], "permission.change");
+        } else {
+            saw_access_denied += 1;
+            assert_eq!(after["kind"], "access.denied");
+            assert_eq!(after["required_identity_kind"], "staff");
+            assert!(
+                after["endpoint_template"]
+                    .as_str()
+                    .unwrap_or("")
+                    .starts_with('/')
+            );
+        }
+
+        // E8 读回：after_data 与 before_data 均不落 legacy_unparsed。
+        let (s, e8) = m1c::get(
+            &router,
+            &format!("/api/v1/admin/audit-logs/{id}"),
+            &boot_token,
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "E8 详情 200：{e8}");
+        assert_ne!(
+            e8["after_data"]["kind"], "legacy_unparsed",
+            "E8 after_data 落 legacy_unparsed id={id}：{e8}"
+        );
+        assert_eq!(
+            e8["after_data"]["kind"],
+            action.as_str(),
+            "E8 kind 应等于 action：{e8}"
+        );
+        assert_eq!(e8["after_data"]["schema_version"], 1, "{e8}");
+        assert!(
+            !e8["before_data"].is_object() || e8["before_data"]["kind"] != "legacy_unparsed",
+            "E8 before_data 落 legacy_unparsed id={id}：{e8}"
+        );
+    }
+    for expected in [
+        "grant_delegation",
+        "revoke_delegation",
+        "grant_delegation_denied",
+        "revoke_delegation_denied",
+        "grant_bootstrap",
+        "revoke_bootstrap",
+    ] {
+        assert!(
+            change_kinds.contains(expected),
+            "缺少 change={expected}，实得 {change_kinds:?}"
+        );
+    }
+    assert!(
+        saw_access_denied >= 4,
+        "AccessDenied DTO 覆盖行数不足：{saw_access_denied}"
+    );
 }

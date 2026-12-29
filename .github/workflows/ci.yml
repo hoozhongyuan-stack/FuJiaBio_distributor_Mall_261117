@@ -228,7 +228,6 @@ jobs:
           ]
           allowed_legacy = {
               'crates/modules/src/settings_audit.rs',
-              'crates/workflows/src/update_permissions.rs',
           }
           for p in pathlib.Path('crates').rglob('*.rs'):
               sp = p.as_posix()

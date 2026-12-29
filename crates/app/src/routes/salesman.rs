@@ -59,7 +59,7 @@ pub async fn performance(
 /// `GET /api/v1/salesman/commission?month=YYYY-MM`（仅业务员身份 + `sales.edit`）
 ///
 /// 与 `performance` 同口径：非业务员身份或缺少 `sales.edit` 返回 403，并写
-/// `access.denied` 审计（`after_data = { permission: "sales.edit", entry: "list" }`，
+/// `access.denied` 审计（`after_data = { permission_code: "sales.edit", entry: "list", ... }`，
 /// `actor_identity` 为 `{identity_kind}:{identity_code}`，附带当前 `request_id`）。
 pub async fn commission(
     State(state): State<AppState>,

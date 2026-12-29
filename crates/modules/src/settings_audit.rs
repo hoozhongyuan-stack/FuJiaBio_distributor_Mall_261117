@@ -208,10 +208,28 @@ pub enum PermissionChangeKind {
     GrantTemporary,
     #[serde(rename = "revoke_temporary")]
     RevokeTemporary,
+    #[serde(rename = "grant_bootstrap")]
+    GrantBootstrap,
+    #[serde(rename = "revoke_bootstrap")]
+    RevokeBootstrap,
+    #[serde(rename = "grant_delegation")]
+    GrantDelegation,
+    #[serde(rename = "revoke_delegation")]
+    RevokeDelegation,
     #[serde(rename = "grant_delegation_denied")]
     GrantDelegationDenied,
     #[serde(rename = "revoke_delegation_denied")]
     RevokeDelegationDenied,
+}
+
+/// 权限码字段安全白名单：注册权限码闭集，或点分小写机器码形态（防自由文本/秘密混入）。
+fn is_safe_permission_code(value: &str) -> bool {
+    crate::PERMISSION_CODES.contains(&value)
+        || (value.contains('.')
+            && value.len() <= 64
+            && value
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '.'))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -341,6 +359,8 @@ pub enum ConfigAuditDTO {
         required_identity_kind: RequiredStaffTag,
         #[serde(skip_serializing_if = "Option::is_none")]
         permission_code: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        entry: Option<String>,
     },
     #[serde(rename = "settings.legacy_write.denied")]
     SettingsLegacyWriteDenied {
@@ -501,28 +521,46 @@ impl ConfigAuditDTO {
                 }
             }
             Self::PermissionChange {
-                permission_code, ..
+                permission_code,
+                reason_code,
+                ..
             } => {
-                if permission_code != "settings.credentials.manage"
-                    && permission_code != "settings.manage"
-                {
+                if !is_safe_permission_code(permission_code) {
                     return Err("permission_code outside supported permission whitelist");
+                }
+                if let Some(rc) = reason_code {
+                    if rc.is_empty()
+                        || rc.len() > 64
+                        || !rc
+                            .chars()
+                            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+                    {
+                        return Err("reason_code must be machine code");
+                    }
                 }
             }
             Self::AccessDenied {
                 endpoint_template,
                 permission_code,
+                entry,
                 ..
             } => {
-                if !endpoint_template.starts_with('/') || endpoint_template.len() > 200 {
+                if !endpoint_template.starts_with('/')
+                    || endpoint_template.len() > 200
+                    || !endpoint_template.chars().all(|c| {
+                        c.is_ascii_alphanumeric() || matches!(c, '/' | '_' | '-' | '.' | '{' | '}')
+                    })
+                {
                     return Err("endpoint_template must be a route template");
                 }
                 if let Some(code) = permission_code {
-                    if code != "settings.manage"
-                        && code != "settings.credentials.manage"
-                        && code != "audit.view"
-                    {
+                    if !is_safe_permission_code(code) {
                         return Err("permission_code not in whitelist");
+                    }
+                }
+                if let Some(e) = entry {
+                    if !matches!(e.as_str(), "list" | "detail" | "export" | "attachment") {
+                        return Err("entry outside AccessEntry whitelist");
                     }
                 }
             }
@@ -829,6 +867,63 @@ mod m1_projection_tests {
         assert!(
             project_config_audit_payload("baseline.non_closed", "ok", &now, None, Some(&dirty))
                 .is_none()
+        );
+    }
+}
+
+#[cfg(test)]
+mod b63_permission_kind_tests {
+    use super::{ConfigAuditDTO, PermissionChangeKind, RequiredStaffTag};
+
+    #[test]
+    fn permission_change_kind_eight_variants_and_access_denied_dto() {
+        let expected = [
+            (PermissionChangeKind::GrantTemporary, "grant_temporary"),
+            (PermissionChangeKind::RevokeTemporary, "revoke_temporary"),
+            (PermissionChangeKind::GrantBootstrap, "grant_bootstrap"),
+            (PermissionChangeKind::RevokeBootstrap, "revoke_bootstrap"),
+            (PermissionChangeKind::GrantDelegation, "grant_delegation"),
+            (PermissionChangeKind::RevokeDelegation, "revoke_delegation"),
+            (
+                PermissionChangeKind::GrantDelegationDenied,
+                "grant_delegation_denied",
+            ),
+            (
+                PermissionChangeKind::RevokeDelegationDenied,
+                "revoke_delegation_denied",
+            ),
+        ];
+        for (kind, name) in expected {
+            let v = serde_json::to_value(kind).unwrap();
+            assert_eq!(v, serde_json::json!(name));
+            let back: PermissionChangeKind = serde_json::from_value(v).unwrap();
+            assert_eq!(back, kind);
+            let dto = ConfigAuditDTO::PermissionChange {
+                change: kind,
+                group_id: 7,
+                permission_code: "settings.credentials.manage".to_owned(),
+                before_permissions: vec![],
+                after_permissions: vec!["settings.credentials.manage".to_owned()],
+                change_ticket: None,
+                target_identity_ids: None,
+                customer_owner_group_id: None,
+                reason_code: Some("non_staff_target".to_owned()),
+                expires_at: None,
+                revoked_by: None,
+            };
+            assert!(dto.to_audit_json("failed").is_ok());
+        }
+
+        let ad = ConfigAuditDTO::AccessDenied {
+            endpoint_template: "/api/v1/admin/permission-groups".to_owned(),
+            required_identity_kind: RequiredStaffTag::Staff,
+            permission_code: Some("order.view".to_owned()),
+            entry: Some("detail".to_owned()),
+        };
+        assert!(ad.to_audit_json("failed").is_ok());
+        assert!(
+            ad.to_audit_json("ok").is_err(),
+            "access.denied 仅允许 failed result"
         );
     }
 }

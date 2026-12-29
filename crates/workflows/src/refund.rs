@@ -1622,10 +1622,26 @@ impl RefundNotifyWorkflow {
         headers: &ChannelNotificationHeaders,
         raw_body: &[u8],
     ) -> Result<(String, NotificationResult), AppError> {
-        let notification = self
+        let notification = match self
             .payment
             .verify_refund_notification(headers, raw_body)
-            .await?;
+            .await
+        {
+            Ok(notification) => notification,
+            Err(err) => {
+                if matches!(err, AppError::CallbackIdentityMismatch) {
+                    crate::payment::record_callback_identity_mismatch(
+                        self.uow.as_ref(),
+                        self.platform.as_ref(),
+                        self.clock.as_ref(),
+                        self.payment.as_ref(),
+                        headers,
+                    )
+                    .await;
+                }
+                return Err(err);
+            }
+        };
         let now = self.clock.now();
         let payload_sha256 = request_digest(&[&String::from_utf8_lossy(raw_body)]);
         let deps = crate::funds::RefundFundsDeps {

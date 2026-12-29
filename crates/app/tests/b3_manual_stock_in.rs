@@ -207,7 +207,7 @@ async fn denied_count(
         Some(entry) => sqlx::query_scalar(
             "SELECT count(*)::bigint FROM audit_logs
               WHERE action = 'access.denied' AND actor_user_id = $1
-                AND after_data->>'permission' = $2 AND after_data->>'entry' = $3",
+                AND after_data->>'permission_code' = $2 AND after_data->>'entry' = $3",
         )
         .bind(actor_user_id)
         .bind(permission)
@@ -218,7 +218,7 @@ async fn denied_count(
         None => sqlx::query_scalar(
             "SELECT count(*)::bigint FROM audit_logs
               WHERE action = 'access.denied' AND actor_user_id = $1
-                AND after_data->>'permission' = $2",
+                AND after_data->>'permission_code' = $2",
         )
         .bind(actor_user_id)
         .bind(permission)

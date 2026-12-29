@@ -960,7 +960,22 @@ impl PaymentNotifyWorkflow {
         headers: &ChannelNotificationHeaders,
         raw_body: &[u8],
     ) -> Result<NotificationResult, AppError> {
-        let notification = self.payment.verify_and_decrypt(headers, raw_body).await?;
+        let notification = match self.payment.verify_and_decrypt(headers, raw_body).await {
+            Ok(notification) => notification,
+            Err(err) => {
+                if matches!(err, AppError::CallbackIdentityMismatch) {
+                    record_callback_identity_mismatch(
+                        self.uow.as_ref(),
+                        self.platform.as_ref(),
+                        self.clock.as_ref(),
+                        self.payment.as_ref(),
+                        headers,
+                    )
+                    .await;
+                }
+                return Err(err);
+            }
+        };
         let now = self.clock.now();
         let payload_sha256 = request_digest(&[&String::from_utf8_lossy(raw_body)]);
 
@@ -984,6 +999,63 @@ impl PaymentNotifyWorkflow {
             ledger: self.ledger.as_ref(),
             shop_tz: self.shop_tz,
         }
+    }
+}
+
+/// 支付/退款回调身份错配审计（R3.6.2 `payment.callback.identity_mismatch`，只记 serial、时间戳与比对字段，不记密文/明文）。
+pub(crate) async fn record_callback_identity_mismatch(
+    uow: &dyn UnitOfWork,
+    platform: &PlatformFacade,
+    clock: &dyn Clock,
+    payment: &PaymentFacade,
+    headers: &ChannelNotificationHeaders,
+) {
+    let serial_clean: String = headers
+        .serial
+        .as_deref()
+        .unwrap_or("")
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
+        .take(64)
+        .collect();
+    let callback_serial = if serial_clean.is_empty() {
+        "-".to_owned()
+    } else {
+        serial_clean
+    };
+    let raw_ts = headers.timestamp.as_deref().unwrap_or("");
+    let callback_timestamp =
+        if !raw_ts.is_empty() && raw_ts.len() <= 20 && raw_ts.bytes().all(|b| b.is_ascii_digit()) {
+            raw_ts.to_owned()
+        } else {
+            clock.now().to_rfc3339()
+        };
+    let (expected_mch_id, _) = payment.current_merchant();
+    let dto = ConfigAuditDTO::PaymentCallbackIdentityMismatch {
+        callback_serial,
+        callback_timestamp,
+        expected_mch_id,
+        actual_mch_id: None,
+    };
+    let res = async {
+        let payload = dto
+            .to_audit_json("failed")
+            .map_err(|e| AppError::Internal(format!("identity_mismatch dto invalid: {e}")))?;
+        let mut tx = uow.begin().await?;
+        let mut entry = b2b_modules::AuditEntry::ok(
+            "payment.callback.identity_mismatch",
+            "payment_callback",
+            None,
+        );
+        entry.result = b2b_modules::AuditResult::Failed;
+        entry.before_data = None;
+        entry.after_data = Some(payload);
+        platform.append_audit(&mut *tx, &entry).await?;
+        tx.commit().await
+    }
+    .await;
+    if let Err(err) = res {
+        tracing::warn!(error = %err, "回调身份错配审计写入失败");
     }
 }
 

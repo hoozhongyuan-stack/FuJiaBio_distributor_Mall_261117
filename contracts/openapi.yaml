@@ -16744,7 +16744,7 @@ components:
       type: object
       description: E2-P 发布请求严格闭集；`group` 与 `groups` 二选一（`groups` 长度 1–2 且元素唯一）
       additionalProperties: false
-      required: [expected_version, draft_revisions, confirm]
+      required: [expected_version, confirm]
       properties:
         group: { type: string, enum: [payment, miniprogram, sun_code, map] }
         groups:
@@ -16757,7 +16757,7 @@ components:
         draft_revisions:
           type: object
           additionalProperties: { type: integer, format: int64 }
-          description: 组名到期望草稿 revision 的 CAS 映射（必填）
+          description: 组名到期望草稿 revision 的 CAS 映射（可选，仅比对目标组中给出的键）
         confirm:
           type: boolean
           enum: [true]

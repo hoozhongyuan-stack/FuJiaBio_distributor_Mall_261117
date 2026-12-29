@@ -2224,9 +2224,13 @@ for (const path of M5_05_PATHS) {
 
   const publishRequest = schemas.PublishRequest
   check(publishRequest?.additionalProperties === false, 'PublishRequest 必须 additionalProperties: false')
-  for (const field of ['expected_version', 'draft_revisions', 'confirm']) {
+  for (const field of ['expected_version', 'confirm']) {
     check(publishRequest?.required?.includes(field), `PublishRequest.required 缺少 ${field}`)
   }
+  check(
+    !publishRequest?.required?.includes('draft_revisions'),
+    'PublishRequest.draft_revisions 应为可选（R3.1.5）',
+  )
   check(
     publishRequest?.properties?.draft_revisions?.additionalProperties?.type === 'integer' &&
       publishRequest?.properties?.draft_revisions?.additionalProperties?.format === 'int64' &&

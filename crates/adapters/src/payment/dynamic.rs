@@ -131,6 +131,14 @@ fn lease_cache_key(lease: &PaymentLease) -> String {
     );
     feed(
         lease
+            .apiv3_previous_expires_at
+            .map(|t| t.timestamp())
+            .unwrap_or(0)
+            .to_string()
+            .as_bytes(),
+    );
+    feed(
+        lease
             .mch_private_key_pem
             .as_ref()
             .map_or("", |v| v.as_str())
@@ -332,7 +340,10 @@ impl DynamicPaymentGateway {
             Arc::clone(&self.transport),
             Arc::clone(&self.clock),
         ) {
-            Ok(gw) => Ok(gw),
+            Ok(mut gw) => {
+                gw.set_apiv3_previous_expires_at(lease.apiv3_previous_expires_at);
+                Ok(gw)
+            }
             Err(err) => {
                 warn!(code = err.code(), "按当前 lease 组装微信支付网关失败");
                 Err(AppError::PaymentConfigIncomplete {
@@ -630,6 +641,7 @@ mod tests {
             mch_private_key_pem: Some(keys().merchant_priv_pkcs8_pem.clone().into()),
             apiv3_key: Some(APIV3_CURRENT.to_owned().into()),
             apiv3_previous_key: Some(APIV3_PREVIOUS.to_owned().into()),
+            apiv3_previous_expires_at: None,
             platform_keys: vec![
                 platform_key(
                     "PUB_KEY_A",

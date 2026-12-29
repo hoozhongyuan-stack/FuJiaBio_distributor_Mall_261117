@@ -1522,7 +1522,7 @@ async fn salesman_commission_self_only_reversal_month_boundary_and_empty() {
         let denied: (Option<i64>, Option<String>, String) = sqlx::query_as(
             "SELECT actor_user_id, request_id, result FROM audit_logs
               WHERE action = 'access.denied' AND actor_identity = $1
-                AND after_data->>'permission' = 'sales.edit'
+                AND after_data->>'permission_code' = 'sales.edit'
                 AND after_data->>'entry' = 'list'",
         )
         .bind(&identity)
@@ -1541,7 +1541,7 @@ async fn salesman_commission_self_only_reversal_month_boundary_and_empty() {
         let denied_count: i64 = sqlx::query_scalar(
             "SELECT count(*) FROM audit_logs
               WHERE action = 'access.denied' AND actor_identity = $1
-                AND after_data->>'permission' = 'sales.edit'
+                AND after_data->>'permission_code' = 'sales.edit'
                 AND after_data->>'entry' = 'list'",
         )
         .bind(&identity)
@@ -1596,7 +1596,7 @@ async fn salesman_commission_self_only_reversal_month_boundary_and_empty() {
     let denied: (Option<i64>, Option<String>, String) = sqlx::query_as(
         "SELECT actor_user_id, request_id, result FROM audit_logs
           WHERE action = 'access.denied' AND actor_identity = $1
-            AND after_data->>'permission' = 'sales.edit'
+            AND after_data->>'permission_code' = 'sales.edit'
             AND after_data->>'entry' = 'list'",
     )
     .bind(format!("salesperson:SL{tag}salesnoperm"))
@@ -1615,7 +1615,7 @@ async fn salesman_commission_self_only_reversal_month_boundary_and_empty() {
     let denied_count: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM audit_logs
           WHERE action = 'access.denied' AND actor_identity = $1
-            AND after_data->>'permission' = 'sales.edit'
+            AND after_data->>'permission_code' = 'sales.edit'
             AND after_data->>'entry' = 'list'",
     )
     .bind(format!("salesperson:SL{tag}salesnoperm"))
@@ -2203,7 +2203,7 @@ async fn mp_b3_salesman_performance_self_only_and_permission() {
     let denied: (Option<i64>, Option<String>, String) = sqlx::query_as(
         "SELECT actor_user_id, request_id, result FROM audit_logs
           WHERE action = 'access.denied' AND actor_identity = $1
-            AND after_data->>'permission' = 'sales.edit'",
+            AND after_data->>'permission_code' = 'sales.edit'",
     )
     .bind(format!("salesperson:SL{tag}salesnoperm"))
     .fetch_one(&fx.pool)
@@ -2228,7 +2228,7 @@ async fn mp_b3_salesman_performance_self_only_and_permission() {
     let denied: (Option<i64>, Option<String>, String) = sqlx::query_as(
         "SELECT actor_user_id, request_id, result FROM audit_logs
           WHERE action = 'access.denied' AND actor_identity = $1
-            AND after_data->>'permission' = 'sales.edit'",
+            AND after_data->>'permission_code' = 'sales.edit'",
     )
     .bind(format!("customer:SL{tag}customera"))
     .fetch_one(&fx.pool)

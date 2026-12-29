@@ -9,10 +9,26 @@ use std::sync::Arc;
 
 use b2b_core::AppError;
 use b2b_core::ports::UnitOfWork;
+use b2b_modules::settings_audit::{ConfigAuditDTO, RequiredStaffTag};
 use b2b_modules::{AccessEntry, AuditEntry, AuditResult, PlatformFacade};
-use serde_json::json;
 
 use crate::actor::AuditActor;
+
+/// 由受控 object_type/路径推导稳定的 `endpoint_template`（仅路径安全字符，以 `/` 开头）。
+#[must_use]
+pub(crate) fn access_denied_endpoint_template(object_type: &str) -> String {
+    let cleaned: String = object_type
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '/' | '_' | '-' | '.' | '{' | '}'))
+        .take(180)
+        .collect();
+    let trimmed = cleaned.trim_start_matches('/');
+    if trimmed.is_empty() {
+        "/permission-denied".to_owned()
+    } else {
+        format!("/{trimmed}")
+    }
+}
 
 /// 越权拒绝审计。
 #[derive(Clone)]
@@ -73,14 +89,21 @@ impl AccessDeniedWorkflow {
     ) -> Result<(), AppError> {
         let mut tx = self.uow.begin().await?;
 
+        let dto = ConfigAuditDTO::AccessDenied {
+            endpoint_template: access_denied_endpoint_template(object_type),
+            required_identity_kind: RequiredStaffTag::Staff,
+            permission_code: Some(permission.to_owned()),
+            entry: Some(entry.as_str().to_owned()),
+        };
+        let payload = dto
+            .to_audit_json("failed")
+            .map_err(|err| AppError::Internal(format!("access.denied dto invalid: {err}")))?;
         let mut audit = AuditEntry::ok("access.denied", object_type, object_id);
         audit.result = AuditResult::Failed;
         audit.actor_user_id = actor.user_id;
         audit.actor_identity = actor.identity.clone();
-        audit.after_data = Some(json!({
-            "permission": permission,
-            "entry": entry.as_str(),
-        }));
+        audit.before_data = None;
+        audit.after_data = Some(payload);
         audit.request_id = request_id.map(str::to_owned);
 
         let result = self.platform.append_audit(&mut *tx, &audit).await;

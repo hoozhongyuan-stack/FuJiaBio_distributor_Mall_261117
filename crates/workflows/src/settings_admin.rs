@@ -53,26 +53,34 @@ const MAX_APP_ID_CHARS: usize = 64;
 
 /// 设置分组。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum SettingsGroup {
+pub enum SettingsGroup {
     Shop,
     Trade,
     Payment,
 }
 
 impl SettingsGroup {
-    fn parse(raw: &str) -> Result<Self, AppError> {
-        match raw.trim() {
-            "shop" => Ok(Self::Shop),
-            "trade" => Ok(Self::Trade),
-            "payment" => Ok(Self::Payment),
-            other => Err(AppError::Validation(vec![FieldError::new(
-                "group",
-                format!("只支持 shop / trade / payment，收到 {other}"),
-            )])),
+    /// 仅接受精确 `shop` / `trade` / `payment`（不做 trim，首尾空白一律拒绝）。
+    #[must_use]
+    pub fn parse_exact(raw: &str) -> Option<Self> {
+        match raw {
+            "shop" => Some(Self::Shop),
+            "trade" => Some(Self::Trade),
+            "payment" => Some(Self::Payment),
+            _ => None,
         }
     }
 
-    const fn as_str(self) -> &'static str {
+    fn parse(raw: &str) -> Result<Self, AppError> {
+        Self::parse_exact(raw).ok_or_else(|| {
+            AppError::Validation(vec![FieldError::new(
+                "group",
+                format!("只支持精确 shop / trade / payment，收到 {raw}"),
+            )])
+        })
+    }
+
+    pub const fn as_str(self) -> &'static str {
         match self {
             Self::Shop => "shop",
             Self::Trade => "trade",

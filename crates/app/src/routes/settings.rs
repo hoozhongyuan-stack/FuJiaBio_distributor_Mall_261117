@@ -16,6 +16,7 @@ use b2b_core::settings_config::fence_blocks;
 use b2b_core::{AppError, FieldError};
 use b2b_modules::settings_audit::{GroupKey, LegacyDenyReasonCode};
 use b2b_modules::{AccessEntry, AccessTarget, IdentityKind, SessionView};
+use b2b_workflows::SettingsGroup;
 use b2b_workflows::UpdateShopSettingsRequest;
 use b2b_workflows::settings_config::increment_legacy_denied_metric;
 use serde::Deserialize;
@@ -127,11 +128,28 @@ pub async fn update_shop_settings(
         }));
     }
 
+    // B2：进入保留写路径前必须是精确 shop/trade（payment 与非精确值已在上方 410 拦截）；
+    // 下游只使用规范化枚举的规范字面量，绝不透传原始 body.group。
+    let Some(group_enum) = SettingsGroup::parse_exact(&body.group) else {
+        return Err(ApiError(AppError::SettingsLegacyWriteRemoved {
+            details: vec![FieldError::new("group", LEGACY_DETAIL_REASON)],
+        }));
+    };
+    let normalized_group = match group_enum {
+        SettingsGroup::Shop => "shop",
+        SettingsGroup::Trade => "trade",
+        SettingsGroup::Payment => {
+            return Err(ApiError(AppError::SettingsLegacyWriteRemoved {
+                details: vec![FieldError::new("group", LEGACY_DETAIL_REASON)],
+            }));
+        }
+    };
+
     let AuthedSession(view) = session?;
     require_settings_manage(&state, &view, AccessEntry::Detail).await?;
     let key = require_idempotency_key(&headers, "更新后台设置")?;
     let request = UpdateShopSettingsRequest {
-        group: body.group,
+        group: normalized_group.to_owned(),
         values: body.values,
         confirm: body.confirm,
         current_password: body.current_password,
@@ -293,9 +311,12 @@ fn detect_legacy_shop_denial(
     values: &Value,
     clear: &[String],
 ) -> Option<LegacyShopDenial> {
+    // B2：进入 410 前只接受精确 shop|trade|payment（首尾空白、大小写变形或非闭集 group 一律视为 group 特征异常）。
+    let non_exact_group = !matches!(group, "shop" | "trade" | "payment");
     let body_group_payment = group == "payment";
     let query_group_present = query_groups.iter().any(|q| q == "payment");
-    let group_mismatch = query_groups.iter().any(|q| q != group);
+    let query_group_mismatch = query_groups.iter().any(|q| q != group);
+    let group_mismatch = non_exact_group || query_group_mismatch;
 
     let payment_keys: BTreeSet<String> = values
         .as_object()
@@ -337,11 +358,11 @@ fn detect_legacy_shop_denial(
 
     let mut details = Vec::new();
     let mut rejected_fields = Vec::new();
-    if body_group_payment {
+    if body_group_payment || non_exact_group {
         details.push(FieldError::new("group", LEGACY_DETAIL_REASON));
         rejected_fields.push("group".to_owned());
     }
-    if query_group_present || group_mismatch {
+    if query_group_present || query_group_mismatch {
         details.push(FieldError::new("query.group", LEGACY_DETAIL_REASON));
         rejected_fields.push("query.group".to_owned());
     }
@@ -638,9 +659,9 @@ mod tests {
 
         // AC-LEGACY-09：clear 秘密名命中，HTTP details 行级输出 field=clear + index（审计 rejected_fields 用 clear[i]）
         let d = detect_legacy_shop_denial(
-            "miniprogram",
+            "shop",
             &[],
-            &json!({"miniprogram_app_id":"wx123"}),
+            &json!({"shop_name":"x"}),
             &["app_secret".to_owned(), "wechatpay_api_v3_key".to_owned()],
         )
         .unwrap();
@@ -674,5 +695,31 @@ mod tests {
                 {"field":"clear","index":1,"reason":LEGACY_DETAIL_REASON},
             ])
         );
+
+        // B2 回归：首尾空白与非精确 group 一律 410 命中，主码 group_mismatch，拒绝路径定位 field=group 两键。
+        for bad_group in [
+            " payment ",
+            "shop ",
+            "payment\n",
+            " shop",
+            "Shop",
+            "miniprogram",
+            "",
+        ] {
+            let d = detect_legacy_shop_denial(
+                bad_group,
+                &[],
+                &json!({"shop_name":"x","cod_enabled":true}),
+                &[],
+            )
+            .unwrap_or_else(|| panic!("非精确 group {bad_group:?} 必须命中 410"));
+            assert_eq!(d.primary_reason, LegacyDenyReasonCode::GroupMismatch);
+            assert_eq!(
+                serde_json::to_value(&d.details).unwrap(),
+                json!([{"field":"group","reason":LEGACY_DETAIL_REASON}]),
+                "{bad_group:?}"
+            );
+            assert_eq!(d.rejected_fields, vec!["group"]);
+        }
     }
 }

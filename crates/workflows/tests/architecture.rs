@@ -425,14 +425,15 @@ fn payment_facade_has_no_generic_transition_entry() {
     );
 }
 
-/// 凭据字段名关键词（AGENTS.md R9 结构体级规则）。
-const CREDENTIAL_FIELD_MARKERS: [&str; 6] = [
+/// 凭据字段名关键词（AGENTS.md R9 结构体级规则，含 HMAC 键环）。
+const CREDENTIAL_FIELD_MARKERS: [&str; 7] = [
     "token",
     "password",
     "secret",
     "private_key",
     "api_v3_key",
     "apiv3",
+    "hmac",
 ];
 
 /// 一个结构体的最小形状：名字、凭据相关字段、是否 `derive(Debug)`、声明行号。
@@ -650,4 +651,26 @@ fn credential_structures_never_derive_debug() {
             );
         }
     }
+}
+
+#[test]
+fn settings_config_workflow_debug_redacts_hmac_keys_and_hmac_root_guarded() {
+    assert!(
+        CREDENTIAL_FIELD_MARKERS.contains(&"hmac"),
+        "凭据词根必须包含 hmac"
+    );
+    let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let src = std::fs::read_to_string(manifest.join("src/settings_config.rs")).expect("读源码");
+    let offset = debug_impl_offset(&src, "SettingsConfigWorkflow")
+        .expect("SettingsConfigWorkflow 必须手写 Debug");
+    let rest = &src[offset..];
+    let body = &rest[..rest.find("\n}").unwrap_or(rest.len())];
+    assert!(
+        !body.contains("self.hmac_keys"),
+        "SettingsConfigWorkflow Debug 不得直接输出 self.hmac_keys"
+    );
+    assert!(
+        body.contains(".field(\"hmac_keys\", &\"<redacted>\")"),
+        "SettingsConfigWorkflow Debug 必须将 hmac_keys 输出为 <redacted>"
+    );
 }

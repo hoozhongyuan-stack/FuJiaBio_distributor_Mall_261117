@@ -1202,7 +1202,7 @@ async fn agreement_lifecycle_public_read_sanitize_audit_and_rbac() {
     let denied_count_before: i64 = sqlx::query_scalar(
         "SELECT count(*)::bigint FROM audit_logs
           WHERE action = 'access.denied' AND actor_user_id = $1
-            AND after_data->>'permission' = 'agreement.manage'",
+            AND after_data->>'permission_code' = 'agreement.manage'",
     )
     .bind(ns_user_id)
     .fetch_one(&pool)
@@ -1258,7 +1258,7 @@ async fn agreement_lifecycle_public_read_sanitize_audit_and_rbac() {
         let denied_count: i64 = sqlx::query_scalar(
             "SELECT count(*)::bigint FROM audit_logs
               WHERE action = 'access.denied' AND actor_user_id = $1
-                AND after_data->>'permission' = 'agreement.manage'",
+                AND after_data->>'permission_code' = 'agreement.manage'",
         )
         .bind(ns_user_id)
         .fetch_one(&pool)
@@ -1330,7 +1330,7 @@ async fn agreement_lifecycle_public_read_sanitize_audit_and_rbac() {
     let denied_list: i64 = sqlx::query_scalar(
         "SELECT count(*)::bigint FROM audit_logs
           WHERE action = 'access.denied' AND actor_user_id = $1
-            AND after_data->>'permission' = 'agreement.manage'
+            AND after_data->>'permission_code' = 'agreement.manage'
             AND after_data->>'entry' = 'list'",
     )
     .bind(no_perm_user_id)
@@ -1341,7 +1341,7 @@ async fn agreement_lifecycle_public_read_sanitize_audit_and_rbac() {
     let denied_detail: i64 = sqlx::query_scalar(
         "SELECT count(*)::bigint FROM audit_logs
           WHERE action = 'access.denied' AND actor_user_id = $1
-            AND after_data->>'permission' = 'agreement.manage'
+            AND after_data->>'permission_code' = 'agreement.manage'
             AND after_data->>'entry' = 'detail'",
     )
     .bind(no_perm_user_id)

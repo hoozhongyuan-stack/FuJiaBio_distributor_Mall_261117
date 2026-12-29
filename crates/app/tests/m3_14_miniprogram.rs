@@ -2927,7 +2927,7 @@ async fn mp_b3_orders_customer_filter_scope_and_denied_audit() {
     let before: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM audit_logs
           WHERE action = 'access.denied'
-            AND after_data->>'permission' = 'order.view'
+            AND after_data->>'permission_code' = 'order.view'
             AND actor_identity LIKE $1",
     )
     .bind(format!("%{tag}%"))
@@ -2944,7 +2944,7 @@ async fn mp_b3_orders_customer_filter_scope_and_denied_audit() {
     let after: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM audit_logs
           WHERE action = 'access.denied'
-            AND after_data->>'permission' = 'order.view'
+            AND after_data->>'permission_code' = 'order.view'
             AND actor_identity LIKE $1",
     )
     .bind(format!("%{tag}%"))
@@ -3008,7 +3008,7 @@ async fn count_order_denied(pool: &PgPool, actor_identity: &str, permission: &st
         "SELECT count(*) FROM audit_logs
           WHERE action = 'access.denied'
             AND actor_identity = $1
-            AND after_data->>'permission' = $2",
+            AND after_data->>'permission_code' = $2",
     )
     .bind(actor_identity)
     .bind(permission)

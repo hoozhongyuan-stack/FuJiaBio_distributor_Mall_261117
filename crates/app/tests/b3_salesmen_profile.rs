@@ -293,7 +293,7 @@ async fn salesman_profile_full_chain_rbac_and_scope() {
         "SELECT count(*)::bigint FROM audit_logs
           WHERE action = 'access.denied'
             AND actor_user_id = $1
-            AND after_data->>'permission' = 'salesman.manage'
+            AND after_data->>'permission_code' = 'salesman.manage'
             AND after_data->>'entry' = 'list'",
     )
     .bind(no_perm_user_id)
@@ -308,7 +308,7 @@ async fn salesman_profile_full_chain_rbac_and_scope() {
         "SELECT count(*)::bigint FROM audit_logs
           WHERE action = 'access.denied'
             AND actor_user_id = $1
-            AND after_data->>'permission' = 'salesman.manage'
+            AND after_data->>'permission_code' = 'salesman.manage'
             AND after_data->>'entry' = 'detail'",
     )
     .bind(no_perm_user_id)
@@ -1184,10 +1184,11 @@ async fn salesman_manage_bootstrap_grant_e2e() {
     );
     let denied_audit: i64 = sqlx::query_scalar(
         "SELECT count(*)::bigint FROM audit_logs
-          WHERE action = 'permission.change.denied'
+          WHERE action = 'permission.change'
             AND object_type = 'permission_group'
             AND object_id = $1
-            AND result = 'failed'",
+            AND result = 'failed'
+            AND after_data->>'change' IN ('grant_delegation_denied', 'revoke_delegation_denied')",
     )
     .bind(ns_group_id)
     .fetch_one(&pool)
@@ -1195,7 +1196,7 @@ async fn salesman_manage_bootstrap_grant_e2e() {
     .expect("查拒绝审计");
     assert_eq!(
         denied_audit, 1,
-        "非 Staff 组拒绝应写 permission.change.denied"
+        "非 Staff 组拒绝应写 permission.change failed *_delegation_denied"
     );
 
     cleanup(tag).await;

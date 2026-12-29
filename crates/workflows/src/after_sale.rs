@@ -1544,6 +1544,16 @@ impl AfterSaleWorkflow {
         object_id: Option<i64>,
         request_id: Option<&str>,
     ) {
+        let endpoint_template = crate::access_denied::access_denied_endpoint_template(object_type);
+        let dto = b2b_modules::settings_audit::ConfigAuditDTO::AccessDenied {
+            endpoint_template,
+            required_identity_kind: b2b_modules::settings_audit::RequiredStaffTag::Staff,
+            permission_code: Some(permission.to_owned()),
+            entry: Some(entry.as_str().to_owned()),
+        };
+        let Ok(payload) = dto.to_audit_json("failed") else {
+            return;
+        };
         let Ok(mut tx) = self.uow.begin().await else {
             return;
         };
@@ -1555,10 +1565,8 @@ impl AfterSaleWorkflow {
             session.session.identity_kind.as_str(),
             session.session.identity_code
         ));
-        audit.after_data = Some(json!({
-            "permission": permission,
-            "entry": entry.as_str(),
-        }));
+        audit.before_data = None;
+        audit.after_data = Some(payload);
         audit.request_id = request_id.map(str::to_owned);
         if let Err(err) = self.platform.append_audit(&mut *tx, &audit).await {
             tracing::warn!(error = %err, permission, "售后越权审计写入失败");

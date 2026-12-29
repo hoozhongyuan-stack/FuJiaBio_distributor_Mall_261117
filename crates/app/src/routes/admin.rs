@@ -173,14 +173,28 @@ pub async fn update_permissions(
     Path(group_id): Path<i64>,
     Json(body): Json<UpdatePermissionsBody>,
 ) -> Result<Json<UpdatePermissionsResponse>, ApiError> {
+    // B1：委派与常规授权分支路由层统一强制 Staff；非 Staff 即使持 admin.permission 也 403 + access.denied。
+    if view.session.identity_kind != IdentityKind::Staff {
+        let rid = request_id::current();
+        state
+            .access_denied_workflow()
+            .record(
+                &actor_of(&view),
+                "admin.permission",
+                AccessEntry::Detail,
+                rid.as_deref(),
+            )
+            .await;
+        return Err(ApiError(AppError::Forbidden));
+    }
+
     // 持有 `settings.credentials.manage` 的 Staff 可进入用例做该码的受控委派；
     // 用例内部会严格限制只能改这一码（其余改动仍要求 `admin.permission`）。
-    let can_delegate_credentials = view.session.identity_kind == IdentityKind::Staff
-        && view
-            .group
-            .permissions
-            .iter()
-            .any(|code| code == "settings.credentials.manage");
+    let can_delegate_credentials = view
+        .group
+        .permissions
+        .iter()
+        .any(|code| code == "settings.credentials.manage");
     if !can_delegate_credentials {
         require_permission(
             &state,
@@ -200,6 +214,7 @@ pub async fn update_permissions(
             body.permissions,
             &view.group.permissions,
             view.group.group_id,
+            view.session.identity_kind,
             &actor,
             Some(request_id.as_str()),
         )

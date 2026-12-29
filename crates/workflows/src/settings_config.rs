@@ -118,7 +118,7 @@ pub fn ensure_staff_session(session: &SessionView) -> Result<(), AppError> {
     Ok(())
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct SettingsConfigWorkflow {
     uow: Arc<dyn UnitOfWork>,
     clock: Arc<dyn Clock>,
@@ -135,6 +135,17 @@ pub struct SettingsConfigWorkflow {
     hmac_keys: Vec<String>,
     last_bundle_fingerprint: Arc<Mutex<Option<String>>>,
     last_throttled_at: Arc<Mutex<Option<std::time::Instant>>>,
+}
+
+impl std::fmt::Debug for SettingsConfigWorkflow {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SettingsConfigWorkflow")
+            .field("production", &self.production)
+            .field("breaker_on", &self.breaker_on)
+            .field("fence_mode", &self.fence_mode)
+            .field("hmac_keys", &"<redacted>")
+            .finish_non_exhaustive()
+    }
 }
 
 impl SettingsConfigWorkflow {
@@ -440,6 +451,7 @@ impl SettingsConfigWorkflow {
             endpoint_template: endpoint_template.chars().take(200).collect(),
             required_identity_kind: RequiredStaffTag::Staff,
             permission_code: code,
+            entry: None,
         };
         self.write_failed_audit_best_effort(Some(session), &dto, "endpoint", None, request_id)
             .await;
@@ -681,6 +693,16 @@ impl ConfigSnapshotSync {
 impl SnapshotSync for ConfigSnapshotSync {
     fn sync_now(&self) -> BoxFuture<'_, Result<Arc<ConfigSnapshot>, AppError>> {
         Box::pin(async move {
+            // B5：后台周期同步路径先执行 previous APIv3 到期清理（独立短事务 + secret.cleared 审计，失败不影响快照刷新）。
+            if let Err(err) = cleanup_expired_previous_standalone(
+                self.uow.as_ref(),
+                self.clock.as_ref(),
+                &self.settings_config,
+            )
+            .await
+            {
+                tracing::warn!(error = %err, "后台同步 previous APIv3 到期清理失败（继续刷新快照）");
+            }
             let mut tx = self.uow.begin_repeatable_read().await?;
             let res = self.refresh_on_tx(&mut *tx).await;
             let _ = tx.rollback().await;
@@ -696,7 +718,16 @@ impl SnapshotSync for ConfigSnapshotSync {
         &'a self,
         tx: &'a mut dyn TransactionHandle,
     ) -> BoxFuture<'a, Result<Arc<ConfigSnapshot>, AppError>> {
-        Box::pin(async move { self.refresh_on_tx(tx).await })
+        Box::pin(async move {
+            // B5：轻量路径（报价/下单/退款事务内同步）同样执行到期清理与审计；不加行锁避免改变业务锁序。
+            if let Err(err) =
+                cleanup_expired_previous_in_tx(tx, self.clock.now(), &self.settings_config, false)
+                    .await
+            {
+                tracing::warn!(error = %err, "轻量路径 previous APIv3 到期清理失败（继续刷新快照）");
+            }
+            self.refresh_on_tx(tx).await
+        })
     }
 
     fn holder(&self) -> Arc<SettingsSnapshotHolder> {
@@ -1775,24 +1806,13 @@ impl SettingsConfigWorkflow {
         self.authorize(session, ENDPOINT, group_perm, request_id)
             .await?;
 
+        // R3.1.5：draft_revisions 可选；传了则按目标组逐个比对存在的键，不要求键集与 groups 全等。
         let draft_revisions: Option<BTreeMap<String, i64>> = match obj.get("draft_revisions") {
-            None | Some(Value::Null) => {
-                return Err(AppError::Validation(vec![FieldError::new(
-                    "draft_revisions",
-                    "required",
-                )]));
-            }
+            None | Some(Value::Null) => None,
             Some(v) => {
                 let map = v.as_object().ok_or_else(|| {
                     AppError::Validation(vec![FieldError::new("draft_revisions", "invalid_type")])
                 })?;
-                let keys_match =
-                    map.len() == groups.len() && map.keys().all(|k| groups.contains(k));
-                if !keys_match {
-                    return Err(AppError::RequestFieldUnknown {
-                        details: vec![FieldError::new("draft_revisions", "conflicts_with_group")],
-                    });
-                }
                 let mut out = BTreeMap::new();
                 for (k, val) in map {
                     out.insert(
@@ -1934,44 +1954,72 @@ fn bool_from_map(map: &Map<String, Value>, key: &str, fallback: bool) -> bool {
     map.get(key).and_then(Value::as_bool).unwrap_or(fallback)
 }
 
+/// B5：在当前事务内执行 previous APIv3 到期清理（删除 previous 密文行、清空到期时间、写 `secret.cleared`）。
+async fn cleanup_expired_previous_in_tx(
+    tx: &mut dyn TransactionHandle,
+    now: DateTime<Utc>,
+    settings_config: &SettingsConfigFacade,
+    lock_row: bool,
+) -> Result<bool, AppError> {
+    let shop = settings_config.load_shop_config(tx, lock_row).await?;
+    if shop.apiv3_previous_expires_at.is_none_or(|exp| exp > now) {
+        return Ok(false);
+    }
+    let deleted = settings_config
+        .delete_active_secret(tx, "wechatpay_api_v3_key_previous")
+        .await?;
+    settings_config.set_apiv3_previous_expiry(tx, None).await?;
+    let dto = ConfigAuditDTO::SecretCleared {
+        name: SecretName::new("wechatpay_api_v3_key_previous")?,
+        reason_code: SecretClearReason::PreviousWindowExpired,
+    };
+    let payload = dto
+        .to_audit_json("ok")
+        .map_err(|e| AppError::Internal(format!("audit dto whitelist failed: {e}")))?;
+    let entry = AuditEntry {
+        actor_user_id: None,
+        actor_identity: None,
+        action: dto.action().as_str().to_owned(),
+        object_type: "app_secrets".to_owned(),
+        object_id: None,
+        before_data: None,
+        after_data: Some(payload),
+        result: AuditResult::Ok,
+        request_id: None,
+    };
+    settings_config.insert_settings_audit(tx, &entry).await?;
+    Ok(deleted)
+}
+
+/// B5：独立短事务执行 previous APIv3 到期清理，返回是否删除了 previous 密文行。
+async fn cleanup_expired_previous_standalone(
+    uow: &dyn UnitOfWork,
+    clock: &dyn Clock,
+    settings_config: &SettingsConfigFacade,
+) -> Result<bool, AppError> {
+    let now = clock.now();
+    let mut tx = uow.begin().await?;
+    match cleanup_expired_previous_in_tx(&mut *tx, now, settings_config, true).await {
+        Ok(deleted) => {
+            tx.commit().await?;
+            Ok(deleted)
+        }
+        Err(err) => {
+            let _ = tx.rollback().await;
+            Err(err)
+        }
+    }
+}
+
 impl SettingsConfigWorkflow {
     async fn cleanup_expired_previous_key(&self) {
-        let res = async {
-            let now = self.clock.now();
-            let mut tx = self.uow.begin().await?;
-            let shop = self
-                .settings_config
-                .load_shop_config(&mut *tx, false)
-                .await?;
-            if shop.apiv3_previous_expires_at.is_some_and(|exp| exp <= now) {
-                let deleted = self
-                    .settings_config
-                    .delete_active_secret(&mut *tx, "wechatpay_api_v3_key_previous")
-                    .await?;
-                if deleted {
-                    self.settings_config
-                        .set_apiv3_previous_expiry(&mut *tx, None)
-                        .await?;
-                    let dto = ConfigAuditDTO::SecretCleared {
-                        name: SecretName::new("wechatpay_api_v3_key_previous")?,
-                        reason_code: SecretClearReason::PreviousWindowExpired,
-                    };
-                    self.write_audit_tx(
-                        &mut *tx,
-                        None,
-                        None,
-                        &dto,
-                        AuditResult::Ok,
-                        "app_secrets",
-                        None,
-                    )
-                    .await?;
-                }
-            }
-            tx.commit().await
-        }
-        .await;
-        if let Err(err) = res {
+        if let Err(err) = cleanup_expired_previous_standalone(
+            self.uow.as_ref(),
+            self.clock.as_ref(),
+            &self.settings_config,
+        )
+        .await
+        {
             tracing::warn!(error = %err, "previous APIv3 到期清理失败（不影响主流程）");
         }
     }
@@ -2103,35 +2151,36 @@ impl SettingsConfigWorkflow {
                     .filter_map(|v| v.get("key_id").and_then(Value::as_str))
                     .collect();
                 let window_end = now + Duration::hours(params.retire_window_hours);
-                for row in all_keys.iter().filter(|r| {
-                    r.status == "active" && r.retired_after >= far_future_retired_after()
-                }) {
-                    if desired_ids.contains(row.key_id.as_str()) {
-                        continue;
-                    }
+                for row in all_keys
+                    .iter()
+                    .filter(|r| r.status == "active" && !desired_ids.contains(r.key_id.as_str()))
+                {
                     let emergency = params
                         .emergency_retire_key_ids
                         .iter()
                         .any(|k| k == &row.key_id);
-                    let (retire_after, target_status) = if emergency {
-                        (now, "retired")
-                    } else if window_end <= row.not_before {
+                    if emergency {
+                        // B4：所有 status='active' 的省略 key（含已进入常规窗口、retired_after 非远期的 key）
+                        // 命中紧急退役立即退役；差异写入 platform_remove 使 unchanged 判定反映实际退役。
+                        platform_remove.push((row.key_id.clone(), now, true, "retired"));
+                        continue;
+                    }
+                    // 非紧急窗口逻辑不变：仅尚未进入退役窗口的 active key 计算常规退役窗口，已在窗口内的不延长。
+                    if row.retired_after < far_future_retired_after() {
+                        continue;
+                    }
+                    let (retire_after, target_status) = if window_end <= row.not_before {
                         (window_end, "retired")
                     } else {
                         (window_end, "active")
                     };
-                    let changes_row = emergency
-                        && (row.status != "retired"
-                            || row.retired_after.timestamp() != now.timestamp()
-                            || !row.emergency_retired)
-                        || !emergency
-                            && (row.retired_after.timestamp() != retire_after.timestamp()
-                                || row.status != target_status);
-                    if changes_row {
+                    if row.retired_after.timestamp() != retire_after.timestamp()
+                        || row.status != target_status
+                    {
                         platform_remove.push((
                             row.key_id.clone(),
                             retire_after,
-                            emergency,
+                            false,
                             target_status,
                         ));
                     }

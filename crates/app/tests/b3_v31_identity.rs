@@ -1017,3 +1017,460 @@ async fn ac_rb04_06_callback_timestamp_window_boundaries_with_mock_clock() {
 
     m1c::reset_m1_state(&p).await;
 }
+
+#[tokio::test]
+#[ignore = "需要真实数据库"]
+async fn ac_rb04_04_four_subcases_closed_23514_processing_and_callback() {
+    let _guard = m1c::DB_TEST_LOCK.lock().await;
+    let p = m1c::admin_pool().await;
+
+    // (a) `status='closed', channel='wechat'` 直写违反 `refunds_status_check`（SQLSTATE 23514）。
+    m1c::reset_m1_state(&p).await;
+    let tag_a = m1c::run_tag();
+    let cust_a = m1c::seed_customer(&p, &tag_a, "approved", true).await;
+    let (oid_a, _) = m1c::seed_order(
+        &p,
+        &cust_a,
+        &m1c::run_tag(),
+        1000,
+        "pending_payment",
+        "online",
+        1000,
+    )
+    .await;
+    let err = sqlx::query(
+        "INSERT INTO refunds (refund_no, order_id, amount_cent, channel, status, out_refund_no, refund_person, payee) \
+         VALUES ($1, $2, 100, 'wechat', 'closed', $3, '测试经办', '测试收款')",
+    )
+    .bind(format!("M1RFA{tag_a}"))
+    .bind(oid_a)
+    .bind(format!("M1RFO{tag_a}"))
+    .execute(&p)
+    .await
+    .expect_err("status='closed' 必须被 CHECK 拒绝");
+    match &err {
+        sqlx::Error::Database(db_err) => {
+            assert_eq!(
+                db_err.code().as_deref(),
+                Some("23514"),
+                "closed 直写必须是 SQLSTATE 23514，实得：{db_err}"
+            );
+        }
+        other => panic!("期望 Database 错误 23514，实得 {other:?}"),
+    }
+
+    // (b) `status='processing', channel='wechat'` 阻塞首绑 → 409 open_refund，且不留半锁定。
+    m1c::reset_m1_state(&p).await;
+    let (router_b, _) = build_id_router(None).await;
+    let tag_b = m1c::run_tag();
+    let (_staff_b, token_b) = seed_identity_staff(&router_b, &p).await;
+    let cust_b = m1c::seed_customer(&p, &tag_b, "approved", true).await;
+    let (oid_b, _) = m1c::seed_order(
+        &p,
+        &cust_b,
+        &m1c::run_tag(),
+        1000,
+        "pending_payment",
+        "online",
+        1000,
+    )
+    .await;
+    let rf_b = m1c::seed_refund(
+        &p,
+        oid_b,
+        &format!("M1RFB{tag_b}"),
+        "wechat",
+        "processing",
+        500,
+    )
+    .await;
+    assert_first_bind_blocked(
+        &p,
+        &router_b,
+        &token_b,
+        "open_refund",
+        "AC-RB04-04(b) wechat processing",
+    )
+    .await;
+    assert_eq!(
+        sqlx::query_scalar::<_, String>("SELECT status FROM refunds WHERE refund_no = $1")
+            .bind(&rf_b)
+            .fetch_one(&p)
+            .await
+            .unwrap(),
+        "processing"
+    );
+
+    // (c) `status='processing', channel='offline'` 不阻塞首绑 → 200（正常完成绑定与锁定）。
+    m1c::reset_m1_state(&p).await;
+    let (router_c, _) = build_id_router(None).await;
+    let tag_c = m1c::run_tag();
+    let (_staff_c, token_c) = seed_identity_staff(&router_c, &p).await;
+    let cust_c = m1c::seed_customer(&p, &tag_c, "approved", true).await;
+    let (oid_c, _) = m1c::seed_order(
+        &p,
+        &cust_c,
+        &m1c::run_tag(),
+        1000,
+        "pending_payment",
+        "cod",
+        0,
+    )
+    .await;
+    let rf_c = m1c::seed_refund(
+        &p,
+        oid_c,
+        &format!("M1RFC{tag_c}"),
+        "offline",
+        "processing",
+        300,
+    )
+    .await;
+    let ver_c = pub_pay(
+        &router_c,
+        &token_c,
+        &p,
+        pay_vals(
+            TEST_MCH,
+            TEST_APPID,
+            false,
+            m1c::public_base().trim_end_matches('/'),
+        ),
+    )
+    .await;
+    assert!(
+        ver_c > 0,
+        "offline processing 不阻塞首绑，version 正常递增：{ver_c}"
+    );
+    assert_eq!(
+        sqlx::query_scalar::<_, String>("SELECT status FROM refunds WHERE refund_no = $1")
+            .bind(&rf_c)
+            .fetch_one(&p)
+            .await
+            .unwrap(),
+        "processing"
+    );
+
+    // (d) E15 退款回调把 wechat `processing` 退款置为 `succeeded`（绝不写 `closed`）。
+    let tag_d = m1c::run_tag();
+    let (oid_d, _) = m1c::seed_order(
+        &p,
+        &cust_c,
+        &m1c::run_tag(),
+        1000,
+        "pending_payment",
+        "online",
+        1000,
+    )
+    .await;
+    let out_refund_d = format!("M1RFD{tag_d}");
+    let rf_d = m1c::seed_refund(&p, oid_d, &out_refund_d, "wechat", "processing", 500).await;
+    assert_eq!(
+        sqlx::query_scalar::<_, String>("SELECT channel FROM refunds WHERE refund_no = $1")
+            .bind(&rf_d)
+            .fetch_one(&p)
+            .await
+            .unwrap(),
+        "wechat"
+    );
+
+    let ts = Utc::now().timestamp();
+    let plaintext = json!({
+        "mchid": TEST_MCH,
+        "appid": TEST_APPID,
+        "out_refund_no": out_refund_d,
+        "transaction_id": format!("420000{tag_d}"),
+        "refund_id": format!("503001{tag_d}"),
+        "refund_status": "SUCCESS",
+        "amount": {"refund": 500, "total": 1000, "payer_refund": 500},
+    })
+    .to_string();
+    let apiv3: String = m1c::payment_secrets()["api_v3_key"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let (body, headers) = m1c::build_signed_callback(
+        "PK-ID1",
+        "plat_id1",
+        ts,
+        &format!("nonce-rb04d-{tag_d}"),
+        &apiv3,
+        &plaintext,
+        "refund",
+        "REFUND.SUCCESS",
+        &format!("ev-rb04d-{tag_d}"),
+    );
+    let (s, b) = m1c::post_callback(
+        &router_c,
+        "/api/v1/callbacks/wechatpay/refund",
+        &headers,
+        body,
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "E15 退款回调应 200：{b}");
+    assert_eq!(b["code"], "SUCCESS", "{b}");
+    let (st_after, fin): (String, Option<chrono::DateTime<Utc>>) =
+        sqlx::query_as("SELECT status, finished_at FROM refunds WHERE refund_no = $1")
+            .bind(&rf_d)
+            .fetch_one(&p)
+            .await
+            .unwrap();
+    assert_eq!(st_after, "succeeded", "E15 回调须把退款置 succeeded");
+    assert!(fin.is_some(), "succeeded 须写 finished_at");
+    let closed_cnt: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM refunds WHERE status = 'closed'")
+            .fetch_one(&p)
+            .await
+            .unwrap();
+    assert_eq!(closed_cnt, 0, "任何路径都不得写 status='closed'");
+}
+
+#[tokio::test]
+#[ignore = "需要真实数据库"]
+async fn b3_refund_identity_rule_and_callback_identity_mismatch_audit() {
+    let _guard = m1c::DB_TEST_LOCK.lock().await;
+    let p = m1c::admin_pool().await;
+    m1c::reset_m1_state(&p).await;
+
+    let mc = std::sync::Arc::new(b2b_core::MockClock::new(
+        chrono::DateTime::from_timestamp(Utc::now().timestamp(), 0).unwrap(),
+    ));
+    let (router, _, _) = m1c::build_m1_router(
+        &m1c::app_database_url(),
+        m1c::test_cipher(),
+        WriteFenceMode::Off,
+        false,
+        Default::default(),
+        true,
+        Some(mc.clone()),
+    )
+    .await;
+    let tag = m1c::run_tag();
+    let start_max_id: i64 = sqlx::query_scalar("SELECT COALESCE(MAX(id), 0) FROM audit_logs")
+        .fetch_one(&p)
+        .await
+        .unwrap();
+    let (_staff, token) = seed_identity_staff(&router, &p).await;
+    let e8_staff = m1c::seed_staff(&p, &tag, "b3e8", &["audit.view"], m1c::PASSWORD).await;
+    let e8_token = m1c::login_staff(&router, &e8_staff.login_name, m1c::PASSWORD).await;
+
+    let origin = m1c::public_base().trim_end_matches('/').to_owned();
+    let mut vals = pay_vals(TEST_MCH, TEST_APPID, false, &origin);
+    vals["platform_keys"] = json!([m1c::pk_item(
+        "PK-ID1",
+        "plat_id1",
+        Some(b2b_core::Clock::now(mc.as_ref()) - chrono::Duration::hours(1))
+    )]);
+    let _ = pub_pay(&router, &token, &p, vals).await;
+    let apiv3: String = m1c::payment_secrets()["api_v3_key"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    let send_pay = |mch: &str, appid: &str, sfx: &str| {
+        let router = router.clone();
+        let apiv3 = apiv3.clone();
+        let mc = mc.clone();
+        let sfx = sfx.to_owned();
+        let mch = mch.to_owned();
+        let appid = appid.to_owned();
+        async move {
+            let pt = json!({
+                "mchid": mch, "appid": appid,
+                "out_trade_no": format!("M1IDPT{sfx}"),
+                "transaction_id": format!("420000ID{sfx}"),
+                "trade_state": "SUCCESS",
+                "amount": {"total": 1000},
+            })
+            .to_string();
+            let (body, headers) = m1c::build_signed_callback(
+                "PK-ID1",
+                "plat_id1",
+                b2b_core::Clock::now(mc.as_ref()).timestamp(),
+                &format!("nonce-pay-{sfx}"),
+                &apiv3,
+                &pt,
+                "transaction",
+                "TRANSACTION.SUCCESS",
+                &format!("ev-id-pay-{sfx}"),
+            );
+            m1c::post_callback(&router, "/api/v1/callbacks/wechatpay/order", &headers, body).await
+        }
+    };
+    let send_refund =
+        |mch: &str, appid: Option<&str>, sfx: &str, out_refund: &str, refund_amt: i64| {
+            let router = router.clone();
+            let apiv3 = apiv3.clone();
+            let mc = mc.clone();
+            let sfx = sfx.to_owned();
+            let out_refund = out_refund.to_owned();
+            let mch = mch.to_owned();
+            let appid = appid.map(str::to_owned);
+            async move {
+                let mut v = json!({
+                    "mchid": mch,
+                    "out_refund_no": out_refund,
+                    "transaction_id": format!("420000ID{sfx}"),
+                    "refund_id": format!("503001ID{sfx}"),
+                    "refund_status": "SUCCESS",
+                    "amount": {"refund": refund_amt, "total": 1000},
+                });
+                if let Some(a) = appid {
+                    v["appid"] = json!(a);
+                }
+                let pt = v.to_string();
+                let (body, headers) = m1c::build_signed_callback(
+                    "PK-ID1",
+                    "plat_id1",
+                    b2b_core::Clock::now(mc.as_ref()).timestamp(),
+                    &format!("nonce-rf-{sfx}"),
+                    &apiv3,
+                    &pt,
+                    "refund",
+                    "REFUND.SUCCESS",
+                    &format!("ev-id-rf-{sfx}"),
+                );
+                m1c::post_callback(
+                    &router,
+                    "/api/v1/callbacks/wechatpay/refund",
+                    &headers,
+                    body,
+                )
+                .await
+            }
+        };
+
+    let (s1, b1) = send_pay("1999999999", TEST_APPID, "mch").await;
+    assert_eq!(s1, StatusCode::BAD_REQUEST);
+    assert_eq!(b1["code"], "PAYMENT_CALLBACK_IDENTITY_MISMATCH", "{b1}");
+
+    let (s2, b2) = send_pay(TEST_MCH, "wxffffffffffffff", "app").await;
+    assert_eq!(s2, StatusCode::BAD_REQUEST);
+    assert_eq!(b2["code"], "PAYMENT_CALLBACK_IDENTITY_MISMATCH", "{b2}");
+
+    let (s3, b3) = send_refund("1999999999", None, "rmch", "M1RFNOMATCH", 200).await;
+    assert_eq!(s3, StatusCode::BAD_REQUEST);
+    assert_eq!(b3["code"], "PAYMENT_CALLBACK_IDENTITY_MISMATCH", "{b3}");
+
+    let (s4, b4) = send_refund(
+        TEST_MCH,
+        Some("wxffffffffffffff"),
+        "rapp",
+        "M1RFBADAPPID",
+        200,
+    )
+    .await;
+    assert_eq!(s4, StatusCode::BAD_REQUEST);
+    assert_eq!(b4["code"], "PAYMENT_CALLBACK_IDENTITY_MISMATCH", "{b4}");
+
+    let cust_p = m1c::seed_customer(&p, &m1c::run_tag(), "approved", true).await;
+    let (oid1, _) = m1c::seed_order(
+        &p,
+        &cust_p,
+        &m1c::run_tag(),
+        1000,
+        "pending_payment",
+        "online",
+        1000,
+    )
+    .await;
+    let orf1 = format!("M1RFNOAPP{tag}");
+    m1c::seed_refund(&p, oid1, &orf1, "wechat", "processing", 200).await;
+    let (sp1, bp1) = send_refund(TEST_MCH, None, "oknoapp", &orf1, 200).await;
+    assert_eq!(
+        sp1,
+        StatusCode::OK,
+        "退款不含 appid 仅校验 mchid 应通过：{bp1}"
+    );
+    assert_eq!(bp1["code"], "SUCCESS");
+    assert_eq!(
+        sqlx::query_scalar::<_, String>("SELECT status FROM refunds WHERE out_refund_no = $1")
+            .bind(&orf1)
+            .fetch_one(&p)
+            .await
+            .unwrap(),
+        "succeeded"
+    );
+
+    let (oid2, _) = m1c::seed_order(
+        &p,
+        &cust_p,
+        &m1c::run_tag(),
+        1000,
+        "pending_payment",
+        "online",
+        1000,
+    )
+    .await;
+    let orf2 = format!("M1RFWITHAPP{tag}");
+    m1c::seed_refund(&p, oid2, &orf2, "wechat", "processing", 200).await;
+    let (sp2, bp2) = send_refund(TEST_MCH, Some(TEST_APPID), "okwithapp", &orf2, 200).await;
+    assert_eq!(sp2, StatusCode::OK, "退款含正确 appid 应通过：{bp2}");
+    assert_eq!(
+        sqlx::query_scalar::<_, String>("SELECT status FROM refunds WHERE out_refund_no = $1")
+            .bind(&orf2)
+            .fetch_one(&p)
+            .await
+            .unwrap(),
+        "succeeded"
+    );
+
+    let rows: Vec<(i64, String, Value)> = sqlx::query_as(
+        "SELECT id, result, after_data FROM audit_logs WHERE id > $1 AND action = 'payment.callback.identity_mismatch' ORDER BY id DESC LIMIT 10",
+    )
+    .bind(start_max_id)
+    .fetch_all(&p)
+    .await
+    .unwrap();
+    assert_eq!(
+        rows.len(),
+        4,
+        "4 次身份错配须写恰好 4 条审计，实得 {}: {rows:?}",
+        rows.len()
+    );
+    for (id, result, after) in &rows {
+        assert_eq!(result, "failed");
+        assert_eq!(after["schema_version"], 1);
+        assert_eq!(after["kind"], "payment.callback.identity_mismatch");
+        assert_eq!(after["callback_serial"], "PK-ID1");
+        assert_eq!(
+            after["callback_timestamp"].as_str().unwrap(),
+            b2b_core::Clock::now(mc.as_ref()).timestamp().to_string()
+        );
+        assert_eq!(after["expected_mch_id"], TEST_MCH);
+        let obj = after.as_object().unwrap();
+        for k in obj.keys() {
+            assert!(
+                [
+                    "kind",
+                    "schema_version",
+                    "callback_serial",
+                    "callback_timestamp",
+                    "expected_mch_id",
+                    "actual_mch_id",
+                ]
+                .contains(&k.as_str()),
+                "意外字段 {k}（不得记录密文/明文/报文）"
+            );
+        }
+        let s = after.to_string();
+        assert!(
+            !s.contains("1999999999"),
+            "不得把报文明文错误 mchid 泄漏进审计：{s}"
+        );
+        assert!(!s.contains("ciphertext") && !s.contains("plaintext"), "{s}");
+
+        let (es, e8) = m1c::get(
+            &router,
+            &format!("/api/v1/admin/audit-logs/{id}"),
+            &e8_token,
+        )
+        .await;
+        assert_eq!(es, StatusCode::OK, "E8 详情可读：{e8}");
+        assert_eq!(
+            e8["after_data"]["kind"], "payment.callback.identity_mismatch",
+            "{e8}"
+        );
+        assert_ne!(e8["after_data"]["kind"], "legacy_unparsed");
+    }
+}

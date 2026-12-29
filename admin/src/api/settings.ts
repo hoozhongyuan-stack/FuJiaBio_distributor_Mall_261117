@@ -265,7 +265,7 @@ export interface PublishRequest {
   group?: SettingsGroup
   groups?: SettingsGroup[]
   expected_version: number
-  draft_revisions: Record<string, number>
+  draft_revisions?: Record<string, number>
   confirm: true
   current_password?: string | null
   attestations?: SettingsAttestation[]
