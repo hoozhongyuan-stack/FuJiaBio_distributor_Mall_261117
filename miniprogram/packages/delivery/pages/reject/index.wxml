@@ -38,7 +38,7 @@
     <view class="empty">
       <image class="empty__icon" src="/assets/empty/empty-network@3x.png" mode="aspectFit" />
       <view class="empty__title">网络已断开</view>
-      <view class="empty__desc">检查网络后点击重新加载，已加载的内容仍可查看</view>
+      <view class="empty__desc">检查网络后点击重新加载</view>
       <view class="empty__action" bindtap="retry">重新加载</view>
     </view>
   </block>

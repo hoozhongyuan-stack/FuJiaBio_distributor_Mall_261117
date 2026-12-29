@@ -412,6 +412,17 @@ function assertLogoutBehavior(relPath, kind, exitHandler, exitUrl) {
   assert.ok(wxml.includes(`bindtap="${exitHandler}"`), `${relPath} 返回商城未绑定 ${exitHandler}`)
   assert.ok(wxml.includes('btn btn-plain account-btn'), `${relPath} 返回商城应为次级按钮`)
   assert.ok(wxml.includes('class="logout" bindtap="onLogout">退出登录</view>'), `${relPath} 退出登录应为低强调文字链`)
+  assert.ok(wxml.includes('class="account-actions" wx:if="{{!loading}}"'), `${relPath} 骨架加载期间应隐藏账号出口`)
+  const e3Flag = kind === 'courier' ? 'notCourier' : 'forbidden'
+  assert.ok(
+    wxml.includes(`class="btn btn-plain account-btn" wx:if="{{!${e3Flag}}}"`),
+    `${relPath} E3 空态下应隐藏返回商城，仅保留退出登录`,
+  )
+  assert.ok(wxml.includes('page-plain workbench-page'), `${relPath} 根节点应挂底部安全区样式`)
+  assert.ok(
+    wxss.includes('padding-bottom: calc(var(--layout-page-gutter) + env(safe-area-inset-bottom));'),
+    `${relPath} 工作台根节点应补底部安全区`,
+  )
   const accountIndex = wxml.indexOf('class="account-actions"')
   assert.ok(accountIndex > wxml.lastIndexOf('</block>'), `${relPath} 账号出口应在 loaded 分支之外`)
   assert.ok(wxss.includes('gap: var(--space-2)'), `${relPath} 新样式间距应使用 space token`)
@@ -420,6 +431,11 @@ function assertLogoutBehavior(relPath, kind, exitHandler, exitUrl) {
   assert.ok(accountCss.includes('gap: var(--space-2)'), `${relPath} 账号区间距应使用 token`)
   assert.ok(!/\d+rpx/.test(accountCss), `${relPath} 账号区样式不应写死 rpx`)
   assert.ok(wxss.includes('.logout'), `${relPath} 缺少低强调退出样式`)
+  const logoutCss = accountCss.slice(accountCss.indexOf('.logout'))
+  assert.ok(logoutCss.includes('min-height: var(--layout-tap-target-min)'), `${relPath} 退出登录触控高度应达最小点击区`)
+  assert.ok(logoutCss.includes('display: flex'), `${relPath} 退出登录应 flex 居中`)
+  assert.ok(logoutCss.includes('align-items: center') && logoutCss.includes('justify-content: center'), `${relPath} 退出登录应垂直水平居中`)
+  assert.ok(logoutCss.includes('font-size: var(--font-secondary-size)'), `${relPath} 退出登录字号保持不变`)
   assert.ok(!tsSource.includes('clearDevMockToken'), 'clearToken 已含 devMock 清理，无需重复调用')
   for (const rel of ['packages/delivery/pages/sign/index.wxss', 'packages/delivery/pages/reject/index.wxss']) {
     const css = read(rel)
@@ -446,7 +462,8 @@ test('工作台标题与离线文案统一：业务员工作台 / 配送员工�
   assert.ok(deliveryWxml.includes('配送员工作台'))
   assert.ok(!deliveryWxml.includes('进入配送工作台'))
   const rejectWxml = read('packages/delivery/pages/reject/index.wxml')
-  assert.ok(rejectWxml.includes('检查网络后点击重新加载，已加载的内容仍可查看'))
+  assert.ok(rejectWxml.includes('>检查网络后点击重新加载</view>'))
+  assert.ok(!rejectWxml.includes('已加载的内容仍可查看'))
   assert.ok(!rejectWxml.includes('下拉刷新'), '拒收页未开启下拉刷新，不得提示下拉刷新')
 })
 
@@ -629,7 +646,8 @@ test('拒收页：加载完成前表单不可见不可提交；403/404 独立态
   assert.ok(wxml.includes('wx:elif="{{detailLoaded}}"'), '表单仅在加载完成后渲染')
   assert.ok(wxml.includes('submitting || loading || !detailLoaded'), '加载完成前禁用提交')
   assert.ok(!wxml.includes('skeleton-host'), '表单页不铺骨架')
-  assert.ok(wxml.includes('检查网络后点击重新加载，已加载的内容仍可查看'))
+  assert.ok(wxml.includes('>检查网络后点击重新加载</view>'))
+  assert.ok(!wxml.includes('已加载的内容仍可查看'))
 })
 
 test('拒收页：500 走 E6、离线走 E7，加载态不误判无权限', async (t) => {

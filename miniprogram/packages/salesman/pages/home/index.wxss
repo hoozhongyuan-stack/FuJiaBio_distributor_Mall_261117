@@ -2,6 +2,10 @@
   min-height: 44rpx;
 }
 
+.page-plain.workbench-page {
+  padding-bottom: calc(var(--layout-page-gutter) + env(safe-area-inset-bottom));
+}
+
 .account-actions {
   display: flex;
   flex-direction: column;
@@ -14,8 +18,12 @@
 }
 
 .logout {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--layout-tap-target-min);
   margin-top: 0;
-  padding: var(--space-2) 0;
+  padding: 0 var(--space-2);
   text-align: center;
   color: var(--color-text-tertiary);
   font-size: var(--font-secondary-size);
