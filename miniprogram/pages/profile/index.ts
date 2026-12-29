@@ -25,6 +25,7 @@ import { describeError, isApiError } from '../../utils/request'
 import {
   clearActingScope,
   clearToken,
+  getActingCustomerId,
   getIdentityKind,
   hasToken,
 } from '../../utils/session'
@@ -50,6 +51,7 @@ type ProfileData = {
   noProfile: boolean
   profile: CustomerProfile | null
   approved: boolean
+  acting: boolean
   companyName: string
   contactName: string
   phone: string
@@ -91,6 +93,7 @@ const initialData: ProfileData = {
   noProfile: false,
   profile: null,
   approved: false,
+  acting: false,
   companyName: '',
   contactName: '',
   phone: '',
@@ -130,7 +133,11 @@ Page({
   data: initialData as ProfileData,
 
   onShow() {
-    this.setData({ reduceMotion: getReduceMotion(), devMock: isDevMockSession() })
+    this.setData({
+      reduceMotion: getReduceMotion(),
+      devMock: isDevMockSession(),
+      acting: getActingCustomerId() !== null,
+    })
     syncTabBar(this, 3)
     void this.load()
   },
@@ -404,6 +411,19 @@ Page({
     // 阻止弹层内容区冒泡
   },
 
+  /** 工作台身份引导：采购客户不能直接切换工作台，说明需管理员开通并引导联系客服。 */
+  onWorkbenchEntryTap() {
+    wx.showModal({
+      title: '申请 / 切换工作台身份',
+      content: '当前身份为采购客户，业务员/配送员工作台身份需由管理员开通。如需开通或切换，请联系客服。',
+      confirmText: '联系客服',
+      cancelText: '我知道了',
+      success: (res) => {
+        if (res.confirm) this.onServiceTap()
+      },
+    })
+  },
+
   goSalesman() {
     wx.navigateTo({ url: '/packages/salesman/pages/home/index' })
   },
@@ -420,6 +440,7 @@ Page({
       loggedIn: false,
       profile: null,
       approved: false,
+      acting: false,
       forbidden: false,
       noProfile: false,
       errorMessage: '',

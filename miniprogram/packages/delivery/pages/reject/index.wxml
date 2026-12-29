@@ -1,6 +1,27 @@
 <view class="page-plain">
+  <!-- 加载态：任务详情返回前不渲染表单（表单页不铺骨架） -->
+  <view class="card" wx:if="{{loading}}">
+    <view class="muted loading-state">正在加载任务…</view>
+  </view>
+
+  <!-- E3：403 无权限 -->
+  <view class="empty" wx:elif="{{noAccessKind === 'forbidden'}}">
+    <image class="empty__icon" src="/assets/empty/empty-permission@3x.png" mode="aspectFit" />
+    <view class="empty__title">无权操作该配送任务</view>
+    <view class="empty__desc">仅该任务的责任配送员可以登记拒收，请返回工作台查看自己的任务</view>
+    <view class="empty__action" bindtap="goWorkbench">返回工作台</view>
+  </view>
+
+  <!-- E3：404 任务不存在或已失效 -->
+  <view class="empty" wx:elif="{{noAccessKind === 'not_found'}}">
+    <image class="empty__icon" src="/assets/empty/empty-order@3x.png" mode="aspectFit" />
+    <view class="empty__title">任务不存在或已失效</view>
+    <view class="empty__desc">任务可能已取消或已转派，请返回工作台查看最新任务</view>
+    <view class="empty__action" bindtap="goWorkbench">返回工作台</view>
+  </view>
+
   <!-- E6：加载失败 / 8s 超时（整页；表单页不铺骨架） -->
-  <view class="empty" wx:if="{{loadError && errorKind !== 'offline'}}">
+  <view class="empty" wx:elif="{{loadError && errorKind !== 'offline'}}">
     <image class="empty__icon" src="/assets/empty/empty-network@3x.png" mode="aspectFit" />
     <view class="empty__title">内容没加载出来</view>
     <view class="empty__desc">网络正常时重试一次通常能恢复</view>
@@ -17,7 +38,7 @@
     <view class="empty">
       <image class="empty__icon" src="/assets/empty/empty-network@3x.png" mode="aspectFit" />
       <view class="empty__title">网络已断开</view>
-      <view class="empty__desc">检查网络后下拉刷新，已加载的内容仍可查看</view>
+      <view class="empty__desc">检查网络后点击重新加载</view>
       <view class="empty__action" bindtap="retry">重新加载</view>
     </view>
   </block>
@@ -38,7 +59,7 @@
     </view>
   </block>
 
-  <block wx:else>
+  <block wx:elif="{{detailLoaded}}">
     <view class="card">
       <view class="row-line">
         <view class="muted">任务号</view>
@@ -101,7 +122,7 @@
     </view>
 
     <view
-      class="btn btn-primary submit-btn {{submitting ? 'btn-disabled' : ''}}"
+      class="btn btn-primary submit-btn {{submitting || loading || !detailLoaded ? 'btn-disabled' : ''}}"
       bindtap="onSubmit"
     >
       {{submitting ? '提交中…' : '提交登记'}}

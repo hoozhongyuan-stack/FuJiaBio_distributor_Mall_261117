@@ -1,4 +1,4 @@
-<view class="page-plain {{reduceMotion ? 'reduce-motion' : ''}}">
+<view class="page-plain workbench-page {{reduceMotion ? 'reduce-motion' : ''}}">
   <!-- 首屏骨架：CARD 指标 4 格（标题行 + 4 等宽方格 + 入口占位），与真实首屏同构 -->
   <view
     class="skeleton-host {{skeletonState === 'loading' ? 'skeleton-host--loading' : ''}} {{skeletonState === 'exiting' ? 'skeleton-host--exiting' : ''}}"
@@ -157,4 +157,9 @@
       <image class="entry-chevron" src="/packages/salesman/assets/icons/neutral/chevron-right@3x.png" mode="aspectFit" />
     </view>
   </block>
+
+  <view class="account-actions" wx:if="{{!loading}}">
+    <view class="btn btn-plain account-btn" wx:if="{{!forbidden}}" bindtap="goIndex">返回商城</view>
+    <view class="logout" bindtap="onLogout">退出登录</view>
+  </view>
 </view>

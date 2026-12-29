@@ -212,7 +212,7 @@
         </view>
         <view class="secondary-entry" wx:if="{{isCourier}}" bindtap="goDelivery">
           <view class="entry-icon"><image class="entry-icon-img" src="/assets/icons/brand/truck@3x.png" mode="aspectFit" /></view>
-          <view class="entry-name">配送工作台</view>
+          <view class="entry-name">配送员工作台</view>
         </view>
       </view>
     </view>

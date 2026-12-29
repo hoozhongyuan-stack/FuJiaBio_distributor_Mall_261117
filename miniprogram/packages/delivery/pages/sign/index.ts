@@ -62,8 +62,13 @@ interface SignResultView {
 interface SignData {
   taskNo: string
   loading: boolean
+  detailLoaded: boolean
+  /** 详情请求代际：并发刷新时丢弃旧响应，避免覆盖新结果或重置已填表单。 */
+  loadSeq: number
   loadError: string
   errorKind: string
+  /** 403/404 独立态：'' | 'forbidden' | 'not_found' */
+  noAccessKind: string
   canSign: boolean
   requestId: string
   signerName: string
@@ -127,8 +132,11 @@ Page({
   data: {
     taskNo: '',
     loading: true,
+    detailLoaded: false,
+    loadSeq: 0,
     loadError: '',
     errorKind: '',
+    noAccessKind: '',
     canSign: true,
     requestId: '',
     signerName: '',
@@ -175,13 +183,17 @@ Page({
   },
 
   async loadDetail(keepError = false) {
+    const seq = this.data.loadSeq + 1
     this.setData(
       keepError
-        ? { loading: true, errorKind: '' }
+        ? { loading: true, detailLoaded: false, loadSeq: seq, errorKind: '', noAccessKind: '' }
         : {
             loading: true,
+            detailLoaded: false,
+            loadSeq: seq,
             loadError: '',
             errorKind: '',
+            noAccessKind: '',
             requestId: '',
             errorMessage: '',
             fieldErrors: [],
@@ -195,6 +207,7 @@ Page({
     )
     try {
       const detail: CourierTaskDetail = await fetchCourierTask(this.data.taskNo)
+      if (this.data.loadSeq !== seq) return
       const items: SignItemView[] = detail.items.map((item) => ({
         order_item_id: item.order_item_id,
         product_name: item.product_name,
@@ -210,6 +223,8 @@ Page({
       const canSign = detail.allowed_actions.indexOf('sign') >= 0
       this.setData({
         loading: false,
+        detailLoaded: true,
+        noAccessKind: '',
         items,
         recovery: [],
         signerName: detail.receiver,
@@ -232,9 +247,23 @@ Page({
       }
     } catch (error) {
       if (isSessionTerminated(error)) return
+      if (this.data.loadSeq !== seq) return
+      if (isApiError(error) && (error.status === 403 || error.status === 404)) {
+        this.setData({
+          loading: false,
+          detailLoaded: false,
+          noAccessKind: error.status === 403 ? 'forbidden' : 'not_found',
+          loadError: '',
+          errorKind: '',
+          requestId: '',
+        })
+        return
+      }
       const view = describeError(error)
       this.setData({
         loading: false,
+        detailLoaded: false,
+        noAccessKind: '',
         errorKind: isOfflineError(error) ? 'offline' : 'failed',
         loadError: view.message,
         requestId: view.request_id,
@@ -470,6 +499,7 @@ Page({
   },
 
   async onSubmit() {
+    if (this.data.loading || !this.data.detailLoaded) return
     if (this.data.submitting || !this.data.canSign || this.data.result !== null) return
     if (this.data.uploadingProof) {
       this.setData({ errorMessage: '签收凭证上传中，请稍候' })
@@ -634,5 +664,10 @@ Page({
         wx.redirectTo({ url: '/packages/delivery/pages/tasks/index' })
       },
     })
+  },
+
+  /** 403/404 出口：直接回配送员工作台，避免停留在失效任务上重试。 */
+  goWorkbench() {
+    wx.reLaunch({ url: '/packages/delivery/pages/home/index' })
   },
 })

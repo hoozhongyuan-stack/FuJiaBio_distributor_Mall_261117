@@ -1,3 +1,8 @@
+.loading-state {
+  padding: var(--space-3) 0;
+  text-align: center;
+}
+
 .action-item {
   padding: 24rpx;
   border-radius: var(--radius-input);

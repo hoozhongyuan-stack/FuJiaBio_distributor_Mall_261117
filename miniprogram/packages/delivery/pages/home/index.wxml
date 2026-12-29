@@ -1,4 +1,4 @@
-<view class="page-plain {{reduceMotion ? 'reduce-motion' : ''}}">
+<view class="page-plain workbench-page {{reduceMotion ? 'reduce-motion' : ''}}">
   <!-- 首屏骨架：CARD 指标 4 格（数字条 40rpx + 标签 24rpx）+ 入口占位，与真实首屏同构 -->
   <view
     class="skeleton-host {{skeletonState === 'loading' ? 'skeleton-host--loading' : ''}} {{skeletonState === 'exiting' ? 'skeleton-host--exiting' : ''}}"
@@ -56,7 +56,7 @@
   <view class="empty" wx:elif="{{notCourier}}">
     <image class="empty__icon" src="/assets/empty/empty-permission@3x.png" mode="aspectFit" />
     <view class="empty__title">当前身份不能接单配送</view>
-    <view class="empty__desc">仅配送员可进入配送工作台，请切换配送员身份后重试</view>
+    <view class="empty__desc">仅配送员可进入配送员工作台，请切换配送员身份后重试</view>
     <view class="empty__action" bindtap="goBack">回到首页</view>
   </view>
 
@@ -166,4 +166,9 @@
       </block>
     </view>
   </block>
+
+  <view class="account-actions" wx:if="{{!loading}}">
+    <view class="btn btn-plain account-btn" wx:if="{{!notCourier}}" bindtap="goBack">返回商城</view>
+    <view class="logout" bindtap="onLogout">退出登录</view>
+  </view>
 </view>

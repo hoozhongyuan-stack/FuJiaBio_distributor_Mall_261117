@@ -1,3 +1,8 @@
+.loading-state {
+  padding: var(--space-3) 0;
+  text-align: center;
+}
+
 .item-row {
   display: flex;
   align-items: center;
