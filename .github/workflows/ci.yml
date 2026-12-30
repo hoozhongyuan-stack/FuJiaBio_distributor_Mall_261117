@@ -677,6 +677,14 @@ jobs:
           FILE_STORAGE_DIR: /tmp/b2b-files
         run: cargo test -p b2b-app --test m5_06_acceptance -- --include-ignored --nocapture
 
+      # 批量编译应用测试，利用 Cargo 并行编译，不并行执行数据库用例。
+      # 专项与末尾全量按包分别调用，避免合并开发依赖特性后重编同一目标。
+      - name: 预编译应用集成测试（不执行）
+        if: matrix.suite == 'integration'
+        env:
+          SQLX_OFFLINE: "true"
+        run: cargo test --locked -p b2b-app --tests --no-run
+
       # V2-B-05/06 后端（真库，fail-closed）：常购清单聚合/身份隔离/过滤/分页 + /products?ids= 批量与装修页不泄露价格/库存。
       - name: V2-B-05/06 常购清单与商品网格批量解析（真库）
         if: matrix.suite == 'integration'
@@ -1614,7 +1622,8 @@ jobs:
           FILE_STORAGE_DIR: /tmp/b2b-files
         run: |
           mkdir -p /tmp/b2b-files
-          cargo test -p b2b-app -p b2b-adapters --tests -- --nocapture
+          cargo test --locked -p b2b-adapters --tests -- --nocapture
+          cargo test --locked -p b2b-app --tests -- --nocapture
 
       # V2 走查 P1-A + 安全评审 B1/B2：拜访照片上传绑定/引用校验、唯一索引防旧照重绑、
       # 下载鉴权（真库，fail-closed）：本人 200 / 其他业务员 403 / 匿名 401 / 员工 200/403。
