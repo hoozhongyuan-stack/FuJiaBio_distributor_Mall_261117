@@ -12,6 +12,8 @@
  *   2. `project.config.json` 的 `appid` 与 `setting.urlCheck`（恒为 `true`，不可关闭）。
  *
  * fail-closed 规则（production）：
+ *   - `config/production.json` 默认 `baseUrl` 为空串，不预置任何域名；
+ *     必须通过 `MP_BASE_URL` 注入真实 HTTPS 域名，未注入时构建与 `--check` 均失败；
  *   - `baseUrl` 必须是纯 HTTPS 域名根地址（无 userinfo / query / hash / 非根路径）；
  *     拒绝空串、http://、IP 字面量、localhost、`.example` 占位域名；
  *   - `appid` 必须匹配 `^wx[0-9a-f]{16}$`，拒绝 `touristappid` 与 `wx0123456789abcdef` 占位值。
@@ -43,7 +45,7 @@ export function validateBaseUrl(baseUrl, mode = 'production') {
   const trimmed = baseUrl.trim()
   if (trimmed === '') {
     if (mode === 'development') return ''
-    throw new Error('生产构建 baseUrl 不能为空，必须通过 MP_BASE_URL 或 config/production.json 注入真实 HTTPS 域名')
+    throw new Error('生产构建 baseUrl 不能为空，必须通过 MP_BASE_URL 注入真实 HTTPS 域名')
   }
   let parsed
   try {
@@ -103,11 +105,11 @@ export function renderBuildConfigTs(cfg) {
   ].join('\n')
 }
 
-export function resolveConfig({ mode = 'production', env = process.env } = {}) {
+export function resolveConfig({ mode = 'production', env = process.env, root = ROOT } = {}) {
   if (mode !== 'production' && mode !== 'development') {
     throw new Error(`不支持的构建模式：${mode}（仅支持 production / development）`)
   }
-  const prodDefaults = JSON.parse(readFileSync(path.join(ROOT, 'config', 'production.json'), 'utf8'))
+  const prodDefaults = JSON.parse(readFileSync(path.join(root, 'config', 'production.json'), 'utf8'))
   const defaults =
     mode === 'production'
       ? prodDefaults
@@ -122,10 +124,10 @@ export function resolveConfig({ mode = 'production', env = process.env } = {}) {
   return { mode, baseUrl, appid, urlCheck: true }
 }
 
-export function runBuild({ mode = 'production', env = process.env, check = false } = {}) {
-  const cfg = resolveConfig({ mode, env })
-  const buildConfigPath = path.join(ROOT, 'utils', 'buildConfig.ts')
-  const projectConfigPath = path.join(ROOT, 'project.config.json')
+export function runBuild({ mode = 'production', env = process.env, check = false, root = ROOT } = {}) {
+  const cfg = resolveConfig({ mode, env, root })
+  const buildConfigPath = path.join(root, 'utils', 'buildConfig.ts')
+  const projectConfigPath = path.join(root, 'project.config.json')
   const nextTs = renderBuildConfigTs(cfg)
   const projectConfig = JSON.parse(readFileSync(projectConfigPath, 'utf8'))
 
