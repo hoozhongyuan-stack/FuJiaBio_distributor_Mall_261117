@@ -17,8 +17,9 @@
 --      并同事务 bump principal_auth_version + 撤销未失效 sessions（旧会话下一次请求即 401）；
 --      disable 走 R3 最后管理员守卫，写 identity.disable 审计 + identity.disabled outbox（与用例层一致）。
 --   6) 首登改密能力边界说明（供安全评审核实）：当前 schema/登录链路无 must_change_password 列，
---      本脚本不伪造应用内强制改密标志；通过 INITIAL_STATUS=disabled（默认停用）→ activate（改密后启用）
---      或 active 初始口令 + rotate-password（首次交接改密）实现可验证的改密与停用闭环。
+--      本脚本不伪造应用内强制改密标志；initial_status 默认 disabled（须改密后 activate 启用），
+--      也可显式 --initial-status active + rotate-password（首次交接改密）实现可验证闭环。
+--      审计与结果摘要只记录事实字段 password_rotated（本次是否轮换已有口令），不输出旧硬编码开关字段。
 
 \set ON_ERROR_STOP on
 \set QUIET on
@@ -37,7 +38,7 @@
 \endif
 \if :{?initial_status}
 \else
-  \set initial_status 'active'
+  \set initial_status 'disabled'
 \endif
 \if :{?permissions_csv}
 \else
@@ -95,7 +96,7 @@ CREATE TEMP TABLE _boot_outcome (
   status                   text NOT NULL,
   auth_version             bigint NOT NULL,
   changed                  boolean NOT NULL,
-  password_reset_required  boolean NOT NULL
+  password_rotated         boolean NOT NULL
 ) ON COMMIT PRESERVE ROWS;
 
 DO $bootstrap$
@@ -239,8 +240,8 @@ BEGIN
         SELECT unnest(c_permission_codes) EXCEPT SELECT unnest(ARRAY[c_forbidden_code])
       );
     ELSE
-      IF v_permissions_csv !~ '^[a-z0-9.,]+$' THEN
-        RAISE EXCEPTION '参数拒绝：permissions_csv 只允许小写字母/数字/点/逗号';
+      IF v_permissions_csv !~ '^[a-z0-9._,]+$' THEN
+        RAISE EXCEPTION '参数拒绝：permissions_csv 只允许小写字母/数字/点/下划线/逗号';
       END IF;
       v_permissions := string_to_array(v_permissions_csv, ',');
     END IF;
@@ -308,7 +309,7 @@ BEGIN
         'permissions', v_permissions,
         'status', v_initial_status,
         'auth_version', v_new_version,
-        'password_reset_required', true,
+        'password_rotated', false,
         'hash_alg', 'argon2id'
       ),
       'ok', v_request_id
@@ -316,10 +317,10 @@ BEGIN
 
     INSERT INTO _boot_outcome (
       outcome, action, group_id, user_id, identity_id, login_name,
-      status, auth_version, changed, password_reset_required
+      status, auth_version, changed, password_rotated
     ) VALUES (
       'created', 'create', v_group_id, v_user_id, v_identity_id, v_login_name,
-      v_initial_status, v_new_version, true, true
+      v_initial_status, v_new_version, true, false
     );
     RETURN;
   END IF;
@@ -346,7 +347,7 @@ BEGIN
     IF v_before_status = 'disabled' THEN
       INSERT INTO _boot_outcome (
         outcome, action, group_id, user_id, identity_id, login_name,
-        status, auth_version, changed, password_reset_required
+        status, auth_version, changed, password_rotated
       ) VALUES (
         'already_disabled', 'disable', v_group_id, v_user_id, v_identity_id, v_login_name,
         'disabled', v_before_version, false, false
@@ -417,7 +418,7 @@ BEGIN
 
     INSERT INTO _boot_outcome (
       outcome, action, group_id, user_id, identity_id, login_name,
-      status, auth_version, changed, password_reset_required
+      status, auth_version, changed, password_rotated
     ) VALUES (
       'disabled', 'disable', v_group_id, v_user_id, v_identity_id, v_login_name,
       'disabled', v_new_version, true, false
@@ -472,7 +473,6 @@ BEGIN
         'change_ticket', v_change_ticket,
         'approved_by', btrim(v_approved_by),
         'password_rotated', true,
-        'password_reset_required', false,
         'auth_version', v_new_version,
         'via', 'bootstrap_controlled_script'
       ),
@@ -481,10 +481,10 @@ BEGIN
 
     INSERT INTO _boot_outcome (
       outcome, action, group_id, user_id, identity_id, login_name,
-      status, auth_version, changed, password_reset_required
+      status, auth_version, changed, password_rotated
     ) VALUES (
       'activated_with_password_rotation', 'activate', v_group_id, v_user_id, v_identity_id, v_login_name,
-      'active', v_new_version, true, false
+      'active', v_new_version, true, true
     );
   ELSE
     INSERT INTO public.audit_logs (
@@ -492,13 +492,12 @@ BEGIN
       before_data, after_data, result, request_id
     ) VALUES (
       v_actor_user_id, v_actor_identity, 'auth.password_reset', 'identity', v_identity_id,
-      jsonb_build_object('status', v_before_status, 'password_reset_required', true),
+      jsonb_build_object('status', v_before_status),
       jsonb_build_object(
         'status', v_before_status,
         'change_ticket', v_change_ticket,
         'approved_by', btrim(v_approved_by),
         'password_rotated', true,
-        'password_reset_required', false,
         'auth_version', v_new_version,
         'revoked_sessions', v_revoked_sessions,
         'via', 'bootstrap_controlled_script'
@@ -508,10 +507,10 @@ BEGIN
 
     INSERT INTO _boot_outcome (
       outcome, action, group_id, user_id, identity_id, login_name,
-      status, auth_version, changed, password_reset_required
+      status, auth_version, changed, password_rotated
     ) VALUES (
       'password_rotated', 'rotate-password', v_group_id, v_user_id, v_identity_id, v_login_name,
-      v_before_status, v_new_version, true, false
+      v_before_status, v_new_version, true, true
     );
   END IF;
 END

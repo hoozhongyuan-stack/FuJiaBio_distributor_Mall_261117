@@ -13,15 +13,15 @@ use std::process::{Command, Output, Stdio};
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::Router;
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode};
+use axum::Router;
 use b2b_adapters::pg::PgAdapter;
-use b2b_core::ShopTimeZone;
 use b2b_core::auth::{hash_password, session_token_hash};
+use b2b_core::ShopTimeZone;
 use b2b_modules::OutboxEvent;
 use http_body_util::BodyExt;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use sqlx::PgPool;
 use tower::ServiceExt;
 
@@ -149,8 +149,55 @@ fn assert_bootstrap_ok(out: &Output) -> Value {
 fn assert_bootstrap_fail(out: &Output, context: &str) {
     assert!(
         !out.status.success(),
-        "[{context}] bootstrap 应拒绝失败，却成功退出：stdout={}",
-        String::from_utf8_lossy(&out.stdout)
+        "[{context}] bootstrap 应拒绝失败，却成功退出（stdout 长度 {}）",
+        out.stdout.len()
+    );
+}
+
+/// 严格负向断言：退出码恰为指定值（参数/前置拒绝为 1），且秘密字符串不出现在 stdout/stderr。
+/// 注意：断言失败信息绝不打印原始 stdout/stderr，防止一旦泄露时测试日志二次泄密。
+fn assert_exact_code_and_secret_absent(out: &Output, code: i32, secret: &str, context: &str) {
+    assert_eq!(
+        out.status.code(),
+        Some(code),
+        "[{context}] 退出码必须恰为 {code}（stdout 长度 {}，stderr 长度 {}）",
+        out.stdout.len(),
+        out.stderr.len()
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !stdout.contains(secret) && !stderr.contains(secret),
+        "[{context}] 检测到秘密字符串出现在 stdout/stderr（内容已省略不回显）"
+    );
+    assert!(
+        !stderr.contains("Traceback"),
+        "[{context}] stderr 不应出现 Python Traceback"
+    );
+}
+
+#[test]
+fn bootstrap_python_security_unit_tests_pass() {
+    let script = repo_file("scripts/db/test_bootstrap_initial_admin.py");
+    assert!(
+        script.is_file(),
+        "缺少 Python 安全单测脚本 {}",
+        script.display()
+    );
+    let output = Command::new("python3")
+        .arg("-B")
+        .arg(&script)
+        .env("PYTHONWARNINGS", "error")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .expect("启动 python3 执行 bootstrap 安全单测");
+    assert!(
+        output.status.success(),
+        "Python bootstrap 安全单测失败：\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
     );
 }
 
@@ -378,7 +425,7 @@ async fn bootstrap_admin_lifecycle_and_negative_guards() {
         ],
         None,
     );
-    assert_bootstrap_fail(&out, "不允许 --password 经命令行参数传口令");
+    assert_exact_code_and_secret_absent(&out, 1, pw_init, "不允许 --password 经命令行参数传口令");
 
     let out = run_bootstrap(
         &admin_url,
@@ -467,7 +514,13 @@ async fn bootstrap_admin_lifecycle_and_negative_guards() {
     assert_eq!(summary["outcome"], "created");
     assert_eq!(summary["status"], "disabled");
     assert_eq!(summary["changed"], true);
-    assert_eq!(summary["password_reset_required"], true);
+    assert_eq!(summary["password_rotated"], false);
+    assert!(
+        summary
+            .as_object()
+            .is_some_and(|obj| !obj.contains_key("password_reset_required")),
+        "结果摘要不得含旧硬编码 password_reset_required 字段"
+    );
     assert!(!String::from_utf8_lossy(&out.stdout).contains(pw_init));
     assert!(!String::from_utf8_lossy(&out.stderr).contains("argon2id$"));
 
@@ -520,7 +573,7 @@ async fn bootstrap_admin_lifecycle_and_negative_guards() {
     assert!(group_row.1, "持有 cost.view 时 can_view_cost 应同步为 true");
     assert_eq!((group_row.2.as_str(), group_row.3.as_str()), ("all", "all"));
 
-    // 审计不落明文口令或摘要，password_reset_required=true 留痕
+    // 审计不落明文口令或摘要；只记事实字段 password_rotated（create 初始设定口令，非轮换，故 false），无旧字段
     let audit_rows: Vec<Value> = sqlx::query_scalar(
         "SELECT COALESCE(before_data, '{}'::jsonb) || jsonb_build_object('after', COALESCE(after_data, '{}'::jsonb)) \
          FROM audit_logs WHERE action = 'bootstrap.initial_admin' AND result = 'ok'",
@@ -530,7 +583,8 @@ async fn bootstrap_admin_lifecycle_and_negative_guards() {
     .expect("查询引导审计");
     assert_eq!(audit_rows.len(), 1);
     let audit_dump = audit_rows[0].to_string();
-    assert!(audit_dump.contains("password_reset_required"));
+    assert!(audit_dump.contains("password_rotated"));
+    assert!(!audit_dump.contains("password_reset_required"));
     assert!(!audit_dump.contains(&generated_pw));
     assert!(!audit_dump.contains("$argon2id$"));
 
@@ -593,7 +647,13 @@ async fn bootstrap_admin_lifecycle_and_negative_guards() {
     );
     let act_summary = assert_bootstrap_ok(&out);
     assert_eq!(act_summary["status"], "active");
-    assert_eq!(act_summary["password_reset_required"], false);
+    assert_eq!(act_summary["password_rotated"], true);
+    assert!(
+        act_summary
+            .as_object()
+            .is_some_and(|obj| !obj.contains_key("password_reset_required")),
+        "activate 摘要不得含旧 password_reset_required 字段"
+    );
     assert!(act_summary["auth_version"].as_i64().unwrap() >= 2);
 
     let (status, _) = staff_login(&router, "boot_admin", &generated_pw).await;
@@ -1070,4 +1130,330 @@ async fn production_notification_never_fakes_sent_and_inapp_works() {
         .execute(&admin_pool)
         .await
         .expect("清理测试会话");
+}
+
+fn replace_db_name_in_url(url: &str, new_db: &str) -> String {
+    let (base, tail) = url.rsplit_once('/').expect("postgres URL 应含数据库名路径");
+    let query_suffix = tail.find('?').map_or("", |i| &tail[i..]);
+    format!("{base}/{new_db}{query_suffix}")
+}
+
+fn append_url_query(url: &str, kv: &str) -> String {
+    let sep = if url.contains('?') { '&' } else { '?' };
+    format!("{url}{sep}{kv}")
+}
+
+/// 安全评审返工（B-01/B-02/B-03/N-01/N-02）在独立第二库 `b2b_startup_extra_ci` 上的真库端到端验证。
+/// 与 `b2b_startup_ci` 完全隔离，不受测试执行顺序影响；只在 `#[ignore]` 显式开启时运行。
+#[tokio::test]
+#[ignore = "需要独立第二真库 b2b_startup_extra_ci（由 CI 步骤建库并迁移）"]
+async fn bootstrap_cli_security_rework_real_db() {
+    let (app_url, admin_url) = db_env_urls();
+    let extra_admin_url = replace_db_name_in_url(&admin_url, "b2b_startup_extra_ci");
+    let extra_app_url = replace_db_name_in_url(&app_url, "b2b_startup_extra_ci");
+
+    let admin_pool = PgPool::connect(&extra_admin_url)
+        .await
+        .expect("连接 b2b_startup_extra_ci 管理池");
+    let staff_before: i64 = sqlx::query_scalar("SELECT count(*) FROM staff_credentials")
+        .fetch_one(&admin_pool)
+        .await
+        .expect("查询 staff_credentials 初始计数");
+    assert_eq!(staff_before, 0, "b2b_startup_extra_ci 必须为全新空凭据库");
+
+    let adapter = Arc::new(
+        PgAdapter::connect(&extra_app_url, 8)
+            .await
+            .expect("连接 b2b_startup_extra_ci 应用池"),
+    );
+    let state = b2b_app::AppState::new(
+        Some(adapter),
+        Duration::from_millis(500),
+        ShopTimeZone::default_cn(),
+        b2b_app::config::Environment::Production,
+    );
+    let router = b2b_app::build_router(state);
+
+    let tmp = TempDir::new("boot-rework");
+    let probe_secret = "ProbeSecretPlain#NeverEcho1";
+    let f_pw2 = tmp.write_secret_file("pw2.pw", "ReworkPass#2026Bravo!");
+    let f_pw2_str = f_pw2.to_str().unwrap().to_owned();
+    let f_pw3_pw = "ReworkPass#2026Gamma!";
+
+    // ---- 1) B-01 参数泄露向量：在真库环境同样恰退出 1、秘密不出现在 stdout/stderr、库零写入 ----
+    for args in [
+        vec![
+            "create",
+            "--login-name",
+            "rework_admin",
+            &format!("--password={probe_secret}"),
+        ],
+        vec![
+            "create",
+            "--login-name",
+            "rework_admin",
+            "--passwd",
+            probe_secret,
+        ],
+        vec!["create", "--login-name", "rework_admin", probe_secret],
+        vec!["create", probe_secret],
+    ] {
+        let out = run_bootstrap(&extra_admin_url, &args, None);
+        assert_exact_code_and_secret_absent(&out, 1, probe_secret, "B-01 参数负向向量真库环境");
+    }
+
+    // ---- 2) B-03 query password / query user 角色预检：真库零写入、psql 未执行到主事务 ----
+    let q_pw_secret = "QueryPasswordProbe987654";
+    let bad_q_url = append_url_query(&extra_admin_url, &format!("password={q_pw_secret}"));
+    let out = run_bootstrap(
+        &bad_q_url,
+        &[
+            "create",
+            "--login-name",
+            "rework_admin",
+            "--password-file",
+            &f_pw2_str,
+        ],
+        None,
+    );
+    assert_exact_code_and_secret_absent(&out, 1, q_pw_secret, "?password= 必须退出码 1");
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("PGPASSWORD")
+            && String::from_utf8_lossy(&out.stderr).contains("PGPASSFILE"),
+        "query password 拒绝提示应建议 userinfo/PGPASSWORD/PGPASSFILE"
+    );
+
+    let bad_q_user_url = append_url_query(&extra_admin_url, "user=b2b%5Flogin");
+    let out = run_bootstrap(
+        &bad_q_user_url,
+        &[
+            "create",
+            "--login-name",
+            "rework_admin",
+            "--password-file",
+            &f_pw2_str,
+        ],
+        None,
+    );
+    assert_exact_code_and_secret_absent(
+        &out,
+        1,
+        "b2b%5Flogin",
+        "query 编码 user=b2b_login 预检拒绝",
+    );
+
+    // ---- 3) B-02 带密 DATABASE_URL 下 --help 退出 0 且不泄露口令、不含 %(default)s ----
+    let help_db_secret = "HelpUrlSecretPw987654";
+    let help_url =
+        format!("postgres://postgres:{help_db_secret}@127.0.0.1:5432/b2b_startup_extra_ci");
+    let out = run_bootstrap(&help_url, &["--help"], None);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "--help 在带密 DATABASE_URL 下应退出 0"
+    );
+    assert_exact_code_and_secret_absent(
+        &out,
+        0,
+        help_db_secret,
+        "--help 不得泄露 DATABASE_URL 口令",
+    );
+    assert!(!String::from_utf8_lossy(&out.stdout).contains("%(default)s"));
+
+    // 负向前置测试之后库仍完全未写入
+    let after_neg: (i64, i64) = (
+        sqlx::query_scalar("SELECT count(*) FROM staff_credentials")
+            .fetch_one(&admin_pool)
+            .await
+            .unwrap(),
+        sqlx::query_scalar(
+            "SELECT count(*) FROM audit_logs WHERE action = 'bootstrap.initial_admin'",
+        )
+        .fetch_one(&admin_pool)
+        .await
+        .unwrap(),
+    );
+    assert_eq!(after_neg, (0, 0), "所有负向测试不得写入凭据或引导审计");
+
+    // ---- 4) N-02 默认 disabled + B-02 位置参数 create 不被 ACTION=disable 覆盖 + N-01 下划线码 CSV ----
+    let url_with_query = append_url_query(
+        &extra_admin_url,
+        "sslmode=disable&application_name=b2b_sec_rework",
+    );
+    let gen_pw_file = tmp.path.join("rework_generated.pw");
+    let gen_pw_str = gen_pw_file.to_str().unwrap().to_owned();
+    let csv_underscore = "admin.identity,admin.permission,order.view,delivery_fee.settle,after_sale.view,after_sale.manage,after_sale.receive";
+
+    let out = run_bootstrap_with_env(
+        &url_with_query,
+        &[
+            "create",
+            "--login-name",
+            "rework_admin",
+            "--group-name",
+            "返工验证管理组",
+            "--permissions",
+            csv_underscore,
+            "--generate-password-to",
+            &gen_pw_str,
+            "--change-ticket",
+            "CI-REWORK-B-001",
+            "--approved-by",
+            "security-review-b01",
+        ],
+        None,
+        &[("ACTION", "disable")],
+    );
+    let summary = assert_bootstrap_ok(&out);
+    assert_eq!(
+        summary["outcome"], "created",
+        "ACTION=disable 不得覆盖位置参数 create"
+    );
+    assert_eq!(summary["action"], "create");
+    assert_eq!(
+        summary["status"], "disabled",
+        "N-02 create 默认 initial_status 必须为 disabled"
+    );
+    assert_eq!(summary["password_rotated"], false);
+    assert!(
+        summary
+            .as_object()
+            .is_some_and(|obj| !obj.contains_key("password_reset_required")),
+        "create 摘要不得含旧 password_reset_required"
+    );
+
+    let generated_pw = std::fs::read_to_string(&gen_pw_file)
+        .expect("读取生成的 0600 初始口令文件")
+        .trim()
+        .to_owned();
+
+    let stored_perms: Vec<String> = sqlx::query_scalar(
+        "SELECT pg.permissions FROM permission_groups pg JOIN staff_credentials sc ON sc.group_id = pg.id WHERE sc.login_name = 'rework_admin'",
+    )
+    .fetch_one(&admin_pool)
+    .await
+    .expect("查询显式 CSV 授权码");
+    let mut expected_perms: Vec<String> = csv_underscore.split(',').map(str::to_owned).collect();
+    expected_perms.sort();
+    let mut actual_sorted = stored_perms.clone();
+    actual_sorted.sort();
+    assert_eq!(
+        actual_sorted, expected_perms,
+        "N-01 显式 CSV（含 4 个带下划线合法码）必须逐码准确写入权限组"
+    );
+
+    let init_audit_flags: (Option<bool>, bool) = sqlx::query_as(
+        "SELECT (after_data->>'password_rotated')::boolean, (after_data ? 'password_reset_required') \
+         FROM audit_logs WHERE action = 'bootstrap.initial_admin' AND result = 'ok'",
+    )
+    .fetch_one(&admin_pool)
+    .await
+    .expect("查询 create 审计事实字段");
+    assert_eq!(init_audit_flags, (Some(false), false));
+
+    let (st, body) = staff_login(&router, "rework_admin", &generated_pw).await;
+    assert_eq!(
+        st,
+        StatusCode::FORBIDDEN,
+        "默认 disabled 初始账号不得直接登录：{body}"
+    );
+
+    // ---- 5) activate：显式 --action 覆盖环境 ACTION，改密后启用，审计 password_rotated=true ----
+    let out = run_bootstrap_with_env(
+        &extra_admin_url,
+        &[
+            "--action",
+            "activate",
+            "--login-name",
+            "rework_admin",
+            "--password-file",
+            &f_pw2_str,
+        ],
+        None,
+        &[("ACTION", "disable")],
+    );
+    let act = assert_bootstrap_ok(&out);
+    assert_eq!(
+        act["action"], "activate",
+        "显式 --action activate 必须优先于 ACTION=disable"
+    );
+    assert_eq!(act["status"], "active");
+    assert_eq!(act["password_rotated"], true);
+    assert!(
+        act.as_object()
+            .is_some_and(|obj| !obj.contains_key("password_reset_required")),
+        "activate 摘要不得含旧 password_reset_required"
+    );
+    let enable_audit_flags: (Option<bool>, bool) = sqlx::query_as(
+        "SELECT (after_data->>'password_rotated')::boolean, (after_data ? 'password_reset_required') \
+         FROM audit_logs WHERE action = 'identity.enable' AND object_id = (SELECT identity_id FROM staff_credentials WHERE login_name = 'rework_admin')",
+    )
+    .fetch_one(&admin_pool)
+    .await
+    .expect("查询 activate 审计");
+    assert_eq!(enable_audit_flags, (Some(true), false));
+
+    let (st, _) = staff_login(&router, "rework_admin", &generated_pw).await;
+    assert_eq!(
+        st,
+        StatusCode::UNAUTHORIZED,
+        "activate 换口令后初始口令必须失效"
+    );
+    let (st, body) = staff_login(&router, "rework_admin", "ReworkPass#2026Bravo!").await;
+    assert_eq!(st, StatusCode::OK, "activate 后新口令应可登录：{body}");
+
+    // ---- 6) rotate-password：审计 before/after 均无 password_reset_required，只有事实 password_rotated ----
+    let out = run_bootstrap(
+        &extra_admin_url,
+        &[
+            "rotate-password",
+            "--login-name",
+            "rework_admin",
+            "--password-stdin",
+        ],
+        Some(&format!("{f_pw3_pw}\n")),
+    );
+    let rot = assert_bootstrap_ok(&out);
+    assert_eq!(rot["outcome"], "password_rotated");
+    assert_eq!(rot["password_rotated"], true);
+    assert!(
+        rot.as_object()
+            .is_some_and(|obj| !obj.contains_key("password_reset_required")),
+        "rotate-password 摘要不得含旧 password_reset_required"
+    );
+    let rot_audit_flags: (bool, bool, Option<bool>) = sqlx::query_as(
+        "SELECT (before_data ? 'password_reset_required'), (after_data ? 'password_reset_required'), \
+         (after_data->>'password_rotated')::boolean \
+         FROM audit_logs WHERE action = 'auth.password_reset' \
+           AND object_id = (SELECT identity_id FROM staff_credentials WHERE login_name = 'rework_admin') \
+         ORDER BY id DESC LIMIT 1",
+    )
+    .fetch_one(&admin_pool)
+    .await
+    .expect("查询 rotate-password 审计字段");
+    assert_eq!(
+        rot_audit_flags,
+        (false, false, Some(true)),
+        "auth.password_reset 审计只记 password_rotated 事实，不残留 password_reset_required"
+    );
+
+    // ---- 7) 最后管理员 disable 守卫：退出码恰为 1（非 2），身份仍 active 可登录 ----
+    let out = run_bootstrap(
+        &extra_admin_url,
+        &["disable", "--login-name", "rework_admin"],
+        None,
+    );
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "LAST_ADMIN 守卫拒绝是事务回滚前置/业务拒绝，退出码必须恰为 1"
+    );
+    let (st, _) = staff_login(&router, "rework_admin", f_pw3_pw).await;
+    assert_eq!(st, StatusCode::OK, "守卫拒绝后账号口令/状态不受影响");
+
+    // 清理本测试业务凭据以便重复执行时不留孤儿（一次性审计标记只影响本独立库）
+    sqlx::query("DELETE FROM staff_credentials WHERE login_name = 'rework_admin'")
+        .execute(&admin_pool)
+        .await
+        .expect("清理独立测试库凭据");
 }
