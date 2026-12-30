@@ -42,6 +42,11 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 RUN useradd --system --uid 10001 --create-home b2b
+# 预建持久化存储根目录并交给 uid 10001：附件、导出与素材共用 FILE_STORAGE_DIR 下的子目录，
+# 命名卷首次挂载会继承镜像内目录属主，避免 root 属主导致运行用户写入失败（EACCES）。
+RUN mkdir -p /var/lib/b2b/attachments \
+    && chown -R 10001:10001 /var/lib/b2b \
+    && chmod 0755 /var/lib/b2b /var/lib/b2b/attachments
 USER b2b
 WORKDIR /home/b2b
 

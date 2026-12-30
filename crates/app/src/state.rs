@@ -1222,10 +1222,11 @@ impl AppState {
         )
     }
 
-    /// 组装通知消费用例（M2-11）。
+    /// 组装通知消费用例（M2-11）：生产未接真实微信订阅网关，使用 `DisabledSubscribeGateway`
+    /// （订阅尝试落 `untouched`/`gateway_disabled` 不假 `sent`，站内消息照常可用）；非生产用本地模拟网关。
     #[must_use]
     pub fn notification_workflow(&self) -> NotificationWorkflow {
-        NotificationWorkflow::new(
+        NotificationWorkflow::for_environment(
             Arc::clone(&self.uow),
             Arc::clone(&self.notifications),
             Arc::clone(&self.identity),
@@ -1233,6 +1234,7 @@ impl AppState {
             Arc::clone(&self.platform),
             Arc::clone(&self.clock),
             self.shop_tz,
+            self.environment.is_production(),
         )
     }
 
@@ -1441,6 +1443,30 @@ mod tests {
                 .ends_with(&format!(":{}", std::process::id())),
             "owner 不得由 PID 决定：{}",
             first.outbox_owner()
+        );
+    }
+
+    #[test]
+    fn notification_workflow_gateway_matches_environment() {
+        let production = AppState::new(
+            None,
+            Duration::from_millis(500),
+            ShopTimeZone::default_cn(),
+            Environment::Production,
+        );
+        assert_eq!(
+            production.notification_workflow().subscribe_gateway_label(),
+            "disabled",
+            "生产装配必须使用 DisabledSubscribeGateway，不得用本地模拟网关假 sent"
+        );
+
+        let development = AppState::without_database();
+        assert_eq!(
+            development
+                .notification_workflow()
+                .subscribe_gateway_label(),
+            "local",
+            "开发/测试默认仍用本地模拟网关"
         );
     }
 }

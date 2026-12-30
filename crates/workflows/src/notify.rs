@@ -15,9 +15,11 @@
 //! - `refund.succeeded` → `refund_result`
 //! - `coupon.arrived` → `coupon_arrived`
 //!
-//! 订阅通道（D-M5-12）：`SubscribeGateway` 端口 + 本地适配器（不访问外网，成功/失败由设置
+//! 订阅通道（D-M5-12）：`SubscribeGateway` 端口 + 本地适配器（开发/测试用，不访问外网，成功/失败由设置
 //! `gateway_mode=success/failure/disabled` 控制）；发送前校验客户订阅意向与开关；
-//! 未授权/无订阅/关闭/失败一律落 `notification_untouched`，并写 `notification_send_attempts`。
+//! 生产未接真实微信订阅时由装配层注入 `DisabledSubscribeGateway`（或设置 `gateway_mode=disabled`），
+//! 网关返回 Disabled 一律落 `untouched`/`gateway_disabled`，绝不假 `sent`；站内消息独立投递不受影响。
+//! 未授权/无订阅/关闭/失败落 `notification_untouched`（失败原因 `send_failed`），并写 `notification_send_attempts`。
 
 use std::sync::Arc;
 
@@ -103,6 +105,8 @@ pub struct NotificationWorkflow {
     clock: Arc<dyn Clock>,
     shop_tz: ShopTimeZone,
     gateway: Arc<dyn SubscribeGateway>,
+    /// 写入 `notification_send_attempts.gateway` 与日志的网关标识（`local` / `disabled`），不谎标通道。
+    gateway_label: &'static str,
 }
 
 impl NotificationWorkflow {
@@ -128,6 +132,37 @@ impl NotificationWorkflow {
         )
     }
 
+    /// 按运行环境装配订阅网关：生产未接真实微信订阅网关，固定使用 `DisabledSubscribeGateway`，
+    /// 即使后台 `gateway_mode` 仍是默认 `success` 也不会假 `sent`；非生产沿用本地模拟网关。
+    #[must_use]
+    #[allow(clippy::too_many_arguments)]
+    pub fn for_environment(
+        uow: Arc<dyn UnitOfWork>,
+        notify: Arc<NotificationFacade>,
+        identity: Arc<IdentityFacade>,
+        customer: Arc<CustomerFacade>,
+        platform: Arc<PlatformFacade>,
+        clock: Arc<dyn Clock>,
+        shop_tz: ShopTimeZone,
+        is_production: bool,
+    ) -> Self {
+        if is_production {
+            Self {
+                uow,
+                notify,
+                identity,
+                customer,
+                platform,
+                clock,
+                shop_tz,
+                gateway: Arc::new(DisabledSubscribeGateway),
+                gateway_label: "disabled",
+            }
+        } else {
+            Self::new(uow, notify, identity, customer, platform, clock, shop_tz)
+        }
+    }
+
     #[must_use]
     #[allow(clippy::too_many_arguments)]
     pub fn with_gateway(
@@ -149,7 +184,14 @@ impl NotificationWorkflow {
             clock,
             shop_tz,
             gateway,
+            gateway_label: "local",
         }
+    }
+
+    /// 当前装配的订阅网关标识（`local` / `disabled`）。
+    #[must_use]
+    pub fn subscribe_gateway_label(&self) -> &'static str {
+        self.gateway_label
     }
 
     /// 按事件类型分发；未注册的事件类型直接忽略（非通知类履约事件由 worker 仅记录）。
@@ -231,7 +273,7 @@ impl NotificationWorkflow {
                     customer_id,
                     node,
                     order_id,
-                    gateway: "local",
+                    gateway: self.gateway_label,
                     dedupe_key: &attempt_key,
                 },
             )
@@ -239,43 +281,37 @@ impl NotificationWorkflow {
         if !reserved {
             return Ok(());
         }
-        let (status, reason) = if !settings.subscribe_enabled {
-            ("untouched", SUBSCRIBE_DISABLED_REASON.to_owned())
+        let preference_subscribed = if settings.subscribe_enabled {
+            self.notify
+                .find_preference(tx, customer_id, node)
+                .await?
+                .map(|preference| preference.subscribed)
         } else {
-            match self.notify.find_preference(tx, customer_id, node).await? {
-                None => ("untouched", UNTOUCHED_REASON.to_owned()),
-                Some(preference) if !preference.subscribed => {
-                    ("untouched", NO_SUBSCRIPTION_REASON.to_owned())
-                }
-                Some(_) if settings.gateway_mode == "disabled" => {
-                    ("untouched", GATEWAY_DISABLED_REASON.to_owned())
-                }
-                Some(_) => {
-                    let request = SubscribeRequest {
-                        customer_id,
-                        node: node.to_owned(),
-                        title: title.clone(),
-                        body: body.clone(),
-                        payload: payload.clone(),
-                        simulate_failure: settings.gateway_mode == "failure",
-                    };
-                    match self.gateway.send(&request).await {
-                        Ok(()) => ("sent", String::new()),
-                        Err(SubscribeGatewayError::Disabled) => {
-                            ("untouched", GATEWAY_DISABLED_REASON.to_owned())
-                        }
-                        Err(SubscribeGatewayError::Failed(_)) => {
-                            ("failed", SEND_FAILED_REASON.to_owned())
-                        }
-                    }
-                }
+            None
+        };
+        let (status, reason) = match untouched_reason_before_send(
+            settings.subscribe_enabled,
+            &settings.gateway_mode,
+            preference_subscribed,
+        ) {
+            Some(reason) => ("untouched", reason.to_owned()),
+            None => {
+                let request = SubscribeRequest {
+                    customer_id,
+                    node: node.to_owned(),
+                    title: title.clone(),
+                    body: body.clone(),
+                    payload: payload.clone(),
+                    simulate_failure: settings.gateway_mode == "failure",
+                };
+                gateway_attempt_outcome(self.gateway.send(&request).await)
             }
         };
         if status == "failed" {
             tracing::warn!(
                 signal = "notification.send.failed",
                 node,
-                gateway = "local",
+                gateway = self.gateway_label,
                 reason = %reason,
                 "订阅消息发送失败"
             );
@@ -1146,7 +1182,7 @@ impl NotificationWorkflow {
                         customer_id: record.customer_id,
                         node: &record.node,
                         order_id: record.order_id,
-                        gateway: "local",
+                        gateway: self.gateway_label,
                         dedupe_key: &attempt_key,
                     },
                 )
@@ -1154,50 +1190,40 @@ impl NotificationWorkflow {
             if !reserved {
                 return Err(AppError::IdempotencyKeyReused);
             }
-            let (status, reason) = if !settings.subscribe_enabled {
-                ("untouched", SUBSCRIBE_DISABLED_REASON.to_owned())
-            } else {
-                match self
-                    .notify
+            let preference_subscribed = if settings.subscribe_enabled {
+                self.notify
                     .find_preference(&mut *tx, record.customer_id, &record.node)
                     .await?
-                {
-                    None => ("untouched", UNTOUCHED_REASON.to_owned()),
-                    Some(preference) if !preference.subscribed => {
-                        ("untouched", NO_SUBSCRIPTION_REASON.to_owned())
-                    }
-                    Some(_) if settings.gateway_mode == "disabled" => {
-                        ("untouched", GATEWAY_DISABLED_REASON.to_owned())
-                    }
-                    Some(_) => {
-                        let request = SubscribeRequest {
-                            customer_id: record.customer_id,
-                            node: record.node.clone(),
-                            title: record.title.clone(),
-                            body: record.body.clone(),
-                            payload: json!({
-                                "notification_id": record.notification_id,
-                                "node": record.node,
-                            }),
-                            simulate_failure: settings.gateway_mode == "failure",
-                        };
-                        match self.gateway.send(&request).await {
-                            Ok(()) => ("sent", String::new()),
-                            Err(SubscribeGatewayError::Disabled) => {
-                                ("untouched", GATEWAY_DISABLED_REASON.to_owned())
-                            }
-                            Err(SubscribeGatewayError::Failed(_)) => {
-                                ("failed", SEND_FAILED_REASON.to_owned())
-                            }
-                        }
-                    }
+                    .map(|preference| preference.subscribed)
+            } else {
+                None
+            };
+            let (status, reason) = match untouched_reason_before_send(
+                settings.subscribe_enabled,
+                &settings.gateway_mode,
+                preference_subscribed,
+            ) {
+                Some(reason) => ("untouched", reason.to_owned()),
+                None => {
+                    let request = SubscribeRequest {
+                        customer_id: record.customer_id,
+                        node: record.node.clone(),
+                        title: record.title.clone(),
+                        body: record.body.clone(),
+                        payload: json!({
+                            "notification_id": record.notification_id,
+                            "node": record.node,
+                        }),
+                        simulate_failure: settings.gateway_mode == "failure",
+                    };
+                    gateway_attempt_outcome(self.gateway.send(&request).await)
                 }
             };
             if status == "failed" {
                 tracing::warn!(
                     signal = "notification.send.failed",
                     node = %record.node,
-                    gateway = "local",
+                    gateway = self.gateway_label,
                     reason = %reason,
                     "人工重发订阅消息失败"
                 );
@@ -1257,6 +1283,32 @@ impl NotificationWorkflow {
                 Err(error)
             }
         }
+    }
+}
+
+/// 网关调用前的未触达判定（纯函数，分支顺序与既有 M5-03 口径一致）：返回 `Some(reason)` 时不调用网关。
+fn untouched_reason_before_send(
+    subscribe_enabled: bool,
+    gateway_mode: &str,
+    preference_subscribed: Option<bool>,
+) -> Option<&'static str> {
+    if !subscribe_enabled {
+        return Some(SUBSCRIBE_DISABLED_REASON);
+    }
+    match preference_subscribed {
+        None => Some(UNTOUCHED_REASON),
+        Some(false) => Some(NO_SUBSCRIPTION_REASON),
+        Some(true) if gateway_mode == "disabled" => Some(GATEWAY_DISABLED_REASON),
+        Some(true) => None,
+    }
+}
+
+/// 网关调用结果 → 发送尝试状态与原因（纯函数）：`Disabled` 一律 `untouched`/`gateway_disabled`，不假 `sent`。
+fn gateway_attempt_outcome(result: Result<(), SubscribeGatewayError>) -> (&'static str, String) {
+    match result {
+        Ok(()) => ("sent", String::new()),
+        Err(SubscribeGatewayError::Disabled) => ("untouched", GATEWAY_DISABLED_REASON.to_owned()),
+        Err(SubscribeGatewayError::Failed(_)) => ("failed", SEND_FAILED_REASON.to_owned()),
     }
 }
 
@@ -1441,6 +1493,72 @@ mod tests {
         assert!(matches!(failed, Err(SubscribeGatewayError::Failed(_))));
         let disabled = futures_lite_block_on(DisabledSubscribeGateway.send(&failed_request));
         assert_eq!(disabled, Err(SubscribeGatewayError::Disabled));
+    }
+
+    #[test]
+    fn disabled_gateway_never_reports_sent_even_when_gateway_mode_is_success() {
+        // 生产装配 DisabledSubscribeGateway 时，即便后台 gateway_mode 仍是默认 success，
+        // 网关返回 Disabled 也必须映射为 untouched/gateway_disabled，绝不落 sent。
+        let request = SubscribeRequest {
+            customer_id: CustomerId::new(1),
+            node: "order_submitted".to_owned(),
+            title: "t".to_owned(),
+            body: "b".to_owned(),
+            payload: json!({}),
+            simulate_failure: false,
+        };
+        let (status, reason) = gateway_attempt_outcome(futures_lite_block_on(
+            DisabledSubscribeGateway.send(&request),
+        ));
+        assert_eq!(
+            (status, reason.as_str()),
+            ("untouched", GATEWAY_DISABLED_REASON)
+        );
+        assert_ne!(status, "sent");
+
+        let (sent, empty) = gateway_attempt_outcome(Ok(()));
+        assert_eq!((sent, empty.as_str()), ("sent", ""));
+        let (failed, fail_reason) =
+            gateway_attempt_outcome(Err(SubscribeGatewayError::Failed("x".to_owned())));
+        assert_eq!(
+            (failed, fail_reason.as_str()),
+            ("failed", SEND_FAILED_REASON)
+        );
+    }
+
+    #[test]
+    fn pre_send_untouched_reason_keeps_branch_precedence() {
+        // 管理端关闭订阅开关优先于一切，且不查偏好也落 subscribe_disabled。
+        assert_eq!(
+            untouched_reason_before_send(false, "success", Some(true)),
+            Some(SUBSCRIBE_DISABLED_REASON)
+        );
+        assert_eq!(
+            untouched_reason_before_send(false, "disabled", None),
+            Some(SUBSCRIBE_DISABLED_REASON)
+        );
+        // 未授权 / 未订阅优先于 gateway_mode=disabled（与 M5-03 3a/3b/3d 口径一致）。
+        assert_eq!(
+            untouched_reason_before_send(true, "disabled", None),
+            Some(UNTOUCHED_REASON)
+        );
+        assert_eq!(
+            untouched_reason_before_send(true, "disabled", Some(false)),
+            Some(NO_SUBSCRIPTION_REASON)
+        );
+        assert_eq!(
+            untouched_reason_before_send(true, "disabled", Some(true)),
+            Some(GATEWAY_DISABLED_REASON)
+        );
+        // 已订阅且 gateway_mode=success/failure 才进入网关调用。
+        assert_eq!(
+            untouched_reason_before_send(true, "success", Some(true)),
+            None
+        );
+        assert_eq!(
+            untouched_reason_before_send(true, "failure", Some(true)),
+            None
+        );
     }
 
     fn futures_lite_block_on<F: std::future::Future>(future: F) -> F::Output {
