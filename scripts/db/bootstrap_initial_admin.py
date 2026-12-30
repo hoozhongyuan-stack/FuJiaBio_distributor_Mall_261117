@@ -191,6 +191,7 @@ def psql_url_and_env(database_url: str) -> tuple[str, dict[str, str]]:
     """生成传给 psql 的干净 URL 与子进程环境：
 
     - userinfo 中的 password 拆到子进程 PGPASSWORD（不进 argv），userinfo 只保留解码后重编码的用户名；
+    - IPv6 字面量主机保留方括号（含 zone-id，如 `[::1]`、`[fe80::1%25eth0]`），保证重组后仍可重解析；
     - query 中出现 password 键（含空值、无 `=`、编码键名）一律 fail-closed 抛 BootstrapError；
     - userinfo 与 query 中的 user 解码后均拒绝 b2b_login / b2b_ro；
     - fragment 一律丢弃；不打印原始 URL（避免错误信息携带口令材料）。
@@ -238,8 +239,23 @@ def psql_url_and_env(database_url: str) -> tuple[str, dict[str, str]]:
     # 重组 netloc：userinfo 只含 percent-encoded 用户名（quote(..., safe="") 不会产生裸 ':' 或 '@'）与 '@'，绝不含口令
     encoded_user = quote(unquote(parts.username), safe="") if parts.username else ""
     userinfo = f"{encoded_user}@" if encoded_user else ""
-    host = parts.hostname or ""
-    netloc = f"{userinfo}{host}"
+
+    # 主机段从 authority（去掉 userinfo 后）原样提取，避免 parts.hostname 丢失 IPv6 方括号、改写 zone-id 大小写
+    authority = parts.netloc.rsplit("@", 1)[-1] if parts.netloc else ""
+    if authority.startswith("["):
+        bracket_end = authority.find("]")
+        if bracket_end == -1:
+            raise BootstrapError("DATABASE_URL 的 IPv6 主机缺少闭合方括号")
+        rest = authority[bracket_end + 1 :]
+        if rest and not rest.startswith(":"):
+            raise BootstrapError("DATABASE_URL 的主机:端口格式非法")
+        host_for_url = authority[: bracket_end + 1]
+    else:
+        host_for_url = parts.hostname or ""
+        if ":" in host_for_url:
+            # 防御性兜底：理论上 urlsplit/port 对未加方括号的 IPv6 已抛 ValueError
+            host_for_url = f"[{host_for_url}]"
+    netloc = f"{userinfo}{host_for_url}"
     if port is not None:
         netloc += f":{port}"
 
