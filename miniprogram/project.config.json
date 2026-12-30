@@ -5,7 +5,9 @@
   "appid": "wx04619aa796c2188f",
   "projectname": "b2b-miniprogram",
   "setting": {
-    "useCompilerPlugins": ["typescript"],
+    "useCompilerPlugins": [
+      "typescript"
+    ],
     "es6": true,
     "enhance": true,
     "minified": true,

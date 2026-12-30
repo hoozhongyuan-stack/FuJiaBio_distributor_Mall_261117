@@ -16,12 +16,12 @@ use std::sync::Arc;
 
 use b2b_core::ports::{UnitOfWork, WechatAuthGateway};
 use b2b_core::{AppError, Clock, FieldError, IdentityId, UserId, auth};
+use b2b_modules::settings_audit::{ConfigAuditDTO, MiniLoginAuditResultCode};
 use b2b_modules::{
     AuditEntry, AuditResult, DeliveryFacade, IdentityFacade, IdentityKind, PermissionGroupView,
     PhoneIdentityRecord, PlatformFacade, SessionChannel,
 };
 use chrono::Duration;
-use serde_json::json;
 
 /// 小程序会话时长（与后台登录保持一致的 12 小时）。
 const MINI_SESSION_HOURS: i64 = 12;
@@ -322,18 +322,12 @@ impl MiniLoginWorkflow {
     ) -> Result<MiniLoginResult, AppError> {
         let result = self.run_wechat(gateway, &request).await;
         match &result {
-            Ok((value, binding_created)) => {
-                self.audit_wechat_best_effort(
-                    platform,
-                    &request,
-                    Some(value),
-                    None,
-                    *binding_created,
-                )
-                .await;
+            Ok((value, _)) => {
+                self.audit_wechat_best_effort(platform, &request, Some(value), None)
+                    .await;
             }
             Err(err) => {
-                self.audit_wechat_best_effort(platform, &request, None, Some(err), false)
+                self.audit_wechat_best_effort(platform, &request, None, Some(err))
                     .await;
             }
         }
@@ -583,20 +577,23 @@ impl MiniLoginWorkflow {
         ))
     }
 
-    /// 审计独立短事务写入、失败只记录不阻塞主结果；白名单字段不含 openid/session_key/phone。
+    /// 审计独立短事务写入、失败只记录不阻塞主结果。
+    /// 载荷严格对齐 `auth.mini_login` 的 `ConfigAuditDTO` 白名单（E8 读侧不落 `legacy_unparsed`），
+    /// 不含 openid / session_key / code / 明文手机号。
     async fn audit_wechat_best_effort(
         &self,
         platform: Option<&PlatformFacade>,
         request: &MiniWechatLoginRequest,
         success: Option<&MiniLoginResult>,
         failure: Option<&AppError>,
-        binding_created: bool,
     ) {
+        use sha2::{Digest, Sha256};
+
         let Some(platform) = platform else { return };
         let Ok(mut tx) = self.uow.begin().await else {
             return;
         };
-        let (mut entry, data) = match (success, failure) {
+        let (mut entry, result_str, dto) = match (success, failure) {
             (Some(value), _) => {
                 let mut entry =
                     AuditEntry::ok("auth.mini_login", "identity", Some(value.identity_id.get()));
@@ -606,26 +603,44 @@ impl MiniLoginWorkflow {
                     value.identity_kind.as_str(),
                     value.identity_id.get()
                 ));
-                let data = json!({
-                    "app_id": request.app_id,
-                    "channel": "mini_wechat",
-                    "identity_id": value.identity_id.get(),
-                    "identity_kind": value.identity_kind.as_str(),
-                    "binding_created": binding_created,
-                });
-                (entry, data)
+                let user_id_hash = format!(
+                    "{:x}",
+                    Sha256::digest(value.user_id.get().to_string().as_bytes())
+                );
+                let dto = ConfigAuditDTO::AuthMiniLogin {
+                    app_id: request.app_id.clone(),
+                    identity_id: Some(value.identity_id.get()),
+                    user_id_hash: Some(user_id_hash),
+                    result_code: None,
+                    rate_bucket: None,
+                };
+                (entry, "ok", dto)
             }
             (_, Some(err)) => {
-                let mut entry = AuditEntry::ok("auth.mini_login", "mini_login", None);
+                let mut entry = AuditEntry::ok("auth.mini_login", "identity", None);
                 entry.result = AuditResult::Failed;
-                let data = json!({
-                    "app_id": request.app_id,
-                    "channel": "mini_wechat",
-                    "reason": err.code(),
-                });
-                (entry, data)
+                let result_code = match err.code() {
+                    "AUTH_MINI_CODE_INVALID" => Some(MiniLoginAuditResultCode::AuthMiniCodeInvalid),
+                    "AUTH_MINI_PHONE_LOGIN_DISABLED" => {
+                        Some(MiniLoginAuditResultCode::AuthMiniPhoneLoginDisabled)
+                    }
+                    "IDENTITY_DISABLED" => Some(MiniLoginAuditResultCode::IdentityDisabled),
+                    _ => None,
+                };
+                let dto = ConfigAuditDTO::AuthMiniLogin {
+                    app_id: request.app_id.clone(),
+                    identity_id: None,
+                    user_id_hash: None,
+                    result_code,
+                    rate_bucket: None,
+                };
+                (entry, "failed", dto)
             }
             (None, None) => return,
+        };
+        let Ok(data) = dto.to_audit_json(result_str) else {
+            tx.rollback().await.ok();
+            return;
         };
         entry.request_id = request.request_id.clone();
         entry.after_data = Some(data);
