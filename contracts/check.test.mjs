@@ -1295,3 +1295,92 @@ test('负向 12/12：B-CONTRACT-1 attribution_blocked_reason 可空枚举/attrib
   // 计数护栏放在 test() 主体内，避免 Node 22 下 after 钩子失败不改变退出码。
   assert.equal(mutationTotal, 152, '负向回归必须精确展开 152 个变异')
 })
+
+test('配置中心读缺口守卫负向回归（10 个变异，独立计数）', () => {
+  assert.deepEqual(validateContract(baseline), [], '正向：补齐后的 openapi.yaml 必须零失败')
+  let count = 0
+  const expectLocal = (raw, label, phrase) => {
+    count += 1
+    const failures = validateContract(raw)
+    assert.ok(failures.length > 0, `${label}：必须失败（当前 fail-open）`)
+    assert.ok(
+      failures.some((item) => item.includes(phrase)),
+      `${label}：失败信息应包含「${phrase}」，实际：\n${failures.join('\n')}`,
+    )
+  }
+
+  expectLocal(
+    mutatePath(baseline, '/admin/settings/drafts/{group}', (body) =>
+      body.replace(/ {4}get:\n[\s\S]*?(?= {4}put:\n)/, ''),
+    ),
+    '删除 GET /admin/settings/drafts/{group}',
+    '配置中心新端点缺失：GET /admin/settings/drafts/{group}',
+  )
+  expectLocal(
+    mutatePath(baseline, '/admin/settings/drafts/{group}/revisions', (body) =>
+      body.replace('GroupRevisionListView', 'SettingsStateView'),
+    ),
+    'revisions 200 改指 SettingsStateView',
+    '200 必须引用 GroupRevisionListView',
+  )
+  expectLocal(
+    mutateSchema(baseline, 'SettingsStateView', (body) =>
+      body.replace(', sun_code, map, payment]', ', map, payment]'),
+    ),
+    'SettingsStateView.required 缺 sun_code',
+    'E1 读缺口守卫',
+  )
+  expectLocal(
+    mutateSchema(baseline, 'SettingsStateView', (body) =>
+      body.replace('status, public_key_pem, not_before', 'status, not_before'),
+    ),
+    'platform_keys.items 缺 public_key_pem required',
+    'E1 读缺口守卫',
+  )
+  expectLocal(
+    mutateSchema(baseline, 'SettingsStateView', (body) =>
+      body.replace('enum: [production, development]', 'enum: [production, development, staging]'),
+    ),
+    'E1 environment.enum 扩出闭集',
+    'E1 读缺口守卫',
+  )
+  expectLocal(
+    mutateSchema(baseline, 'CapabilityView', (body) =>
+      body.replace('environment, required_attestations, capabilities', 'environment, capabilities'),
+    ),
+    'CapabilityView.required 缺 required_attestations',
+    'E7 读缺口守卫',
+  )
+  expectLocal(
+    mutateSchema(baseline, 'DraftDetailView', (body) =>
+      body.replace('active_values, effective_values,', 'active_values,'),
+    ),
+    'DraftDetailView.required 缺 effective_values',
+    'DraftDetailView 草稿恢复与差异字段不完整',
+  )
+  expectLocal(
+    mutateSchema(baseline, 'DraftDetailView', (body) =>
+      body.replace('#/components/schemas/DraftSecretState', '#/components/schemas/CredentialStateView'),
+    ),
+    'DraftDetailView secrets_state 改指 CredentialStateView',
+    'DraftDetailView 草稿恢复与差异字段不完整',
+  )
+  expectLocal(
+    mutateSchema(baseline, 'GroupRevisionItem', (body) =>
+      body.replace('[revision_no, config_version,', '[revision_no,'),
+    ),
+    'GroupRevisionItem.required 缺 config_version',
+    'GroupRevisionListView / GroupRevisionItem 必须含 revision_no/config_version',
+  )
+  expectLocal(
+    mutateSchema(baseline, 'GroupRevisionItem', (body) =>
+      body.replace(
+        '        revision_no: { type: integer, format: int64 }\n',
+        '        revision_no: { type: integer, format: int64 }\n        payload: { type: object }\n',
+      ),
+    ),
+    'GroupRevisionItem 违规下发 payload',
+    'GroupRevisionListView / GroupRevisionItem 必须含 revision_no/config_version',
+  )
+  assert.equal(count, 10, '读缺口守卫负向回归必须展开 10 个变异')
+})

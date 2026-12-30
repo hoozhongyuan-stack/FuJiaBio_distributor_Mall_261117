@@ -942,7 +942,14 @@ pub fn build_router(state: AppState) -> Router {
             "/admin/settings/capabilities",
             get(settings::get_capabilities),
         )
-        .route("/admin/settings/drafts/{group}", put(settings::save_draft))
+        .route(
+            "/admin/settings/drafts/{group}",
+            get(settings::get_draft).put(settings::save_draft),
+        )
+        .route(
+            "/admin/settings/drafts/{group}/revisions",
+            get(settings::list_group_revisions),
+        )
         .route(
             "/admin/settings/drafts/{group}/discard",
             post(settings::discard_draft),

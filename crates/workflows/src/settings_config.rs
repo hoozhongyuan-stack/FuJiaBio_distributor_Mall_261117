@@ -927,6 +927,21 @@ fn merge_nonsecret_values(group: &str, base: &Value, overlay: &Value) -> Map<Str
     out
 }
 
+/// E1/E7 环境标识与当前环境基础所需 attestation（操作级追加项仍由 E2-P 发布校验决定）。
+fn environment_and_required_attestations(production: bool) -> (&'static str, Vec<&'static str>) {
+    let env = if production {
+        "production"
+    } else {
+        "development"
+    };
+    let required = if production {
+        Vec::new()
+    } else {
+        vec!["trial_warning_confirmed"]
+    };
+    (env, required)
+}
+
 fn pending_clears_from_payload(group: &str, payload: &Value) -> Vec<String> {
     let allowed = group_clear_allowlist(group);
     let mut out = Vec::new();
@@ -3123,9 +3138,13 @@ impl SettingsConfigWorkflow {
                 CALLBACK_PATH_REFUND
             )
         };
+        let (env_label, required_attestations) =
+            environment_and_required_attestations(self.production);
         Ok(json!({
             "config_version": snap.config_version,
             "source_mode": source_mode,
+            "environment": env_label,
+            "required_attestations": required_attestations,
             "capabilities": {
                 "wechat_login_v4a_ready": snap.capabilities.wechat_login_v4a_ready,
                 "sun_code_ready": snap.capabilities.sun_code_ready,
@@ -3155,15 +3174,27 @@ impl SettingsConfigWorkflow {
         let data_res: Result<_, AppError> = async {
             let bundle = self.settings_config.load_snapshot_bundle(&mut *tx).await?;
             let states = self.settings_config.list_group_states(&mut *tx).await?;
-            let _ = self
+            let active_payloads = self
                 .settings_config
                 .list_latest_active_payloads(&mut *tx, &states)
                 .await?;
-            Ok((bundle, states))
+            Ok((bundle, states, active_payloads))
         }
         .await;
-        let (bundle, states) = data_res?;
+        let (bundle, states, active_payloads) = data_res?;
         let _ = tx.rollback().await;
+        let sun_defaults = group_default_values("sun_code", &bundle.shop, &bundle.platform_keys);
+        let sun_active = active_payloads
+            .get("sun_code")
+            .cloned()
+            .unwrap_or_else(|| json!({}));
+        let sun_code_value = Value::Object(merge_nonsecret_values(
+            "sun_code",
+            &sun_defaults,
+            &sun_active,
+        ));
+        let (env_label, required_attestations) =
+            environment_and_required_attestations(self.production);
 
         let shop = &bundle.shop;
         let cred_state = |active_name: &str, field_label: &str| -> Value {
@@ -3213,6 +3244,7 @@ impl SettingsConfigWorkflow {
                 json!({
                     "key_id": k.key_id,
                     "status": k.status,
+                    "public_key_pem": k.public_key_pem,
                     "not_before": k.not_before,
                     "retired_after": k.retired_after,
                     "fingerprint": k.fingerprint,
@@ -3224,7 +3256,10 @@ impl SettingsConfigWorkflow {
             "config_version": shop.version,
             "payment_source_mode": shop.payment_source_mode,
             "fence_mode": self.fence_mode.as_str(),
+            "environment": env_label,
+            "required_attestations": required_attestations,
             "groups": groups_json,
+            "sun_code": sun_code_value,
             "shop": {
                 "shop_name": shop.shop_name,
                 "service_phone": shop.service_phone,
@@ -3268,6 +3303,148 @@ impl SettingsConfigWorkflow {
                 "platform_keys": platform_keys_json,
                 "apiv3_previous_expires_at": shop.apiv3_previous_expires_at,
             },
+        }))
+    }
+
+    /// 按组读取当前草稿（刷新恢复与差异计算）：非密补丁 `values`、active 非密值、合并有效值、
+    /// 草稿秘密状态与待清除项；秘密永不返回明文/密文。
+    pub async fn draft_read_view(
+        &self,
+        session: &SessionView,
+        group: &str,
+        request_id: Option<&str>,
+    ) -> Result<Value, AppError> {
+        self.authorize(
+            session,
+            "/api/v1/admin/settings/drafts/{group}",
+            ConfigPermission::AnyManageOrCredentials,
+            request_id,
+        )
+        .await?;
+        if GroupKey::from_name(group).is_none() {
+            return Err(AppError::RequestFieldUnknown {
+                details: vec![FieldError::new("group", "unknown_group")],
+            });
+        }
+        let mut tx = self.begin_read_tx().await?;
+        let data_res: Result<_, AppError> = async {
+            let shop = self
+                .settings_config
+                .load_shop_config(&mut *tx, false)
+                .await?;
+            let st = self
+                .settings_config
+                .get_group_state(&mut *tx, group, false)
+                .await?;
+            let draft = self
+                .settings_config
+                .get_draft(&mut *tx, group, false)
+                .await?;
+            let ds = self
+                .settings_config
+                .list_draft_secrets(&mut *tx, group)
+                .await?;
+            let bundle = self.settings_config.load_snapshot_bundle(&mut *tx).await?;
+            let active_payloads = self
+                .settings_config
+                .list_latest_active_payloads(&mut *tx, std::slice::from_ref(&st))
+                .await?;
+            Ok((shop, st, draft, ds, bundle, active_payloads))
+        }
+        .await;
+        let (shop, st, draft, ds, bundle, active_payloads) = data_res?;
+        let _ = tx.rollback().await;
+
+        let clears = pending_clears_from_payload(group, &draft.payload);
+        let secrets_state =
+            build_secrets_state(group, &self.cipher, &ds, &bundle.active_secrets, &clears);
+        let defaults = group_default_values(group, &bundle.shop, &bundle.platform_keys);
+        let active_payload = active_payloads
+            .get(group)
+            .cloned()
+            .unwrap_or_else(|| json!({}));
+        let active_values =
+            Value::Object(merge_nonsecret_values(group, &defaults, &active_payload));
+        let values = filter_value_keys(group, &draft.payload);
+        let effective_values =
+            Value::Object(merge_nonsecret_values(group, &active_values, &values));
+
+        Ok(json!({
+            "group": group,
+            "draft_revision": st.draft_revision,
+            "active_revision": st.active_revision,
+            "draft_dirty": st.draft_dirty,
+            "expected_version_hint": shop.version,
+            "values": values,
+            "active_values": active_values,
+            "effective_values": effective_values,
+            "secrets_state": secrets_state,
+            "clears_pending": clears,
+            "updated_at": draft.updated_at,
+        }))
+    }
+
+    /// 按组历史修订摘要列表（倒序），供 E2-R 选择 `target_revision_no` / `target_config_version`。
+    pub async fn group_revisions_view(
+        &self,
+        session: &SessionView,
+        group: &str,
+        limit: Option<i64>,
+        request_id: Option<&str>,
+    ) -> Result<Value, AppError> {
+        self.authorize(
+            session,
+            "/api/v1/admin/settings/drafts/{group}/revisions",
+            ConfigPermission::AnyManageOrCredentials,
+            request_id,
+        )
+        .await?;
+        if GroupKey::from_name(group).is_none() {
+            return Err(AppError::RequestFieldUnknown {
+                details: vec![FieldError::new("group", "unknown_group")],
+            });
+        }
+        let limit = limit.unwrap_or(50);
+        if !(1..=100).contains(&limit) {
+            return Err(AppError::Validation(vec![FieldError::new(
+                "limit",
+                "out_of_range",
+            )]));
+        }
+        let mut tx = self.begin_read_tx().await?;
+        let data_res: Result<_, AppError> = async {
+            let st = self
+                .settings_config
+                .get_group_state(&mut *tx, group, false)
+                .await?;
+            let rows = self
+                .settings_config
+                .list_group_revisions(&mut *tx, group, limit)
+                .await?;
+            Ok((st, rows))
+        }
+        .await;
+        let (st, rows) = data_res?;
+        let _ = tx.rollback().await;
+
+        let items: Vec<Value> = rows
+            .iter()
+            .map(|r| {
+                json!({
+                    "revision_no": r.revision_no,
+                    "config_version": r.config_version,
+                    "change_summary": r.change_summary,
+                    "attestations": r.attestations,
+                    "created_by": r.created_by,
+                    "created_at": r.created_at,
+                    "active": r.revision_no == st.active_revision,
+                })
+            })
+            .collect();
+        Ok(json!({
+            "group": group,
+            "active_revision": st.active_revision,
+            "items": items,
         }))
     }
 }

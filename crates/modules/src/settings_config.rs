@@ -376,6 +376,16 @@ pub trait SettingsConfigRepository: Send + Sync + std::fmt::Debug {
         Box::pin(async { Err(not_implemented("settings_config.latest_payloads")) })
     }
 
+    /// 按组倒序列出最近 `limit` 条历史修订（只读，供 E2-R 选择回滚目标）。
+    fn list_group_revisions<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _group: &'a str,
+        _limit: i64,
+    ) -> BoxFuture<'a, Result<Vec<RevisionRow>, AppError>> {
+        Box::pin(async { Err(not_implemented("settings_config.list_group_revisions")) })
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn save_draft_state<'a>(
         &'a self,

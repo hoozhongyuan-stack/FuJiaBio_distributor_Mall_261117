@@ -4108,3 +4108,466 @@ async fn b1_delegation_guards_and_b63_dto_closed_e8_no_legacy_unparsed() {
         );
     }
 }
+
+fn rg_secret_item<'a>(secrets: &'a Value, field: &str) -> &'a Value {
+    secrets
+        .as_array()
+        .and_then(|arr| arr.iter().find(|s| s["field"] == field))
+        .unwrap_or_else(|| panic!("secrets_state 缺少字段 {field}：{secrets}"))
+}
+
+fn rg_pk_item<'a>(pks: &'a Value, key_id: &str) -> Option<&'a Value> {
+    pks.as_array()
+        .and_then(|arr| arr.iter().find(|k| k["key_id"] == key_id))
+}
+
+/// 读缺口 1/2/3/5：E1 返回 sun_code 当前值、platform_keys.public_key_pem（重提/删除退役）、E1/E7 环境与所需 attestation。
+#[tokio::test]
+#[ignore = "需要真实数据库"]
+async fn e1_sun_code_env_attestations_and_platform_public_key_pem_lifecycle() {
+    let _guard = m1c::DB_TEST_LOCK.lock().await;
+    let p = m1c::admin_pool().await;
+    m1c::reset_m1_state(&p).await;
+    let (router, _state, _) = m1c::build_m1_router(
+        &m1c::app_database_url(),
+        m1c::test_cipher(),
+        WriteFenceMode::Off,
+        false,
+        Default::default(),
+        false,
+        None,
+    )
+    .await;
+    let tag = m1c::run_tag();
+    let staff = m1c::seed_staff(
+        &p,
+        &tag,
+        "rgs1",
+        &["settings.manage", m1c::M1_CODE],
+        m1c::PASSWORD,
+    )
+    .await;
+    let token = m1c::login_staff(&router, &staff.login_name, m1c::PASSWORD).await;
+
+    let (s, b) = m1c::get(&router, "/api/v1/admin/settings/state", &token).await;
+    assert_eq!(s, StatusCode::OK, "E1 初始 200：{b}");
+    assert_eq!(b["environment"], "development", "非生产环境标识：{b}");
+    assert!(
+        b["required_attestations"]
+            .as_array()
+            .is_some_and(|arr| arr.iter().any(|v| v == "trial_warning_confirmed")),
+        "非生产 required_attestations 应含 trial_warning_confirmed：{b}"
+    );
+    assert_eq!(b["sun_code"]["sun_code_width"], 430, "sun_code 默认值：{b}");
+    assert_eq!(b["sun_code"]["env_version"], "release");
+
+    let (s, cap) = m1c::get(&router, "/api/v1/admin/settings/capabilities", &token).await;
+    assert_eq!(s, StatusCode::OK, "E7 初始 200：{cap}");
+    assert_eq!(cap["environment"], "development", "E7 环境标识：{cap}");
+    assert!(
+        cap["required_attestations"]
+            .as_array()
+            .is_some_and(|arr| arr.iter().any(|v| v == "trial_warning_confirmed")),
+        "E7 required_attestations：{cap}"
+    );
+
+    // 发布 sun_code 后 E1 返回当前 active 值。
+    let (_, dr, _) = m1c::state_group(&p, "sun_code").await;
+    let ver = m1c::shop_version(&p).await;
+    let (sd, sdb) = m1c::e2d(
+        &router,
+        &token,
+        "sun_code",
+        json!({
+            "expected_draft_revision": dr,
+            "expected_version": ver,
+            "confirm": true,
+            "values": {"sun_code_width": 560, "line_color": "#112233", "is_hyaline": true, "env_version": "trial"}
+        }),
+    )
+    .await;
+    assert_eq!(sd, StatusCode::OK, "sun_code E2-D 200：{sdb}");
+    let dr_new = sdb["draft_revision"].as_i64().unwrap_or(dr + 1);
+    let (sp, spb) = m1c::e2p(
+        &router,
+        &token,
+        &["sun_code"],
+        json!({"sun_code": dr_new}),
+        ver,
+        json!({"change_summary": "rg-sun-code-active"}),
+    )
+    .await;
+    assert_eq!(sp, StatusCode::OK, "sun_code E2-P 200：{spb}");
+    let (s, b) = m1c::get(&router, "/api/v1/admin/settings/state", &token).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(
+        b["sun_code"]["sun_code_width"], 560,
+        "E1 sun_code active：{b}"
+    );
+    assert_eq!(b["sun_code"]["line_color"], "#112233");
+    assert_eq!(b["sun_code"]["is_hyaline"], true);
+    assert_eq!(b["sun_code"]["env_version"], "trial");
+
+    // 发布 payment 含两把平台公钥，E1 返回 public_key_pem。
+    let k1 = m1c::pk_item("PK-RG-1", "rg-pk-1", None);
+    let k2 = m1c::pk_item("PK-RG-2", "rg-pk-2", None);
+    let pem1 = k1["public_key_pem"].as_str().unwrap().to_owned();
+    let pem2 = k2["public_key_pem"].as_str().unwrap().to_owned();
+    let origin = m1c::public_base().trim_end_matches('/').to_owned();
+    let mut vals = m1c::payment_values("1900001234", "wx0123456789abcdef", false, &origin);
+    vals["platform_keys"] = json!([k1.clone(), k2.clone()]);
+    let (_, dr, _) = m1c::state_group(&p, "payment").await;
+    let (sd, sdb) = m1c::e2d_pass(
+        &router,
+        &token,
+        "payment",
+        dr,
+        vals,
+        m1c::payment_secrets(),
+        json!([]),
+    )
+    .await;
+    assert_eq!(sd, StatusCode::OK, "payment E2-D 含公钥：{sdb}");
+    let dr_new = sdb["draft_revision"].as_i64().unwrap_or(dr + 1);
+    let ver = m1c::shop_version(&p).await;
+    let (sp, spb) = m1c::e2p(
+        &router,
+        &token,
+        &["payment"],
+        json!({"payment": dr_new}),
+        ver,
+        json!({}),
+    )
+    .await;
+    assert_eq!(sp, StatusCode::OK, "payment E2-P 含公钥：{spb}");
+
+    let (s, b) = m1c::get(&router, "/api/v1/admin/settings/state", &token).await;
+    assert_eq!(s, StatusCode::OK);
+    let pks = &b["payment"]["platform_keys"];
+    assert_eq!(
+        rg_pk_item(pks, "PK-RG-1").and_then(|k| k["public_key_pem"].as_str()),
+        Some(pem1.as_str()),
+        "E1 必须返回 K1 public_key_pem：{pks}"
+    );
+    assert_eq!(
+        rg_pk_item(pks, "PK-RG-2").and_then(|k| k["public_key_pem"].as_str()),
+        Some(pem2.as_str()),
+        "E1 必须返回 K2 public_key_pem：{pks}"
+    );
+
+    // 从 E1 重提 K1（key_id + public_key_pem）并省略 K2 退役/删除：证明公钥可重提与可省略退役。
+    let e1_k1 = rg_pk_item(pks, "PK-RG-1").unwrap();
+    let resubmit_k1 = json!({
+        "key_id": e1_k1["key_id"],
+        "public_key_pem": e1_k1["public_key_pem"],
+    });
+    let mut vals2 = m1c::payment_values("1900001234", "wx0123456789abcdef", false, &origin);
+    vals2["platform_keys"] = json!([resubmit_k1]);
+    let (_, dr, _) = m1c::state_group(&p, "payment").await;
+    let (sd, sdb) =
+        m1c::e2d_pass(&router, &token, "payment", dr, vals2, json!({}), json!([])).await;
+    assert_eq!(
+        sd,
+        StatusCode::OK,
+        "用 E1 public_key_pem 重提公钥 200：{sdb}"
+    );
+    let dr_new = sdb["draft_revision"].as_i64().unwrap_or(dr + 1);
+    let ver = m1c::shop_version(&p).await;
+    let (sp, spb) = m1c::e2p(
+        &router,
+        &token,
+        &["payment"],
+        json!({"payment": dr_new}),
+        ver,
+        json!({"emergency_retire_key_ids": ["PK-RG-2"]}),
+    )
+    .await;
+    assert_eq!(sp, StatusCode::OK, "省略 K2 退役发布 200：{spb}");
+
+    let (s, b) = m1c::get(&router, "/api/v1/admin/settings/state", &token).await;
+    assert_eq!(s, StatusCode::OK);
+    let pks2 = &b["payment"]["platform_keys"];
+    let k1_after = rg_pk_item(pks2, "PK-RG-1").expect("重提后 K1 仍在");
+    assert_eq!(k1_after["public_key_pem"].as_str(), Some(pem1.as_str()));
+    assert_eq!(k1_after["status"], "active");
+    if let Some(k2_after) = rg_pk_item(pks2, "PK-RG-2") {
+        assert_eq!(
+            k2_after["status"], "retired",
+            "省略并紧急退役后 K2 状态：{k2_after}"
+        );
+        assert!(k2_after["public_key_pem"].is_string());
+    }
+}
+
+/// 读缺口 1：GET /admin/settings/drafts/{group} 刷新恢复补丁/合并值/clears_pending/秘密状态且不泄露明文。
+#[tokio::test]
+#[ignore = "需要真实数据库"]
+async fn draft_read_endpoint_restores_patch_effective_values_clears_and_secret_state() {
+    let _guard = m1c::DB_TEST_LOCK.lock().await;
+    let p = m1c::admin_pool().await;
+    m1c::reset_m1_state(&p).await;
+    let (router, _state, _) = m1c::build_m1_router(
+        &m1c::app_database_url(),
+        m1c::test_cipher(),
+        WriteFenceMode::Off,
+        false,
+        Default::default(),
+        false,
+        None,
+    )
+    .await;
+    let tag = m1c::run_tag();
+    let staff = m1c::seed_staff(
+        &p,
+        &tag,
+        "rgd1",
+        &["settings.manage", m1c::M1_CODE],
+        m1c::PASSWORD,
+    )
+    .await;
+    let token = m1c::login_staff(&router, &staff.login_name, m1c::PASSWORD).await;
+
+    let (s, b0) = m1c::get(&router, "/api/v1/admin/settings/drafts/miniprogram", &token).await;
+    assert_eq!(s, StatusCode::OK, "无草稿时 GET 200：{b0}");
+    assert_eq!(b0["group"], "miniprogram");
+    assert_eq!(b0["draft_dirty"], false);
+    assert!(
+        b0["values"].is_object()
+            && b0["active_values"].is_object()
+            && b0["effective_values"].is_object()
+    );
+
+    let plain = "0123456789abcdef0123456789abcdef";
+    let (_, dr, _) = m1c::state_group(&p, "miniprogram").await;
+    let ver = m1c::shop_version(&p).await;
+    let (sd, sdb) = m1c::e2d(
+        &router,
+        &token,
+        "miniprogram",
+        json!({
+            "expected_draft_revision": dr,
+            "expected_version": ver,
+            "confirm": true,
+            "current_password": m1c::PASSWORD,
+            "values": {"miniprogram_app_id": "wx0123456789abcdef"},
+            "secrets": {"app_secret": plain},
+            "clears": []
+        }),
+    )
+    .await;
+    assert_eq!(sd, StatusCode::OK, "保存草稿 200：{sdb}");
+
+    let (s, b) = m1c::get(&router, "/api/v1/admin/settings/drafts/miniprogram", &token).await;
+    assert_eq!(s, StatusCode::OK, "读草稿 200：{b}");
+    assert_eq!(b["draft_dirty"], true, "有未发布草稿：{b}");
+    assert_eq!(b["values"]["miniprogram_app_id"], "wx0123456789abcdef");
+    assert_eq!(
+        b["effective_values"]["miniprogram_app_id"],
+        "wx0123456789abcdef"
+    );
+    assert_ne!(
+        b["active_values"]["miniprogram_app_id"], "wx0123456789abcdef",
+        "active_values 仍是 active 旧值、草稿未发布：{b}"
+    );
+    let sec = rg_secret_item(&b["secrets_state"], "app_secret");
+    assert_eq!(
+        sec["configured"], true,
+        "草稿秘密状态 configured=true：{sec}"
+    );
+    assert!(
+        sec["masked_tail"]
+            .as_str()
+            .is_some_and(|m| m.starts_with("****")),
+        "只返回掩码尾：{sec}"
+    );
+    let raw = b.to_string();
+    assert!(!raw.contains(plain), "草稿读取响应不得泄露明文秘密");
+    assert!(!raw.contains("cipher_text"), "草稿读取响应不得返回密文");
+
+    // 加 pending clear 后刷新：clears_pending 与补丁均保留。
+    let (_, dr, _) = m1c::state_group(&p, "miniprogram").await;
+    let ver = m1c::shop_version(&p).await;
+    let (sd, sdb) = m1c::e2d(
+        &router,
+        &token,
+        "miniprogram",
+        json!({
+            "expected_draft_revision": dr,
+            "expected_version": ver,
+            "confirm": true,
+            "current_password": m1c::PASSWORD,
+            "values": {},
+            "secrets": {},
+            "clears": ["app_secret_clear"]
+        }),
+    )
+    .await;
+    assert_eq!(sd, StatusCode::OK, "带 clear 保存草稿 200：{sdb}");
+    let (s, b2) = m1c::get(&router, "/api/v1/admin/settings/drafts/miniprogram", &token).await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(
+        b2["clears_pending"]
+            .as_array()
+            .is_some_and(|arr| arr.iter().any(|v| v == "app_secret_clear")),
+        "clears_pending 必须保留待清除标记：{b2}"
+    );
+    assert_eq!(b2["values"]["miniprogram_app_id"], "wx0123456789abcdef");
+
+    let (s_unknown, _) =
+        m1c::get(&router, "/api/v1/admin/settings/drafts/not_a_group", &token).await;
+    assert_eq!(
+        s_unknown,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "非法 group 必须 422"
+    );
+}
+
+/// 读缺口 4：按组历史修订列表供 E2-R 选择 target_revision_no，校验倒序/limit/分页边界与回滚可用性。
+#[tokio::test]
+#[ignore = "需要真实数据库"]
+async fn group_revisions_list_supports_e2r_target_selection() {
+    let _guard = m1c::DB_TEST_LOCK.lock().await;
+    let p = m1c::admin_pool().await;
+    m1c::reset_m1_state(&p).await;
+    let (router, _state, _) = m1c::build_m1_router(
+        &m1c::app_database_url(),
+        m1c::test_cipher(),
+        WriteFenceMode::Off,
+        false,
+        Default::default(),
+        false,
+        None,
+    )
+    .await;
+    let tag = m1c::run_tag();
+    let staff = m1c::seed_staff(
+        &p,
+        &tag,
+        "rgr1",
+        &["settings.manage", m1c::M1_CODE],
+        m1c::PASSWORD,
+    )
+    .await;
+    let token = m1c::login_staff(&router, &staff.login_name, m1c::PASSWORD).await;
+
+    for w in [450_i64, 520, 600] {
+        let (_, dr, _) = m1c::state_group(&p, "sun_code").await;
+        let ver = m1c::shop_version(&p).await;
+        let (sd, sdb) = m1c::e2d(
+            &router,
+            &token,
+            "sun_code",
+            json!({
+                "expected_draft_revision": dr,
+                "expected_version": ver,
+                "confirm": true,
+                "values": {"sun_code_width": w}
+            }),
+        )
+        .await;
+        assert_eq!(sd, StatusCode::OK, "width={w} E2-D：{sdb}");
+        let dr_new = sdb["draft_revision"].as_i64().unwrap_or(dr + 1);
+        let (sp, spb) = m1c::e2p(
+            &router,
+            &token,
+            &["sun_code"],
+            json!({"sun_code": dr_new}),
+            ver,
+            json!({"change_summary": format!("rg-rev-{w}")}),
+        )
+        .await;
+        assert_eq!(sp, StatusCode::OK, "width={w} E2-P：{spb}");
+    }
+
+    let (s, b) = m1c::get(
+        &router,
+        "/api/v1/admin/settings/drafts/sun_code/revisions",
+        &token,
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "历史修订列表 200：{b}");
+    assert_eq!(b["group"], "sun_code");
+    let (active_rev, _, _) = m1c::state_group(&p, "sun_code").await;
+    assert_eq!(b["active_revision"], active_rev);
+    let items = b["items"].as_array().expect("items 数组");
+    assert!(items.len() >= 3, "三次发布至少产生 3 条修订：{b}");
+    assert!(items[0]["revision_no"].as_i64() > items[1]["revision_no"].as_i64());
+    assert_eq!(
+        items[0]["active"], true,
+        "最新已发布 revision 标 active=true：{items:?}"
+    );
+    assert_eq!(items[0]["change_summary"], "rg-rev-600");
+    for item in items {
+        assert!(item["revision_no"].is_i64() && item["config_version"].is_i64());
+        assert!(item["created_at"].is_string());
+        assert!(
+            item.get("payload").is_none(),
+            "列表项不得下发原始 payload：{item}"
+        );
+    }
+
+    let (s_lim, b_lim) = m1c::get(
+        &router,
+        "/api/v1/admin/settings/drafts/sun_code/revisions?limit=2",
+        &token,
+    )
+    .await;
+    assert_eq!(s_lim, StatusCode::OK);
+    assert_eq!(b_lim["items"].as_array().map(|a| a.len()), Some(2));
+
+    for bad in ["limit=0", "limit=101"] {
+        let (sb, _) = m1c::get(
+            &router,
+            &format!("/api/v1/admin/settings/drafts/sun_code/revisions?{bad}"),
+            &token,
+        )
+        .await;
+        assert_eq!(sb, StatusCode::UNPROCESSABLE_ENTITY, "{bad} 必须 422");
+    }
+    let (s_bad_g, _) = m1c::get(
+        &router,
+        "/api/v1/admin/settings/drafts/not_a_group/revisions",
+        &token,
+    )
+    .await;
+    assert_eq!(s_bad_g, StatusCode::UNPROCESSABLE_ENTITY);
+
+    // 从列表取首个修订（width=450）作为 E2-R target_revision_no 执行回滚。
+    let target_no = items[0]["revision_no"].as_i64().unwrap();
+    let oldest_item = items.last().unwrap();
+    let rollback_target = oldest_item["revision_no"].as_i64().unwrap();
+    assert_ne!(target_no, rollback_target);
+    let expected_width: i64 = sqlx::query_scalar(
+        "SELECT (payload->>'sun_code_width')::bigint FROM settings_revisions WHERE \"group\" = 'sun_code' AND revision_no = $1",
+    )
+    .bind(rollback_target)
+    .fetch_one(&p)
+    .await
+    .unwrap();
+    let (_, cur_dr, _) = m1c::state_group(&p, "sun_code").await;
+    let (sr, br) = m1c::call(
+        &router,
+        Method::POST,
+        "/api/v1/admin/settings/drafts/sun_code/rollback",
+        Some(&token),
+        Some(&m1c::idem_key("rg-rollback")),
+        Some(json!({
+            "target_revision_no": rollback_target,
+            "reason": "按历史修订列表选择目标回滚",
+            "expected_draft_revision": cur_dr,
+            "confirm": true,
+            "current_password": m1c::PASSWORD
+        })),
+    )
+    .await;
+    assert_eq!(
+        sr,
+        StatusCode::OK,
+        "使用列表 revision_no 调 E2-R 必须 200：{br}"
+    );
+    assert_eq!(
+        br["values"]["sun_code_width"].as_i64(),
+        Some(expected_width),
+        "E2-R 回滚草稿内容应对应所选历史修订：{br}"
+    );
+}
