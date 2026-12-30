@@ -8,9 +8,10 @@
  * - `scripts/build-config.mjs` 生产 HTTPS 域名与真实 AppID fail-closed 校验、`MP_BASE_URL`/`MP_APPID` 覆盖、urlCheck 恒 true 与合法域名清单。
  */
 import assert from 'node:assert/strict'
-import { execFileSync, spawnSync } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
+import { tmpdir } from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -18,6 +19,7 @@ import ts from 'typescript'
 
 import {
   legalDomainEntries,
+  renderBuildConfigTs,
   resolveConfig,
   runBuild,
   validateAppId,
@@ -26,7 +28,8 @@ import {
 
 const baseRequire = createRequire(import.meta.url)
 const ROOT = fileURLToPath(new URL('../', import.meta.url))
-const PROD_BASE_URL = 'https://car.aition.art'
+/** 测试夹具域名（非真实 B2B 域名），用于验证注入后可通过校验。 */
+const FIXTURE_BASE_URL = 'https://mini.b14-fixture.cn'
 const PROD_APPID = 'wx04619aa796c2188f'
 
 function loadTsFactory() {
@@ -60,7 +63,7 @@ function loadTsFactory() {
  */
 function makeRuntime(options = {}) {
   const envVersion = options.envVersion ?? 'release'
-  const baseUrl = options.baseUrl ?? PROD_BASE_URL
+  const baseUrl = options.baseUrl ?? FIXTURE_BASE_URL
   const { loadTsModule } = loadTsFactory()
   const storage = new Map()
   const state = {
@@ -186,21 +189,20 @@ function meBody(identityKind) {
 
 // ---------- 生产构建产物与配置一致性 ----------
 
-test('生产配置：app.ts 默认注入真实 HTTPS baseUrl，project.config.json 真实 AppID 且 urlCheck 开启', () => {
+test('生产配置：默认不预置任何 baseUrl，project.config.json 真实 AppID 且 urlCheck 开启', () => {
   const rt = makeRuntime()
   const prodJson = JSON.parse(readFileSync(path.join(ROOT, 'config/production.json'), 'utf8'))
   const projectConfig = JSON.parse(readFileSync(path.join(ROOT, 'project.config.json'), 'utf8'))
 
-  assert.equal(prodJson.baseUrl, PROD_BASE_URL)
+  assert.equal(prodJson.baseUrl, '')
   assert.equal(prodJson.appid, PROD_APPID)
   assert.equal(prodJson.urlCheck, true)
-  assert.equal(rt.app.globalData.baseUrl, PROD_BASE_URL)
-  assert.match(rt.app.globalData.baseUrl, /^https:\/\//)
+  assert.equal(rt.app.globalData.baseUrl, '')
   assert.equal(projectConfig.appid, PROD_APPID)
   assert.equal(projectConfig.setting.urlCheck, true)
 
   const buildConfig = rt.loadTsModule(path.join(ROOT, 'utils/buildConfig.ts'))
-  assert.equal(buildConfig.BUILD_BASE_URL, PROD_BASE_URL)
+  assert.equal(buildConfig.BUILD_BASE_URL, '')
   assert.equal(buildConfig.BUILD_APPID, PROD_APPID)
 })
 
@@ -353,7 +355,7 @@ test('onWechatLogin：已绑定客户纯 code 静默登录，拉取 /auth/me 并
   const loginCalls = rt.state.requests.filter((r) => r.url.endsWith('/auth/mini/login'))
   assert.equal(loginCalls.length, 1)
   assert.deepEqual(loginCalls[0].data, { code: 'silent-code-customer' })
-  assert.equal(rt.state.requests[0].url, `${PROD_BASE_URL}/api/v1/auth/mini/login`)
+  assert.equal(rt.state.requests[0].url, `${FIXTURE_BASE_URL}/api/v1/auth/mini/login`)
 
   const meCall = rt.state.requests.find((r) => r.url.endsWith('/auth/me'))
   assert.ok(meCall)
@@ -549,7 +551,7 @@ test('onLogin：needBindPhone 下明文手机号生产被拒（WECHAT_PHONE_UNBO
 
 test('onLogin：needBindPhone 下非生产明文手机号绑定成功；非绑定态保留原手机号直登行为', async () => {
   const rt = makeRuntime({
-    baseUrl: 'https://staging.fujiabio.cn',
+    baseUrl: 'https://staging.b14-fixture.cn',
     envVersion: 'develop',
     onRequest: (entry, respond) => {
       if (entry.url.endsWith('/auth/mini/login')) {
@@ -586,25 +588,48 @@ test('onLogin：needBindPhone 下非生产明文手机号绑定成功；非绑�
 
 // ---------- build-config.mjs 校验与环境注入 ----------
 
-test('validateBaseUrl：生产只放行 HTTPS 根域名，拒绝 http/IP/localhost/example/路径/query/hash/非443端口', () => {
-  assert.equal(validateBaseUrl('https://car.aition.art', 'production'), 'https://car.aition.art')
-  assert.equal(validateBaseUrl('https://mall.fujiabio.cn/', 'production'), 'https://mall.fujiabio.cn')
+function makeBuildFixtureRoot() {
+  const root = mkdtempSync(path.join(tmpdir(), 'mp-build-config-'))
+  mkdirSync(path.join(root, 'config'), { recursive: true })
+  mkdirSync(path.join(root, 'utils'), { recursive: true })
+  mkdirSync(path.join(root, 'scripts'), { recursive: true })
+  writeFileSync(
+    path.join(root, 'config/production.json'),
+    `${JSON.stringify({ baseUrl: '', appid: PROD_APPID, urlCheck: true }, null, 2)}\n`,
+    'utf8',
+  )
+  writeFileSync(
+    path.join(root, 'project.config.json'),
+    `${JSON.stringify({ appid: PROD_APPID, setting: { urlCheck: true } }, null, 2)}\n`,
+    'utf8',
+  )
+  writeFileSync(
+    path.join(root, 'utils/buildConfig.ts'),
+    renderBuildConfigTs({ baseUrl: '', appid: PROD_APPID }),
+    'utf8',
+  )
+  return root
+}
+
+test('validateBaseUrl：生产只放行 HTTPS 根域名，拒绝空串、http/IP/localhost/example/路径/query/hash/非443端口', () => {
+  assert.equal(validateBaseUrl(FIXTURE_BASE_URL, 'production'), FIXTURE_BASE_URL)
+  assert.equal(validateBaseUrl('https://shop.b14-fixture.cn/', 'production'), 'https://shop.b14-fixture.cn')
   const invalid = [
     '',
     '   ',
-    'http://mall.fujiabio.cn',
+    'http://mini.b14-fixture.cn',
     'https://127.0.0.1',
     'https://[::1]',
     'https://localhost',
     'https://example.com',
     'https://api.example.org',
     'https://foo.example.test',
-    'https://mall.local',
-    'https://user:pass@mall.fujiabio.cn',
-    'https://mall.fujiabio.cn/api',
-    'https://mall.fujiabio.cn?x=1',
-    'https://mall.fujiabio.cn#frag',
-    'https://mall.fujiabio.cn:8443',
+    'https://mini.local',
+    'https://user:pass@mini.b14-fixture.cn',
+    'https://mini.b14-fixture.cn/api',
+    'https://mini.b14-fixture.cn?x=1',
+    'https://mini.b14-fixture.cn#frag',
+    'https://mini.b14-fixture.cn:8443',
     'not-a-url',
   ]
   for (const value of invalid) {
@@ -616,7 +641,7 @@ test('validateBaseUrl：development 允许空串与回环 http，仍拒绝非回
   assert.equal(validateBaseUrl('', 'development'), '')
   assert.equal(validateBaseUrl('http://127.0.0.1:8080', 'development'), 'http://127.0.0.1:8080')
   assert.equal(validateBaseUrl('http://localhost:8080', 'development'), 'http://localhost:8080')
-  assert.throws(() => validateBaseUrl('http://mall.fujiabio.cn', 'development'))
+  assert.throws(() => validateBaseUrl('http://mini.b14-fixture.cn', 'development'))
 })
 
 test('validateAppId：放行真实 AppID，拒绝 touristappid、占位 AppID 与格式错误', () => {
@@ -627,47 +652,152 @@ test('validateAppId：放行真实 AppID，拒绝 touristappid、占位 AppID �
   }
 })
 
-test('resolveConfig：默认读取 config/production.json，MP_BASE_URL / MP_APPID 环境变量覆盖优先且 urlCheck 恒 true', () => {
-  const defaults = resolveConfig({ mode: 'production', env: {} })
-  assert.deepEqual(defaults, { mode: 'production', baseUrl: PROD_BASE_URL, appid: PROD_APPID, urlCheck: true })
+test('resolveConfig：生产默认 baseUrl 为空，未注入 MP_BASE_URL 必须失败；注入后覆盖生效且 urlCheck 恒 true', () => {
+  assert.throws(() => resolveConfig({ mode: 'production', env: {} }), /baseUrl/)
 
   const overridden = resolveConfig({
     mode: 'production',
-    env: { MP_BASE_URL: 'https://mall.fujiabio.cn/', MP_APPID: 'wx1111222233334444' },
+    env: { MP_BASE_URL: `${FIXTURE_BASE_URL}/`, MP_APPID: 'wx1111222233334444' },
   })
-  assert.equal(overridden.baseUrl, 'https://mall.fujiabio.cn')
-  assert.equal(overridden.appid, 'wx1111222233334444')
-  assert.equal(overridden.urlCheck, true)
+  assert.deepEqual(overridden, {
+    mode: 'production',
+    baseUrl: FIXTURE_BASE_URL,
+    appid: 'wx1111222233334444',
+    urlCheck: true,
+  })
 
-  assert.throws(() => resolveConfig({ mode: 'production', env: { MP_BASE_URL: 'http://mall.fujiabio.cn' } }))
-  assert.throws(() => resolveConfig({ mode: 'production', env: { MP_APPID: 'touristappid' } }))
+  assert.throws(() => resolveConfig({ mode: 'production', env: { MP_BASE_URL: 'http://mini.b14-fixture.cn' } }))
+  assert.throws(() =>
+    resolveConfig({
+      mode: 'production',
+      env: { MP_BASE_URL: FIXTURE_BASE_URL, MP_APPID: 'touristappid' },
+    }),
+  )
   assert.throws(() => resolveConfig({ mode: 'staging', env: {} }))
 })
 
-test('构建产物一致性：runBuild check 模式与 CLI --check 通过，并输出 request/uploadFile/downloadFile 三类合法域名', () => {
-  const checked = runBuild({ mode: 'production', env: {}, check: true })
-  assert.equal(checked.config.baseUrl, PROD_BASE_URL)
-  assert.equal(checked.config.appid, PROD_APPID)
+test('构建注入 fail-closed：未注入 MP_BASE_URL 时 build/check 均失败且不改产物；注入合法 HTTPS 域名后通过', () => {
+  const tmp = makeBuildFixtureRoot()
+  try {
+    const buildConfigPath = path.join(tmp, 'utils/buildConfig.ts')
+    const initial = readFileSync(buildConfigPath, 'utf8')
 
-  const domains = legalDomainEntries(checked.config.baseUrl)
-  assert.deepEqual(domains, [
-    { kind: 'request', domain: PROD_BASE_URL },
-    { kind: 'uploadFile', domain: PROD_BASE_URL },
-    { kind: 'downloadFile', domain: PROD_BASE_URL },
-  ])
+    assert.throws(() => runBuild({ mode: 'production', env: {}, check: false, root: tmp }), /baseUrl/)
+    assert.throws(() => runBuild({ mode: 'production', env: {}, check: true, root: tmp }), /baseUrl/)
+    assert.equal(readFileSync(buildConfigPath, 'utf8'), initial, '失败时不得改写 buildConfig.ts')
 
-  const stdout = execFileSync(process.execPath, ['scripts/build-config.mjs', '--mode', 'production', '--check'], {
-    cwd: ROOT,
-    encoding: 'utf8',
-  })
-  for (const kind of ['request', 'uploadFile', 'downloadFile']) {
-    assert.ok(stdout.includes(`- ${kind}: ${PROD_BASE_URL}`), `CLI 输出缺少 ${kind} 域名：${stdout}`)
+    assert.throws(
+      () => runBuild({ mode: 'production', env: { MP_BASE_URL: 'http://mini.b14-fixture.cn' }, check: false, root: tmp }),
+      /https/,
+    )
+    assert.equal(readFileSync(buildConfigPath, 'utf8'), initial, '非法协议不得改写 buildConfig.ts')
+
+    const built = runBuild({
+      mode: 'production',
+      env: { MP_BASE_URL: FIXTURE_BASE_URL },
+      check: false,
+      root: tmp,
+    })
+    assert.deepEqual(built.config, {
+      mode: 'production',
+      baseUrl: FIXTURE_BASE_URL,
+      appid: PROD_APPID,
+      urlCheck: true,
+    })
+    const rendered = readFileSync(buildConfigPath, 'utf8')
+    assert.ok(rendered.includes(`export const BUILD_BASE_URL = "${FIXTURE_BASE_URL}"`), rendered)
+
+    const checked = runBuild({
+      mode: 'production',
+      env: { MP_BASE_URL: FIXTURE_BASE_URL },
+      check: true,
+      root: tmp,
+    })
+    assert.equal(checked.config.baseUrl, FIXTURE_BASE_URL)
+    assert.equal(checked.config.appid, PROD_APPID)
+
+    assert.throws(
+      () =>
+        runBuild({
+          mode: 'production',
+          env: { MP_BASE_URL: 'https://shop.b14-fixture.cn' },
+          check: true,
+          root: tmp,
+        }),
+      /不一致/,
+    )
+    assert.throws(() => runBuild({ mode: 'production', env: {}, check: true, root: tmp }), /baseUrl/)
+  } finally {
+    rmSync(tmp, { recursive: true, force: true })
   }
+})
 
-  const badRun = spawnSync(process.execPath, ['scripts/build-config.mjs', '--mode', 'production', '--check'], {
-    cwd: ROOT,
-    env: { ...process.env, MP_BASE_URL: 'http://127.0.0.1:8080' },
-    encoding: 'utf8',
-  })
-  assert.notEqual(badRun.status, 0)
+test('CLI：未注入 MP_BASE_URL 时 npm run build:production 与 build:config:check 均非 0 退出', () => {
+  const cleanEnv = { ...process.env }
+  delete cleanEnv.MP_BASE_URL
+  for (const script of ['build:production', 'build:config:check']) {
+    const result = spawnSync('npm', ['run', script], {
+      cwd: ROOT,
+      env: cleanEnv,
+      encoding: 'utf8',
+    })
+    assert.notEqual(
+      result.status,
+      0,
+      `${script} 未注入 MP_BASE_URL 必须非 0 退出：\n${result.stdout}\n${result.stderr}`,
+    )
+    assert.ok(
+      `${result.stdout}\n${result.stderr}`.includes('baseUrl'),
+      `${script} 失败信息应提示 baseUrl：\n${result.stdout}\n${result.stderr}`,
+    )
+  }
+})
+
+test('CLI：注入合法 HTTPS 域名后 build 与 --check 通过，并输出 request/uploadFile/downloadFile 三类合法域名', () => {
+  const tmp = makeBuildFixtureRoot()
+  try {
+    cpSync(path.join(ROOT, 'scripts/build-config.mjs'), path.join(tmp, 'scripts/build-config.mjs'))
+    const scriptPath = path.join(tmp, 'scripts/build-config.mjs')
+    const env = { ...process.env, MP_BASE_URL: FIXTURE_BASE_URL }
+
+    const checkBefore = spawnSync(process.execPath, [scriptPath, '--mode', 'production', '--check'], {
+      cwd: tmp,
+      env,
+      encoding: 'utf8',
+    })
+    assert.notEqual(checkBefore.status, 0, '注入前 buildConfig.ts 为空，--check 必须失败')
+
+    const build = spawnSync(process.execPath, [scriptPath, '--mode', 'production'], {
+      cwd: tmp,
+      env,
+      encoding: 'utf8',
+    })
+    assert.equal(build.status, 0, `build 应通过：\n${build.stdout}\n${build.stderr}`)
+
+    const check = spawnSync(process.execPath, [scriptPath, '--mode', 'production', '--check'], {
+      cwd: tmp,
+      env,
+      encoding: 'utf8',
+    })
+    assert.equal(check.status, 0, `check 应通过：\n${check.stdout}\n${check.stderr}`)
+
+    assert.deepEqual(legalDomainEntries(FIXTURE_BASE_URL), [
+      { kind: 'request', domain: FIXTURE_BASE_URL },
+      { kind: 'uploadFile', domain: FIXTURE_BASE_URL },
+      { kind: 'downloadFile', domain: FIXTURE_BASE_URL },
+    ])
+    for (const kind of ['request', 'uploadFile', 'downloadFile']) {
+      assert.ok(build.stdout.includes(`- ${kind}: ${FIXTURE_BASE_URL}`), `build 输出缺少 ${kind} 域名：${build.stdout}`)
+      assert.ok(check.stdout.includes(`- ${kind}: ${FIXTURE_BASE_URL}`), `check 输出缺少 ${kind} 域名：${check.stdout}`)
+    }
+
+    const badRun = spawnSync(process.execPath, [scriptPath, '--mode', 'production', '--check'], {
+      cwd: tmp,
+      env: { ...process.env, MP_BASE_URL: 'http://127.0.0.1:8080' },
+      encoding: 'utf8',
+    })
+    assert.notEqual(badRun.status, 0)
+  } finally {
+    rmSync(tmp, { recursive: true, force: true })
+  }
 })
