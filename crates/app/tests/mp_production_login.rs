@@ -590,6 +590,10 @@ async fn prod_phone_only_fail_closed_and_code2session_first_bind_relogin_session
         )
         .await;
     let customer_identity = identity_ids[0];
+    let start_max_audit_id: i64 = sqlx::query_scalar("SELECT COALESCE(max(id), 0) FROM audit_logs")
+        .fetch_one(&fx.admin)
+        .await
+        .expect("start max audit id");
     let synthetic_user_openid: String =
         sqlx::query_scalar("SELECT openid FROM users WHERE id = $1")
             .bind(user_id)
@@ -691,7 +695,32 @@ async fn prod_phone_only_fail_closed_and_code2session_first_bind_relogin_session
     .expect("unionid");
     assert_eq!(updated_union.as_deref(), Some("union-updated"));
 
-    // 5) 日志与审计不落 session_key / openid / app_secret。
+    // 5) 审计真实落库（含成功与未绑手机号失败），且严格符合 auth.mini_login 白名单 DTO，不泄露秘密。
+    let audit_rows: Vec<(String, serde_json::Value)> = sqlx::query_as(
+        "SELECT result, after_data FROM audit_logs WHERE id > $1 AND action = 'auth.mini_login' ORDER BY id",
+    )
+    .bind(start_max_audit_id)
+    .fetch_all(&fx.admin)
+    .await
+    .expect("fetch auth.mini_login audits");
+    assert!(
+        audit_rows.iter().any(|(r, _)| r == "ok") && audit_rows.iter().any(|(r, _)| r == "failed"),
+        "应同时写入成功与失败审计：{audit_rows:?}"
+    );
+    for (result, after) in &audit_rows {
+        let projected = b2b_modules::settings_audit::project_config_audit_payload(
+            "auth.mini_login",
+            result,
+            &chrono::Utc::now(),
+            None,
+            Some(after),
+        )
+        .expect("auth.mini_login 属于闭集动作");
+        assert_eq!(
+            projected["kind"], "auth.mini_login",
+            "审计 E8 投影不得落 legacy_unparsed：{projected}"
+        );
+    }
     let audit_blob = recent_audit_blob(&fx.admin).await;
     for secret in [
         sk1,
@@ -699,6 +728,7 @@ async fn prod_phone_only_fail_closed_and_code2session_first_bind_relogin_session
         sk3,
         "b14-test-miniprogram-app-secret",
         openid.as_str(),
+        phone.as_str(),
     ] {
         assert!(
             !audit_blob.contains(secret),

@@ -24,6 +24,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const PLACEHOLDER_APPIDS = new Set(['touristappid', 'wx0123456789abcdef', 'wx0000000000000000'])
 const PLACEHOLDER_HOSTS = new Set(['localhost', 'example.com', 'example.org', 'example.net'])
+const PLACEHOLDER_SUFFIXES = ['.example.com', '.example.org', '.example.net', '.test', '.local', '.invalid']
 
 export function validateAppId(appid, mode = 'production') {
   if (typeof appid !== 'string' || !/^wx[0-9a-f]{16}$/.test(appid)) {
@@ -69,7 +70,7 @@ export function validateBaseUrl(baseUrl, mode = 'production') {
     if (parsed.port !== '' && parsed.port !== '443') {
       throw new Error('生产构建 baseUrl 不允许非 443 端口')
     }
-    if (isIP(host) !== 0 || PLACEHOLDER_HOSTS.has(host) || !host.includes('.') || host.endsWith('.test') || host.endsWith('.local') || host.endsWith('.invalid')) {
+    if (isIP(host) !== 0 || PLACEHOLDER_HOSTS.has(host) || PLACEHOLDER_SUFFIXES.some((suffix) => host.endsWith(suffix)) || !host.includes('.')) {
       throw new Error(`生产构建 baseUrl 必须是真实可备案域名（拒绝 IP、localhost、example/test 占位域名）`)
     }
     if (!/^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/.test(host)) {
