@@ -414,7 +414,10 @@ test('启动迁移：旧版 b2b_token=dev-mock-token 被清理，baseUrl 为空�
   storage.set('b2b_token', 'dev-mock-token')
   storage.set('dev_mock_token', 'dev-mock-token')
 
-  loadAppConfig().onLaunch()
+  const app = loadAppConfig()
+  // 生产构建默认注入真实 HTTPS baseUrl；本条用例显式置空以验证「baseUrl 为空」迁移分支。
+  app.globalData.baseUrl = ''
+  app.onLaunch()
 
   assert.equal(storage.has('b2b_token'), false)
   assert.equal(storage.get('dev_mock_token'), 'dev-mock-token')

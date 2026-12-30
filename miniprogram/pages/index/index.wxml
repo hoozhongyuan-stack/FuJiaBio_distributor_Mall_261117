@@ -43,7 +43,7 @@
     </view>
   </view>
 
-  <!-- 未登录：E4 引导（商品保留、价格显示「登录查看」、加购降级为登录引导）+ 手机号直登（开发期） -->
+  <!-- 未登录：E4 引导（商品保留、价格显示「登录查看」、加购降级为登录引导）+ 微信登录（手机号直登仅开发期） -->
   <block wx:elif="{{!loggedIn}}">
     <view class="empty empty--inline login-guide">
       <image class="empty__icon" src="/assets/empty/empty-login@3x.png" mode="aspectFit" />
@@ -53,20 +53,39 @@
       <view class="empty__link" bindtap="goCategory">先逛逛分类</view>
     </view>
     <view class="card">
-      <view class="card-title">手机号登录</view>
-      <input
-        class="input"
-        type="number"
-        maxlength="20"
-        focus="{{loginFocus}}"
-        placeholder="请输入手机号"
-        value="{{phone}}"
-        bindinput="onPhoneInput"
-      />
-      <view class="muted login-tip">开发期用手机号直接建立客户会话，生产环境由微信授权登录。</view>
-      <view class="btn btn-primary login-btn {{loggingIn ? 'btn-disabled' : ''}}" bindtap="onLogin">
-        {{loggingIn ? '登录中…' : '立即登录'}}
+      <view class="card-title">微信登录</view>
+      <view class="muted login-tip">通过 wx.login 安全登录；首次使用将引导绑定已开通的手机号（客户 / 业务员 / 配送员三端通用）。</view>
+      <view class="btn btn-primary login-btn {{loggingIn ? 'btn-disabled' : ''}}" bindtap="onWechatLogin">
+        {{loggingIn ? '登录中…' : '微信一键登录'}}
       </view>
+    </view>
+    <view class="card" wx:if="{{needBindPhone || devMock}}">
+      <view class="card-title">{{needBindPhone ? '绑定手机号' : '开发期手机号登录'}}</view>
+      <view class="muted login-tip" wx:if="{{needBindPhone}}">{{phoneBindHint}}</view>
+      <button
+        wx:if="{{needBindPhone}}"
+        class="get-phone-btn {{loggingIn ? 'btn-disabled' : ''}}"
+        open-type="getPhoneNumber"
+        bindgetphonenumber="onGetPhoneNumber"
+        disabled="{{loggingIn}}"
+      >
+        微信手机号授权绑定
+      </button>
+      <block wx:if="{{!needBindPhone || canBindPlainPhone}}">
+        <view wx:if="{{needBindPhone}}" class="muted login-tip">或在开发/测试环境输入已开通手机号完成绑定：</view>
+        <input
+          class="input"
+          type="number"
+          maxlength="20"
+          focus="{{loginFocus}}"
+          placeholder="请输入已开通手机号"
+          value="{{phone}}"
+          bindinput="onPhoneInput"
+        />
+        <view class="btn btn-primary login-btn {{loggingIn ? 'btn-disabled' : ''}}" bindtap="onLogin">
+          {{loggingIn ? '登录中…' : (needBindPhone ? '使用输入手机号绑定（开发/测试）' : '手机号直登（开发/测试）')}}
+        </view>
+      </block>
     </view>
     <view class="error-box" wx:if="{{errorMessage}}">
       <view>{{errorMessage}}</view>

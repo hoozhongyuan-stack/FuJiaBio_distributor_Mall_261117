@@ -11,3 +11,4 @@ pub mod payment;
 pub mod pg;
 pub mod repositories;
 pub mod stub;
+pub mod wechat_auth;

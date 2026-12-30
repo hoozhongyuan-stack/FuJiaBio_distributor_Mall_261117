@@ -67,18 +67,53 @@ paths:
   /auth/mini/login:
     post:
       tags: [auth]
-      summary: 小程序登录（M1 开发期：手机号；含客户/业务员/配送员身份分流）
+      summary: 小程序登录（B-14 生产微信 code2Session + 身份绑定；非生产手机号直登）
       description: |
-        M1 验收需要可复现的客户会话，开发/测试环境用手机号建立账号 + 客户身份并签发令牌；
-        若该手机号已绑定且仅绑定 `courier` 身份（M3-14 配送员端），则激活该 `courier` 身份
-        签发会话（身份停用返回 403 `IDENTITY_DISABLED`）；
-        若该手机号绑定 `salesperson` 身份（业务员端；允许同时绑定 `customer`），且
-        `salesperson` 为 active，则激活该 `salesperson` 身份签发会话并返回对应权限组与
-        `data_scope`（salesperson 停用返回 403 `IDENTITY_DISABLED`；未配置权限组返回
-        422 `VALIDATION_FAILED`，不签发空权限会话）；含 `staff` 的混合绑定、含 `courier`
-        的非单一绑定仍返回 422 `VALIDATION_FAILED`（不自动补建/降级身份）。
-        **生产环境由接口层直接 403**，等 V4 接入微信 `code2Session` 后改为 `code` 换 openid，
-        响应形状不变（令牌 + 激活身份）。
+        **两条互不回退的入口**（`code` 在 POST JSON body 传递，不放 query/path）：
+
+        1. **未传 `code`（或空串）**：
+           - 生产环境：fail-closed 返回 403 `FORBIDDEN`（保持既有生产手机号直登拒绝码与状态不变）。
+           - 非生产环境：沿用开发期手机号直登 `phone`（6–20 位数字）。手机号仅绑 `courier`
+             时激活 `courier`（身份或配送员档案停用 403 `IDENTITY_DISABLED`）；绑定 `salesperson`
+             （允许同时绑 `customer`）时激活 `salesperson`（停用 403；未配权限组 422
+             `VALIDATION_FAILED`）；其余走客户身份；含 `staff` 混合、`courier` 非单一绑定返回
+             422 `VALIDATION_FAILED`。此分支不写 `wechat_user_bindings`。
+
+        2. **传 `code`（小程序 `wx.login` 一次性凭证）**：
+           - 后端先用 `code` 调微信 `jscode2session` 换取 `openid`/`session_key`；
+             `session_key` 视同 AppSecret 级秘密，立即丢弃，不落库、不进日志/审计/Debug、不返回前端。
+           - `code2Session` 失败（含微信 `errcode != 0`、HTTP 非 2xx、响应非法、超时、缺少小程序凭据）
+             统一返回 401 `AUTH_MINI_CODE_INVALID`（固定中文文案，不透传微信 `errmsg`/`errcode`），
+             **绝不回退按 `phone` 直登**，也不写绑定。同一 `code` 60s 内超过 10 次调用返回
+             429 `RATE_LIMITED`（按 code 哈希计数到 `rate_limit_counters`）。
+           - **`openid` 已存在于 `wechat_user_bindings`（本 `app_id` 下）**：
+             直接按绑定的 `identity_id` 登录（不按客户端 `phone` 重新分派角色，不改绑定归属）；
+             绑定身份或配送员档案停用返回 403 `IDENTITY_DISABLED`；业务员无权限组返回 422
+             `VALIDATION_FAILED`。若请求同时携带 `phone`（或 `phone_code`）且其对应账号 `user_id`
+             与绑定归属 `user_id` 不一致（含手机号无对应账号），返回 409
+             `WECHAT_BINDING_CONFLICT`，不签发会话、不覆盖绑定。成功仅刷新 `last_login_at` 与
+             `unionid`（`COALESCE`）并签发会话。
+           - **`openid` 未绑定（首次绑定）**：
+             - 生产环境仅接受 `phone_code`（微信 `getPhoneNumber` 按钮动态码，服务端经
+               `getuserphonenumber` 换取已验证手机号）作为绑定手机号；**绝不接受客户端明文
+               `phone` 直接绑号**（明文 `phone` 即使传入也不作为绑定依据，返回 422
+               `WECHAT_PHONE_UNBOUND`）。`phone_code` 换号失败返回 401 `AUTH_MINI_CODE_INVALID`。
+             - 非生产环境额外允许明文 `phone` 作为绑定手机号，便于开发工具联调。
+             - 未提供可用绑定手机号，或该手机号在库内**没有任何既有账号身份**
+               （`users`/`identities` 不存在）时，返回 422 `WECHAT_PHONE_UNBOUND`
+               （未绑定手机号）：不自动创建账号、不写 `wechat_user_bindings`、不签发会话。
+             - 已有手机号身份分派与非生产直登同一白名单口径：纯 `courier` → 绑定并激活 `courier`；
+               `salesperson`（允许兼 `customer`）→ 绑定并激活 `salesperson`；纯 `customer` →
+               绑定并激活 `customer`；含 `staff` 混合、`courier` 非单一混合等返回 422
+               `VALIDATION_FAILED`。身份/档案停用 403 `IDENTITY_DISABLED`，业务员无组 422。
+             - 首次绑定把 `(app_id, openid, user_id, identity_id, unionid)` 写入
+               `wechat_user_bindings`（不写 `users.openid`，不动合成占位值）。
+               并发首次绑定同一 `(app_id, openid)` 由事务级 advisory lock
+               `pg_advisory_xact_lock(hashtextextended(...))` 先串行化，加
+               `ON CONFLICT (app_id, openid) DO NOTHING` 兜底：后到者若请求归属与已提交绑定
+               不一致返回 409 `WECHAT_BINDING_CONFLICT`（不报 500、不产生重复绑定），一致则幂等登录。
+
+        响应形状两种路径完全一致（令牌 + 激活身份）；`token` 明文只在本次响应出现一次（库内只存摘要）。
       security: []
       requestBody:
         required: true
@@ -86,11 +121,19 @@ paths:
           application/json:
             schema:
               type: object
-              required: [phone]
               properties:
+                code:
+                  type: string
+                  maxLength: 128
+                  description: '`wx.login` 一次性凭证；传了即走微信 code2Session 分支，绝不回退手机号直登'
                 phone:
                   type: string
-                  pattern: '^[0-9]{6,}$'
+                  pattern: '^[0-9]{6,20}$'
+                  description: 非生产手机号直登；或未绑定 openid 在非生产的明文手机号辅助绑定（生产不作绑定依据）
+                phone_code:
+                  type: string
+                  maxLength: 128
+                  description: 微信 `getPhoneNumber` 动态码（生产首次绑定手机号的唯一凭证）
       responses:
         '200':
           description: 登录成功；令牌明文只出现这一次（库内只存摘要）
@@ -127,14 +170,36 @@ paths:
                       customer_scope: { type: string, enum: [own, all] }
                       months_limit: { type: [integer, 'null'] }
                   can_view_cost: { type: boolean }
+        '401':
+          description: '`AUTH_MINI_CODE_INVALID`：微信 `code2Session` 或 `getPhoneNumber` 换号失败、code 非法（不回微信 `errmsg`）'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '403':
-          description: 生产环境未开放手机号直登（`FORBIDDEN`），或绑定的业务员/配送员身份已停用（`IDENTITY_DISABLED`）
+          description: 生产未开放手机号直登（`FORBIDDEN`，与既有行为一致 fail-closed），或绑定/目标身份、配送员档案已停用（`IDENTITY_DISABLED`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: '`WECHAT_BINDING_CONFLICT`：openid 已绑定其他账号，但请求手机号/换号结果指向不同归属或撞并发不同归属绑定（不返回 `current_status`）'
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '422':
-          $ref: '#/components/responses/ValidationFailed'
+          description: '`WECHAT_PHONE_UNBOUND`（未绑定手机号/手机号无既有账号身份）、`VALIDATION_FAILED`（手机号格式、角色混合守卫、业务员无权限组）'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: '`RATE_LIMITED`：同一 `code` 触发限频，带 `Retry-After` 响应头与顶层 `retry_after_seconds`'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
 
   /auth/staff/login:
     post:
@@ -13085,6 +13150,8 @@ components:
             - PAYMENT_IDENTITY_BINDING_CONFLICT
             - SUN_CODE_UNAVAILABLE
             - SETTINGS_WRITE_FENCE_ACTIVE
+            - WECHAT_PHONE_UNBOUND
+            - WECHAT_BINDING_CONFLICT
         message:
           type: string
           description: 面向用户的中文提示；不得包含凭据或内部堆栈
