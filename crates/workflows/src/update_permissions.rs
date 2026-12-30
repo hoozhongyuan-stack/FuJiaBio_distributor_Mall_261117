@@ -597,7 +597,7 @@ impl UpdatePermissionsWorkflow {
             self.identity.bump_auth_version(tx, *member).await?;
         }
 
-        // N3：R3.6.2 收敛 4 值闭集，委派成功留痕使用规格既有 grant_temporary / revoke_temporary。
+        // 委派成功留痕：action 固定 permission.change，change 取闭集 grant_temporary/revoke_temporary，受控 reason_code 区分委派来源。
         let dto = ConfigAuditDTO::PermissionChange {
             change: if is_grant {
                 PermissionChangeKind::GrantTemporary
@@ -611,7 +611,14 @@ impl UpdatePermissionsWorkflow {
             change_ticket: None,
             target_identity_ids: Some(members.iter().map(|member| member.get()).collect()),
             customer_owner_group_id: None,
-            reason_code: None,
+            reason_code: Some(
+                if is_grant {
+                    "delegation_grant"
+                } else {
+                    "delegation_revoke"
+                }
+                .to_owned(),
+            ),
             expires_at: None,
             revoked_by: None,
         };
@@ -682,23 +689,50 @@ impl UpdatePermissionsWorkflow {
             self.identity.bump_auth_version(tx, *member).await?;
         }
 
-        // N3（方案 A）：普通权限编辑不属于 R3.6.2 permission.change 4 值闭集，不塞入 permission.change，
-        // 改用基线业务动作 `permission_group.updated`（非 16 闭集 action，E8 走脱敏投影而非 legacy_unparsed）。
-        let mut audit = AuditEntry::ok(
-            "permission_group.updated",
-            "permission_group",
-            Some(group_id),
-        );
+        let is_grant = permissions
+            .iter()
+            .any(|code| !before.permissions.iter().any(|b| b == code));
+        let changed_codes: Vec<&String> = permissions
+            .iter()
+            .filter(|code| !before.permissions.contains(code))
+            .chain(
+                before
+                    .permissions
+                    .iter()
+                    .filter(|code| !permissions.contains(code)),
+            )
+            .collect();
+        let permission_code = changed_codes
+            .first()
+            .map(|code| (*code).clone())
+            .or_else(|| permissions.first().cloned())
+            .unwrap_or_else(|| SETTINGS_MANAGE_PERMISSION.to_owned());
+        let dto = ConfigAuditDTO::PermissionChange {
+            change: if is_grant {
+                PermissionChangeKind::GrantTemporary
+            } else {
+                PermissionChangeKind::RevokeTemporary
+            },
+            group_id,
+            permission_code,
+            before_permissions: before.permissions.clone(),
+            after_permissions: permissions.clone(),
+            change_ticket: None,
+            target_identity_ids: Some(members.iter().map(|member| member.get()).collect()),
+            customer_owner_group_id: None,
+            reason_code: Some("group_permission_update".to_owned()),
+            expires_at: None,
+            revoked_by: None,
+        };
+        let payload = dto
+            .to_audit_json("ok")
+            .map_err(|err| AppError::Internal(format!("permission audit dto invalid: {err}")))?;
+
+        let mut audit = AuditEntry::ok("permission.change", "permission_group", Some(group_id));
         audit.actor_user_id = actor.user_id;
         audit.actor_identity = actor.identity.clone();
-        audit.before_data = Some(json!({
-            "group_id": group_id,
-            "permissions": before.permissions,
-        }));
-        audit.after_data = Some(json!({
-            "group_id": group_id,
-            "permissions": permissions,
-        }));
+        audit.before_data = None;
+        audit.after_data = Some(payload);
         audit.request_id = request_id.map(str::to_owned);
         self.platform.append_audit(tx, &audit).await?;
 

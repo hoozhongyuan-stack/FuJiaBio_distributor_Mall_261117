@@ -3814,8 +3814,8 @@ async fn b1_delegation_guards_and_b63_dto_closed_e8_no_legacy_unparsed() {
         vec!["order.view".to_owned()]
     );
 
-    // --- N3 审计类别：委派成功使用规格 4 值内 grant_temporary/revoke_temporary；拒绝 *_delegation_denied；
-    //     普通权限编辑改用非闭集基线动作 permission_group.updated ---
+    // --- 审计类别：普通权限编辑与委派成功统一 permission.change（闭集 grant_temporary/revoke_temporary + 受控 reason_code）；
+    //     委派拒绝使用 *_delegation_denied ---
     let t_del = m1c::seed_staff(&p, &tag, "b1tdel", &[], m1c::PASSWORD).await;
     let (s, b) = put_perms(
         &router,
@@ -3841,7 +3841,7 @@ async fn b1_delegation_guards_and_b63_dto_closed_e8_no_legacy_unparsed() {
         vec![m1c::M1_CODE.to_owned()]
     );
 
-    // 普通权限编辑（引导授予 audit.view → 撤销）：写 permission_group.updated（非 16 闭集 action）。
+    // 普通权限编辑（引导授予 audit.view → 撤销）：写 permission.change + reason_code=group_permission_update。
     let (s, b) = put_perms(&router, &boot_token, t_del.group_id, json!(["audit.view"])).await;
     assert_eq!(s, StatusCode::OK, "基线授予 audit.view 应 200：{b}");
     let (s, b) = put_perms(&router, &boot_token, t_del.group_id, json!([])).await;
@@ -3859,7 +3859,7 @@ async fn b1_delegation_guards_and_b63_dto_closed_e8_no_legacy_unparsed() {
     .await;
     assert_eq!(s, StatusCode::FORBIDDEN);
 
-    // 无 permission.change.denied 行；普通编辑不再混入 permission.change。
+    // 无 permission.change.denied 行；普通权限编辑与委派统一写 permission.change。
     let legacy_denied_count: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM audit_logs WHERE id > $1 AND action = 'permission.change.denied'",
     )
@@ -3871,22 +3871,22 @@ async fn b1_delegation_guards_and_b63_dto_closed_e8_no_legacy_unparsed() {
         legacy_denied_count, 0,
         "不得再产生 permission.change.denied 审计"
     );
-    let mixed_normal_in_pc: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM audit_logs WHERE id > $1 AND action = 'permission.change' AND (result = 'ok' AND after_data->>'permission_code' <> $2)",
+    let stray_pg_updated: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM audit_logs WHERE id > $1 AND action = 'permission_group.updated'",
     )
     .bind(start_max_id)
-    .bind(m1c::M1_CODE)
     .fetch_one(&p)
     .await
     .unwrap();
     assert_eq!(
-        mixed_normal_in_pc, 0,
-        "普通权限编辑不得写 permission.change（除凭据码委派）"
+        stray_pg_updated, 0,
+        "不得新造 permission_group.updated 审计动作"
     );
 
-    // 1) 普通权限编辑 permission_group.updated：E8 走脱敏投影，不落 legacy_unparsed、不含规格外枚举。
-    let pg_rows: Vec<(i64, Option<Value>, Option<Value>)> = sqlx::query_as(
-        "SELECT id, before_data, after_data FROM audit_logs WHERE id > $1 AND action = 'permission_group.updated' AND object_id = $2 ORDER BY id",
+    // 1) E8 普通权限编辑路径：action=permission.change，change 为闭集 grant_temporary/revoke_temporary，
+    //    reason_code=group_permission_update，E8 白名单投影非 legacy_unparsed、无规格外枚举。
+    let normal_rows: Vec<(i64, Option<Value>, Option<Value>)> = sqlx::query_as(
+        "SELECT id, before_data, after_data FROM audit_logs WHERE id > $1 AND action = 'permission.change' AND result = 'ok' AND object_id = $2 AND after_data->>'reason_code' = 'group_permission_update' ORDER BY id",
     )
     .bind(start_max_id)
     .bind(t_del.group_id)
@@ -3894,39 +3894,64 @@ async fn b1_delegation_guards_and_b63_dto_closed_e8_no_legacy_unparsed() {
     .await
     .unwrap();
     assert_eq!(
-        pg_rows.len(),
+        normal_rows.len(),
         2,
-        "audit.view 授予与撤销应各写 1 条 permission_group.updated：{}",
-        pg_rows.len()
+        "普通编辑授予与撤销 audit.view 应各写 1 条 permission.change：{}",
+        normal_rows.len()
     );
-    for (id, before, after) in &pg_rows {
-        let after = after.as_ref().expect("permission_group.updated after_data");
-        assert!(
-            after.get("kind").is_none(),
-            "非闭集 action 不带内部 kind 标签"
+    for (idx, (id, before, after)) in normal_rows.iter().enumerate() {
+        assert!(before.is_none(), "permission.change before_data 应为 NULL");
+        let after = after.as_ref().expect("permission.change after_data");
+        assert_eq!(after["kind"], "permission.change", "{after}");
+        assert_eq!(after["schema_version"], 1, "{after}");
+        let expected_change = if idx == 0 {
+            "grant_temporary"
+        } else {
+            "revoke_temporary"
+        };
+        assert_eq!(
+            after["change"], expected_change,
+            "普通编辑 change 必须为闭集 grant_temporary/revoke_temporary：{after}"
         );
-        assert!(after.get("change").is_none());
-        assert!(after["permissions"].is_array(), "{after}");
-        assert!(
-            before.as_ref().is_some_and(|b| b.get("kind").is_none()),
-            "before_data 应为普通脱敏对象"
-        );
+        assert_eq!(after["reason_code"], "group_permission_update", "{after}");
+        assert_eq!(after["permission_code"], "audit.view", "{after}");
+        for spec_extra in [
+            "grant_bootstrap",
+            "revoke_bootstrap",
+            "grant_delegation",
+            "revoke_delegation",
+        ] {
+            assert_ne!(after["change"], spec_extra, "不得出现规格外 change 枚举");
+        }
+
         let (s, e8) = m1c::get(
             &router,
             &format!("/api/v1/admin/audit-logs/{id}"),
             &boot_token,
         )
         .await;
-        assert_eq!(s, StatusCode::OK, "E8 详情 200：{e8}");
-        assert_ne!(e8["after_data"]["kind"], "legacy_unparsed", "{e8}");
-        assert_ne!(e8["before_data"]["kind"], "legacy_unparsed", "{e8}");
-        assert!(e8["after_data"]["permissions"].is_array(), "{e8}");
-        assert!(e8["after_data"].get("change").is_none(), "{e8}");
+        assert_eq!(s, StatusCode::OK, "普通编辑 E8 详情 200：{e8}");
+        assert_eq!(
+            e8["after_data"]["kind"], "permission.change",
+            "普通编辑 E8 必须按 permission.change 白名单投影而非 legacy_unparsed：{e8}"
+        );
+        assert_eq!(e8["after_data"]["schema_version"], 1, "{e8}");
+        assert_eq!(e8["after_data"]["change"], expected_change, "{e8}");
+        assert_eq!(
+            e8["after_data"]["reason_code"], "group_permission_update",
+            "E8 白名单投影应保留受控 reason_code：{e8}"
+        );
+        assert_eq!(e8["after_data"]["permission_code"], "audit.view", "{e8}");
+        assert_eq!(
+            e8["after_data"]["group_id"],
+            json!(t_del.group_id),
+            "E8 group_id 应一致：{e8}"
+        );
     }
 
     // 2) permission.change 与 access.denied：版本化 DTO 写侧 + E8 读回不落 legacy_unparsed。
-    let rows: Vec<(i64, String, Option<Value>, Option<Value>)> = sqlx::query_as(
-        "SELECT id, action, before_data, after_data FROM audit_logs WHERE id > $1 AND action IN ('permission.change', 'access.denied') ORDER BY id",
+    let rows: Vec<(i64, String, String, Option<Value>, Option<Value>)> = sqlx::query_as(
+        "SELECT id, action, result, before_data, after_data FROM audit_logs WHERE id > $1 AND action IN ('permission.change', 'access.denied') ORDER BY id",
     )
     .bind(start_max_id)
     .fetch_all(&p)
@@ -3942,10 +3967,11 @@ async fn b1_delegation_guards_and_b63_dto_closed_e8_no_legacy_unparsed() {
     .into_iter()
     .collect();
     let mut change_kinds = std::collections::BTreeSet::new();
+    let mut ok_reason_codes = std::collections::BTreeSet::new();
     let mut endpoint_templates = std::collections::BTreeSet::new();
     let mut pc_count = 0usize;
     let mut saw_access_denied = 0usize;
-    for (id, action, before, after) in &rows {
+    for (id, action, result, before, after) in &rows {
         assert!(
             before.is_none(),
             "版本化审计 before_data 应为 NULL：id={id}"
@@ -3964,6 +3990,36 @@ async fn b1_delegation_guards_and_b63_dto_closed_e8_no_legacy_unparsed() {
                 allowed_changes.contains(change),
                 "change={change:?} 必须在 R3.6.2 四值闭集内（无 grant_delegation/grant_bootstrap 等私扩枚举）：id={id}"
             );
+            if result == "ok" {
+                let rc = after["reason_code"].as_str().unwrap_or("");
+                assert!(
+                    [
+                        "group_permission_update",
+                        "delegation_grant",
+                        "delegation_revoke"
+                    ]
+                    .contains(&rc),
+                    "permission.change ok 行必须带受控 reason_code，实得 {rc:?}：id={id} {after}"
+                );
+                match rc {
+                    "delegation_grant" => {
+                        assert_eq!(change, "grant_temporary", "id={id} {after}");
+                        assert_eq!(after["permission_code"], m1c::M1_CODE, "id={id} {after}");
+                    }
+                    "delegation_revoke" => {
+                        assert_eq!(change, "revoke_temporary", "id={id} {after}");
+                        assert_eq!(after["permission_code"], m1c::M1_CODE, "id={id} {after}");
+                    }
+                    "group_permission_update" => {
+                        assert!(
+                            change == "grant_temporary" || change == "revoke_temporary",
+                            "id={id} {after}"
+                        );
+                    }
+                    _ => unreachable!(),
+                }
+                ok_reason_codes.insert(rc.to_owned());
+            }
             change_kinds.insert(change.to_owned());
             assert_eq!(after["kind"], "permission.change");
         } else {
@@ -4006,6 +4062,10 @@ async fn b1_delegation_guards_and_b63_dto_closed_e8_no_legacy_unparsed() {
         );
         if action == "permission.change" {
             assert_eq!(e8["after_data"]["change"], after["change"], "{e8}");
+            assert_eq!(
+                e8["after_data"]["reason_code"], after["reason_code"],
+                "{e8}"
+            );
         } else {
             assert_eq!(
                 e8["after_data"]["endpoint_template"], after["endpoint_template"],
@@ -4015,7 +4075,17 @@ async fn b1_delegation_guards_and_b63_dto_closed_e8_no_legacy_unparsed() {
             assert!(e8["after_data"].get("entry").is_none(), "{e8}");
         }
     }
-    assert!(pc_count >= 5, "permission.change 行数不足：{pc_count}");
+    assert!(pc_count >= 7, "permission.change 行数不足：{pc_count}");
+    for expected_rc in [
+        "group_permission_update",
+        "delegation_grant",
+        "delegation_revoke",
+    ] {
+        assert!(
+            ok_reason_codes.contains(expected_rc),
+            "缺少受控 reason_code={expected_rc}，实得 {ok_reason_codes:?}"
+        );
+    }
     for expected in allowed_changes {
         assert!(
             change_kinds.contains(expected),

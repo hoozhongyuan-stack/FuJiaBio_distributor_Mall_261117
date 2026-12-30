@@ -357,7 +357,7 @@ async fn m0_end_to_end() {
     assert_eq!(body["affected_identities"], 1);
 
     let audit_count: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM audit_logs WHERE action = 'permission_group.updated' AND object_id = $1",
+        "SELECT count(*) FROM audit_logs WHERE action = 'permission.change' AND object_id = $1",
     )
     .bind(target_group)
     .fetch_one(&pool)
