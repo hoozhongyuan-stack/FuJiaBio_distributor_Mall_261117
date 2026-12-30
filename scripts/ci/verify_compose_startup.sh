@@ -40,6 +40,10 @@ cleanup() {
   local code=$?
   if [ -n "$PROJECT" ] && docker info >/dev/null 2>&1; then
     if [ "$code" -ne 0 ]; then
+      echo "---- 隔离冒烟失败：容器状态 ----" >&2
+      "${DC[@]}" -p "$PROJECT" --env-file "$TMP_DIR/.env" -f "$COMPOSE_FILE" ps -a >&2 || true
+      echo "---- 隔离冒烟失败：postgres 日志尾部 ----" >&2
+      "${DC[@]}" -p "$PROJECT" --env-file "$TMP_DIR/.env" -f "$COMPOSE_FILE" logs --tail=80 postgres >&2 || true
       echo "---- 隔离冒烟失败：app 日志尾部 ----" >&2
       "${DC[@]}" -p "$PROJECT" --env-file "$TMP_DIR/.env" -f "$COMPOSE_FILE" logs --tail=60 app >&2 || true
       echo "---- 隔离冒烟失败：migrate 日志尾部 ----" >&2
@@ -75,6 +79,11 @@ assert_contains "$base_rendered" 'PUBLIC_BASE_URL: https://[^[:space:]]+' "PUBLI
 assert_contains "$base_rendered" 'IDEMPOTENCY_HMAC_KEY: [^[:space:]]+' "IDEMPOTENCY_HMAC_KEY 必须透传且非空"
 assert_contains "$base_rendered" 'FILE_STORAGE_DIR: /var/lib/b2b/attachments' "附件/导出/素材目录挂载持久卷"
 assert_contains "$base_rendered" 'target: /var/lib/b2b/attachments' "命名卷挂载到附件目录"
+assert_contains "$base_rendered" 'target: /var/lib/postgresql$' "PG 18 数据卷必须挂在 /var/lib/postgresql（防 PG18 拒绝旧挂载点）"
+if printf '%s\n' "$base_rendered" | grep -Eq 'target: /var/lib/postgresql/data$'; then
+  echo "FAIL pgdata 不得挂在旧路径 /var/lib/postgresql/data（postgres:18 会拒绝启动）" >&2
+  exit 1
+fi
 
 # 占位 HMAC 键长度守卫（生产要求 ≥32 字节，避免样例误导出短键）
 hmac_line="$(grep -E '^IDEMPOTENCY_HMAC_KEY=' "$ENV_EXAMPLE" | head -1)"
@@ -153,7 +162,7 @@ fi
 PROJECT="b2b-smoke-$(date +%s)-$$"
 cat > "$TMP_DIR/.env" <<EOF
 POSTGRES_DB=b2b_smoke
-POSTGRES_USER=postgres
+POSTGRES_USER=b2b
 POSTGRES_PASSWORD=$(openssl rand -hex 24)
 B2B_LOGIN_PASSWORD=$(openssl rand -hex 24)
 B2B_MIGRATOR_PASSWORD=$(openssl rand -hex 24)
