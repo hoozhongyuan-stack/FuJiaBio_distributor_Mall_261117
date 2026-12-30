@@ -14,12 +14,14 @@
 
 use std::sync::Arc;
 
-use b2b_core::ports::UnitOfWork;
+use b2b_core::ports::{UnitOfWork, WechatAuthGateway};
 use b2b_core::{AppError, Clock, FieldError, IdentityId, UserId, auth};
 use b2b_modules::{
-    DeliveryFacade, IdentityFacade, IdentityKind, PermissionGroupView, SessionChannel,
+    AuditEntry, AuditResult, DeliveryFacade, IdentityFacade, IdentityKind, PermissionGroupView,
+    PhoneIdentityRecord, PlatformFacade, SessionChannel,
 };
 use chrono::Duration;
+use serde_json::json;
 
 /// 小程序会话时长（与后台登录保持一致的 12 小时）。
 const MINI_SESSION_HOURS: i64 = 12;
@@ -191,6 +193,450 @@ impl MiniLoginWorkflow {
     }
 }
 
+/// B-14 微信 `code` 登录输入（不含任何可打印明文的 `Debug`）。
+pub struct MiniWechatLoginRequest {
+    pub app_id: String,
+    /// 小程序 `app_secret`；手写 `Debug` 遮蔽，禁止日志输出。
+    pub app_secret: Option<String>,
+    /// `wx.login` 凭证（一次性）。
+    pub code: String,
+    /// 客户端明文手机号：仅非生产用于首次绑号辅助或已绑定核对；生产不作绑号依据。
+    pub phone: Option<String>,
+    /// 微信 `getPhoneNumber` 动态码（生产首次绑定唯一凭据）。
+    pub phone_code: Option<String>,
+    pub is_production: bool,
+    pub request_id: Option<String>,
+}
+
+impl std::fmt::Debug for MiniWechatLoginRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MiniWechatLoginRequest")
+            .field("app_id", &self.app_id)
+            .field("app_secret", &"<redacted>")
+            .field("code", &"<redacted>")
+            .field("phone_present", &self.phone.is_some())
+            .field("phone_code_present", &self.phone_code.is_some())
+            .field("is_production", &self.is_production)
+            .field("request_id", &self.request_id)
+            .finish()
+    }
+}
+
+struct WechatTxContext<'a> {
+    request: &'a MiniWechatLoginRequest,
+    openid: &'a str,
+    unionid: Option<&'a str>,
+    verified_phone: Option<String>,
+    plain_phone: Option<String>,
+}
+
+struct BindingPlan {
+    user_id: UserId,
+    identity_id: IdentityId,
+    identity_kind: IdentityKind,
+    binding_created: bool,
+}
+
+fn is_valid_code_text(value: &str, max_len: usize) -> bool {
+    !value.is_empty()
+        && value.len() <= max_len
+        && !value.chars().any(char::is_whitespace)
+        && !value.chars().any(char::is_control)
+}
+
+fn is_valid_plain_phone(phone: &str) -> bool {
+    (6..=20).contains(&phone.len()) && phone.bytes().all(|b| b.is_ascii_digit())
+}
+
+fn phone_field_error(message: &str) -> AppError {
+    AppError::Validation(vec![FieldError::new("phone", message)])
+}
+
+/// 首次绑定可选手机号来源：生产只认服务端 `getPhoneNumber` 换号结果，绝不认明文 `phone`。
+fn select_first_bind_phone(
+    is_production: bool,
+    verified_phone: Option<&str>,
+    plain_phone: Option<&str>,
+) -> Option<String> {
+    if is_production {
+        verified_phone.map(str::to_owned)
+    } else {
+        verified_phone
+            .map(str::to_owned)
+            .or_else(|| plain_phone.map(str::to_owned))
+    }
+}
+
+/// 已存在手机号身份的白名单角色选择（纯函数，不建账号、不补身份、不写库）。
+fn select_existing_role_plan(
+    existing: &[PhoneIdentityRecord],
+) -> Result<(UserId, IdentityId, IdentityKind), AppError> {
+    let Some(first) = existing.first() else {
+        return Err(AppError::WechatPhoneUnbound);
+    };
+    if existing.iter().any(|row| row.user_id != first.user_id) {
+        return Err(AppError::WechatBindingConflict);
+    }
+    if existing.iter().all(|row| row.kind == "courier") {
+        if first.status != "active" {
+            return Err(AppError::IdentityDisabled);
+        }
+        return Ok((first.user_id, first.identity_id, IdentityKind::Courier));
+    }
+    if existing.iter().any(|row| row.kind == "salesperson")
+        && existing
+            .iter()
+            .all(|row| row.kind == "salesperson" || row.kind == "customer")
+    {
+        let row = existing
+            .iter()
+            .find(|row| row.kind == "salesperson")
+            .ok_or(AppError::WechatBindingConflict)?;
+        if row.status != "active" {
+            return Err(AppError::IdentityDisabled);
+        }
+        return Ok((row.user_id, row.identity_id, IdentityKind::Salesperson));
+    }
+    if existing.iter().all(|row| row.kind == "customer") {
+        if first.status != "active" {
+            return Err(AppError::IdentityDisabled);
+        }
+        return Ok((first.user_id, first.identity_id, IdentityKind::Customer));
+    }
+    Err(phone_field_error(
+        "该手机号已关联其他身份，不能创建或登录客户身份",
+    ))
+}
+
+impl MiniLoginWorkflow {
+    /// B-14 生产微信登录：`code` 换 `openid` 后按 `wechat_user_bindings` 与已有身份绑定登录。
+    ///
+    /// 与 [`Self::execute`] 不共用入口：`code` 分支一旦 `code2Session` 失败即返回 401，
+    /// 绝不回退手机号直登。`session_key` 在本函数外层块结束时立即 `Zeroizing` 清零，
+    /// 不进入事务、不进审计/日志、不写 `users.openid`。`platform` 只用于独立短事务写审计。
+    pub async fn execute_wechat(
+        &self,
+        gateway: &dyn WechatAuthGateway,
+        platform: Option<&PlatformFacade>,
+        request: MiniWechatLoginRequest,
+    ) -> Result<MiniLoginResult, AppError> {
+        let result = self.run_wechat(gateway, &request).await;
+        match &result {
+            Ok((value, binding_created)) => {
+                self.audit_wechat_best_effort(
+                    platform,
+                    &request,
+                    Some(value),
+                    None,
+                    *binding_created,
+                )
+                .await;
+            }
+            Err(err) => {
+                self.audit_wechat_best_effort(platform, &request, None, Some(err), false)
+                    .await;
+            }
+        }
+        result.map(|(value, _)| value)
+    }
+
+    async fn run_wechat(
+        &self,
+        gateway: &dyn WechatAuthGateway,
+        request: &MiniWechatLoginRequest,
+    ) -> Result<(MiniLoginResult, bool), AppError> {
+        let code = request.code.trim();
+        if !is_valid_code_text(code, 128) {
+            return Err(AppError::MiniCodeInvalid);
+        }
+        let app_secret = request.app_secret.as_deref().unwrap_or("");
+
+        // 所有外部微信 HTTP 调用都在数据库事务外完成；session_key 出块即销毁。
+        let (openid, unionid) = {
+            let session = gateway
+                .code2session(&request.app_id, app_secret, code)
+                .await
+                .map_err(|_| AppError::MiniCodeInvalid)?;
+            (session.openid.clone(), session.unionid.clone())
+        };
+
+        let verified_phone = match request
+            .phone_code
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+        {
+            Some(phone_code) => {
+                if !is_valid_code_text(phone_code, 128) {
+                    return Err(AppError::MiniCodeInvalid);
+                }
+                let phone = gateway
+                    .phone_number(&request.app_id, app_secret, phone_code)
+                    .await
+                    .map_err(|_| AppError::MiniCodeInvalid)?;
+                if !is_valid_plain_phone(&phone) {
+                    return Err(AppError::MiniCodeInvalid);
+                }
+                Some(phone)
+            }
+            None => None,
+        };
+
+        let plain_phone = match request
+            .phone
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+        {
+            Some(phone) => {
+                if !is_valid_plain_phone(phone) {
+                    return Err(phone_field_error("手机号必须是 6–20 位数字"));
+                }
+                Some(phone.to_owned())
+            }
+            None => None,
+        };
+
+        let ctx = WechatTxContext {
+            request,
+            openid: &openid,
+            unionid: unionid.as_deref(),
+            verified_phone,
+            plain_phone,
+        };
+        let mut tx = self.uow.begin().await?;
+        let result = self.run_wechat_in_tx(&mut *tx, &ctx).await;
+        match result {
+            Ok((value, binding_created)) => {
+                tx.commit().await?;
+                Ok((value, binding_created))
+            }
+            Err(err) => {
+                tx.rollback().await.ok();
+                Err(err)
+            }
+        }
+    }
+
+    async fn run_wechat_in_tx(
+        &self,
+        tx: &mut dyn b2b_core::ports::TransactionHandle,
+        ctx: &WechatTxContext<'_>,
+    ) -> Result<(MiniLoginResult, bool), AppError> {
+        let request = ctx.request;
+        let scope_key = format!("b2b-mini-wechat-bind:{}:{}", request.app_id, ctx.openid);
+        self.identity.lock_wechat_binding(tx, &scope_key).await?;
+
+        let existing_binding = self
+            .identity
+            .find_wechat_binding(tx, &request.app_id, ctx.openid)
+            .await?;
+
+        let plan = if let Some(binding) = existing_binding {
+            // 已绑定 openid 直接按绑定 identity_id 登录；附带的手机号只用于一致性核对。
+            for phone in [ctx.verified_phone.as_deref(), ctx.plain_phone.as_deref()]
+                .into_iter()
+                .flatten()
+            {
+                let owners = self.identity.find_identities_by_phone(tx, phone).await?;
+                if owners.is_empty() || owners.iter().any(|row| row.user_id != binding.user_id) {
+                    return Err(AppError::WechatBindingConflict);
+                }
+            }
+            let row = self
+                .identity
+                .find_identity_by_id(tx, binding.identity_id)
+                .await?
+                .ok_or(AppError::IdentityDisabled)?;
+            if row.user_id != binding.user_id {
+                return Err(AppError::WechatBindingConflict);
+            }
+            if row.status != "active" {
+                return Err(AppError::IdentityDisabled);
+            }
+            let identity_kind = match row.kind.as_str() {
+                "courier" => IdentityKind::Courier,
+                "salesperson" => IdentityKind::Salesperson,
+                "customer" => IdentityKind::Customer,
+                _ => return Err(phone_field_error("该身份不支持小程序登录")),
+            };
+            self.identity
+                .touch_wechat_binding(
+                    tx,
+                    &request.app_id,
+                    ctx.openid,
+                    ctx.unionid,
+                    self.clock.now(),
+                )
+                .await?;
+            BindingPlan {
+                user_id: binding.user_id,
+                identity_id: binding.identity_id,
+                identity_kind,
+                binding_created: false,
+            }
+        } else {
+            let Some(phone) = select_first_bind_phone(
+                request.is_production,
+                ctx.verified_phone.as_deref(),
+                ctx.plain_phone.as_deref(),
+            ) else {
+                return Err(AppError::WechatPhoneUnbound);
+            };
+            let existing = self.identity.find_identities_by_phone(tx, &phone).await?;
+            let (user_id, identity_id, identity_kind) = select_existing_role_plan(&existing)?;
+            let inserted = self
+                .identity
+                .insert_wechat_binding(
+                    tx,
+                    &request.app_id,
+                    ctx.openid,
+                    user_id,
+                    identity_id,
+                    ctx.unionid,
+                    self.clock.now(),
+                )
+                .await?;
+            if inserted {
+                BindingPlan {
+                    user_id,
+                    identity_id,
+                    identity_kind,
+                    binding_created: true,
+                }
+            } else {
+                // 并发或非锁路径撞唯一键：重读已提交归属，归属一致幂等，不一致 409，绝不 500。
+                let current = self
+                    .identity
+                    .find_wechat_binding(tx, &request.app_id, ctx.openid)
+                    .await?
+                    .ok_or(AppError::WechatBindingConflict)?;
+                if current.user_id != user_id || current.identity_id != identity_id {
+                    return Err(AppError::WechatBindingConflict);
+                }
+                self.identity
+                    .touch_wechat_binding(
+                        tx,
+                        &request.app_id,
+                        ctx.openid,
+                        ctx.unionid,
+                        self.clock.now(),
+                    )
+                    .await?;
+                BindingPlan {
+                    user_id: current.user_id,
+                    identity_id: current.identity_id,
+                    identity_kind,
+                    binding_created: false,
+                }
+            }
+        };
+
+        if plan.identity_kind == IdentityKind::Courier {
+            let available = self
+                .delivery
+                .find_courier_by_identity(tx, plan.identity_id)
+                .await?
+                .is_some_and(|courier| courier.is_available());
+            if !available {
+                return Err(AppError::IdentityDisabled);
+            }
+        }
+        let loaded_group = self
+            .identity
+            .load_permission_group(tx, plan.identity_id)
+            .await?;
+        let group = if plan.identity_kind == IdentityKind::Salesperson {
+            loaded_group.ok_or_else(|| phone_field_error("该业务员未配置权限组，不能登录"))?
+        } else {
+            loaded_group.unwrap_or_else(PermissionGroupView::without_group)
+        };
+
+        let token = auth::generate_session_token()?;
+        let token_hash = auth::session_token_hash(&token);
+        let expires_at = self.clock.now() + Duration::hours(MINI_SESSION_HOURS);
+        let auth_version = self.identity.auth_version(tx, plan.identity_id).await?;
+        self.identity
+            .create_session(
+                tx,
+                b2b_modules::NewSession {
+                    user_id: plan.user_id,
+                    identity_id: plan.identity_id,
+                    channel: SessionChannel::Mini,
+                    token_hash: &token_hash,
+                    auth_version,
+                    expires_at,
+                },
+            )
+            .await?;
+
+        Ok((
+            MiniLoginResult {
+                token,
+                user_id: plan.user_id,
+                identity_id: plan.identity_id,
+                identity_kind: plan.identity_kind,
+                group,
+                expires_in_seconds: MINI_SESSION_HOURS * 3600,
+            },
+            plan.binding_created,
+        ))
+    }
+
+    /// 审计独立短事务写入、失败只记录不阻塞主结果；白名单字段不含 openid/session_key/phone。
+    async fn audit_wechat_best_effort(
+        &self,
+        platform: Option<&PlatformFacade>,
+        request: &MiniWechatLoginRequest,
+        success: Option<&MiniLoginResult>,
+        failure: Option<&AppError>,
+        binding_created: bool,
+    ) {
+        let Some(platform) = platform else { return };
+        let Ok(mut tx) = self.uow.begin().await else {
+            return;
+        };
+        let (mut entry, data) = match (success, failure) {
+            (Some(value), _) => {
+                let mut entry =
+                    AuditEntry::ok("auth.mini_login", "identity", Some(value.identity_id.get()));
+                entry.actor_user_id = Some(value.user_id);
+                entry.actor_identity = Some(format!(
+                    "{}:{}",
+                    value.identity_kind.as_str(),
+                    value.identity_id.get()
+                ));
+                let data = json!({
+                    "app_id": request.app_id,
+                    "channel": "mini_wechat",
+                    "identity_id": value.identity_id.get(),
+                    "identity_kind": value.identity_kind.as_str(),
+                    "binding_created": binding_created,
+                });
+                (entry, data)
+            }
+            (_, Some(err)) => {
+                let mut entry = AuditEntry::ok("auth.mini_login", "mini_login", None);
+                entry.result = AuditResult::Failed;
+                let data = json!({
+                    "app_id": request.app_id,
+                    "channel": "mini_wechat",
+                    "reason": err.code(),
+                });
+                (entry, data)
+            }
+            (None, None) => return,
+        };
+        entry.request_id = request.request_id.clone();
+        entry.after_data = Some(data);
+        if platform.append_audit(&mut *tx, &entry).await.is_ok() {
+            tx.commit().await.ok();
+        } else {
+            tx.rollback().await.ok();
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -215,5 +661,137 @@ mod tests {
             rendered.contains("<redacted>"),
             "应显式标注脱敏：{rendered}"
         );
+    }
+
+    fn row(user_id: i64, identity_id: i64, kind: &str, status: &str) -> PhoneIdentityRecord {
+        PhoneIdentityRecord {
+            user_id: UserId::new(user_id),
+            identity_id: IdentityId::new(identity_id),
+            kind: kind.to_owned(),
+            status: status.to_owned(),
+        }
+    }
+
+    #[test]
+    fn first_bind_phone_is_production_fail_closed_for_plaintext() {
+        assert_eq!(
+            select_first_bind_phone(true, None, Some("13800138000")),
+            None,
+            "生产环境绝不接受明文手机号直接绑号"
+        );
+        assert_eq!(
+            select_first_bind_phone(true, Some("13900139000"), Some("13800138000")),
+            Some("13900139000".to_owned()),
+            "生产优先且仅采信服务端换号手机号"
+        );
+        assert_eq!(
+            select_first_bind_phone(false, None, Some("13800138000")),
+            Some("13800138000".to_owned())
+        );
+        assert_eq!(
+            select_first_bind_phone(false, Some("13900139000"), Some("13800138000")),
+            Some("13900139000".to_owned())
+        );
+        assert_eq!(select_first_bind_phone(false, None, None), None);
+    }
+
+    #[test]
+    fn existing_role_plan_covers_courier_salesperson_customer_and_rejects_mixed() {
+        let (user_id, courier_id, courier_kind) =
+            select_existing_role_plan(&[row(1, 11, "courier", "active")])
+                .expect("active courier must be selected");
+        assert_eq!(
+            (user_id.get(), courier_id.get(), courier_kind),
+            (1, 11, IdentityKind::Courier)
+        );
+        let c_err = select_existing_role_plan(&[row(1, 11, "courier", "disabled")])
+            .expect_err("disabled courier must fail");
+        assert_eq!(c_err.http_status(), 403);
+        assert_eq!(c_err.code(), "IDENTITY_DISABLED");
+
+        let (_, sales_id, sales_kind) = select_existing_role_plan(&[
+            row(2, 21, "customer", "active"),
+            row(2, 22, "salesperson", "active"),
+        ])
+        .expect("salesperson+customer must select salesperson");
+        assert_eq!(
+            (sales_id.get(), sales_kind),
+            (22, IdentityKind::Salesperson)
+        );
+
+        let (_, cust_id, cust_kind) =
+            select_existing_role_plan(&[row(3, 31, "customer", "active")])
+                .expect("pure customer must be selected");
+        assert_eq!((cust_id.get(), cust_kind), (31, IdentityKind::Customer));
+        assert_eq!(
+            select_existing_role_plan(&[row(3, 31, "customer", "disabled")])
+                .map(|_| ())
+                .map_err(|e| e.http_status()),
+            Err(403)
+        );
+
+        for mixed in [
+            vec![row(4, 41, "staff", "active")],
+            vec![
+                row(4, 41, "staff", "active"),
+                row(4, 42, "customer", "active"),
+            ],
+            vec![
+                row(4, 41, "courier", "active"),
+                row(4, 42, "customer", "active"),
+            ],
+        ] {
+            let err = select_existing_role_plan(&mixed).expect_err("mixed role must fail");
+            assert_eq!(err.http_status(), 422);
+            assert_eq!(err.code(), "VALIDATION_FAILED");
+        }
+
+        let unbound = select_existing_role_plan(&[]).expect_err("empty identities must fail");
+        assert_eq!(unbound.http_status(), 422);
+        assert_eq!(unbound.code(), "WECHAT_PHONE_UNBOUND");
+
+        let cross_user = select_existing_role_plan(&[
+            row(1, 11, "customer", "active"),
+            row(9, 12, "customer", "active"),
+        ])
+        .expect_err("cross user must fail");
+        assert_eq!(cross_user.http_status(), 409);
+        assert_eq!(cross_user.code(), "WECHAT_BINDING_CONFLICT");
+    }
+
+    #[test]
+    fn wechat_login_request_debug_redacts_code_and_app_secret() {
+        let request = MiniWechatLoginRequest {
+            app_id: "wx04619aa796c2188f".to_owned(),
+            app_secret: Some("app-secret-LEAK-ME-123".to_owned()),
+            code: "wx-code-LEAK-ME-456".to_owned(),
+            phone: Some("13800138000".to_owned()),
+            phone_code: Some("phone-code-LEAK-ME".to_owned()),
+            is_production: true,
+            request_id: Some("req-1".to_owned()),
+        };
+        let rendered = format!("{request:?}");
+        for secret in [
+            "app-secret-LEAK-ME-123",
+            "wx-code-LEAK-ME-456",
+            "13800138000",
+            "phone-code-LEAK-ME",
+        ] {
+            assert!(!rendered.contains(secret), "泄露 {secret}：{rendered}");
+        }
+        assert!(rendered.contains("<redacted>"));
+    }
+
+    #[test]
+    fn phone_format_guard_matches_6_to_20_digits() {
+        assert!(!is_valid_plain_phone("12345"));
+        assert!(is_valid_plain_phone("123456"));
+        assert!(is_valid_plain_phone("13800138000"));
+        assert!(is_valid_plain_phone(&"1".repeat(20)));
+        assert!(!is_valid_plain_phone(&"1".repeat(21)));
+        assert!(!is_valid_plain_phone("1380013800a"));
+        assert!(!is_valid_code_text("", 128));
+        assert!(!is_valid_code_text("has space", 128));
+        assert!(is_valid_code_text("0a1B2cCode", 128));
     }
 }

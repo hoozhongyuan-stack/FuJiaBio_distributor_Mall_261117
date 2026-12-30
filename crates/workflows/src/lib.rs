@@ -158,7 +158,7 @@ pub use marketing::{
     CLAIM_COUPON_SCOPE, COUPON_BATCH_PREFIX, ISSUE_COUPON_BATCH_SCOPE, IssueCouponBatchRequest,
     MarketingWorkflow, WITHDRAW_COUPON_BATCH_SCOPE, WithdrawCouponBatchRequest,
 };
-pub use mini_login::{MiniLoginResult, MiniLoginWorkflow};
+pub use mini_login::{MiniLoginResult, MiniLoginWorkflow, MiniWechatLoginRequest};
 pub use notify::{
     DisabledSubscribeGateway, LocalSubscribeGateway, NotificationWorkflow, UNTOUCHED_REASON,
 };

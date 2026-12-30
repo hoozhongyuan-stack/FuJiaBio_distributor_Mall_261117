@@ -1,7 +1,8 @@
 /**
  * 入口页：登录态展示 + 功能入口。
  *
- * 未登录给手机号直登（开发期后端 `/auth/mini/login`）；已登录首屏保留搜索、Banner、公告、
+ * 未登录主入口为微信登录（`wx.login` -> `/auth/mini/login` code2Session），未绑手机号引导 `getPhoneNumber` 授权绑定；
+ * 手机号直登仅保留给非生产开发/测试；已登录首屏保留搜索、Banner、公告、
  * 4 个主快捷入口（含常购清单 MP-P10）与角色工作台卡；活动/消息/券/售后等入口统一归「我的」（C-22 / D7）。
  */
 
@@ -12,7 +13,10 @@ import {
   fetchHomeLayout,
   fetchMe,
   fetchProducts,
+  LoginResult,
+  MeInfo,
   miniLogin,
+  miniWechatLogin,
   ProductSummary,
 } from '../../utils/api'
 import { DEV_MOCK_NOTICE, isDevMockSession } from '../../utils/devMock'
@@ -33,6 +37,7 @@ import {
   setToken,
 } from '../../utils/session'
 import { setCartBadge, syncTabBar } from '../../utils/tabbar'
+import { wxLoginCode } from '../../utils/wxLogin'
 
 interface HomeProductView {
   product_id: number
@@ -65,6 +70,9 @@ Page({
     noticeRequestId: '',
     keyword: '',
     loginFocus: false,
+    needBindPhone: false,
+    phoneBindHint: '',
+    canBindPlainPhone: isDevelopEnv(),
     banners: [] as Array<SlotView & { image_path: string }>,
     bannerIndex: 0,
     notices: [] as Array<SlotView & { image_path: string }>,
@@ -374,8 +382,119 @@ Page({
     this.setData({ phone: event.detail.value })
   },
 
+  /** 统一收口登录成功后的首屏状态与三端身份分流（customer / salesperson / courier）。 */
+  applyLoggedInState(me: MeInfo) {
+    this.setData({
+      checking: false,
+      loaded: true,
+      loggingIn: false,
+      loggedIn: true,
+      loginFocus: false,
+      needBindPhone: false,
+      phoneBindHint: '',
+      phone: '',
+      identityCode: me.identity_code,
+      identityText: identityKindText(me.identity_kind),
+      groupName: me.group_name === undefined ? '' : me.group_name,
+      customerName: '',
+      canAssist: me.identity_kind === 'salesperson' || me.identity_kind === 'staff',
+      isSalesman: me.identity_kind === 'salesperson',
+      isCourier: me.identity_kind === 'courier',
+      actingCompany: '',
+      noticeMessage: '',
+      noticeRequestId: '',
+      devMock: isDevMockSession(),
+    })
+    void this.loadCustomerName(me.identity_kind)
+    wx.showToast({ title: '登录成功', icon: 'success' })
+    // 业务员登录后按身份分流到业务员工作台；客户与配送员保留入口页原行为。
+    if (me.identity_kind === 'salesperson') {
+      wx.reLaunch({ url: '/packages/salesman/pages/home/index' })
+      return
+    }
+    // 开发期 Mock 无后端，不发首页运营位/商品请求。
+    if (!isDevMockSession()) void this.loadHomeContent()
+  },
+
+  /** 生产微信登录主入口：`wx.login` 取 code 走 `code2Session`；未绑手机号时展示手机号授权绑定。 */
+  async onWechatLogin() {
+    if (this.data.loggingIn) return
+    this.setData({ loggingIn: true, loginFocus: false, errorMessage: '', requestId: '' })
+    try {
+      const code = await wxLoginCode()
+      const result = await miniWechatLogin({ code })
+      const me = await persistTokenAndFetchMe(result)
+      this.applyLoggedInState(me)
+    } catch (error) {
+      if (backendErrorCode(error) === 'WECHAT_PHONE_UNBOUND') {
+        this.setData({
+          loggingIn: false,
+          needBindPhone: true,
+          loginFocus: false,
+          errorMessage: '',
+          requestId: '',
+          phoneBindHint: this.data.canBindPlainPhone
+            ? '当前微信尚未绑定手机号，请点击下方「微信手机号授权」完成绑定（开发环境也可填写已开通手机号绑定）。'
+            : '当前微信尚未绑定手机号，请点击下方「微信手机号授权」完成绑定。',
+        })
+        return
+      }
+      const view = describeError(error)
+      this.setData({ loggingIn: false, errorMessage: view.message, requestId: view.request_id })
+    }
+  },
+
+  /** 微信 `getPhoneNumber` 按钮回调：`e.detail.code` 作为 `phone_code` 换已验证手机号完成生产绑号。 */
+  async onGetPhoneNumber(event: { detail?: { code?: string } }) {
+    if (this.data.loggingIn) return
+    const detail = event && event.detail ? event.detail : undefined
+    const phoneCode = detail && typeof detail.code === 'string' ? detail.code.trim() : ''
+    if (!phoneCode) {
+      wx.showToast({ title: '未授权手机号，请重试', icon: 'none' })
+      return
+    }
+    this.setData({ loggingIn: true, errorMessage: '', requestId: '' })
+    try {
+      // wx.login code 与 phone_code 均一次性且需同次会话，这里重新取新 wx.login code。
+      const code = await wxLoginCode()
+      const result = await miniWechatLogin({ code, phone_code: phoneCode })
+      const me = await persistTokenAndFetchMe(result)
+      this.applyLoggedInState(me)
+    } catch (error) {
+      const view = describeError(error)
+      this.setData({ loggingIn: false, errorMessage: view.message, requestId: view.request_id })
+    }
+  },
+
   async onLogin() {
     if (this.data.loggingIn) return
+
+    if (this.data.needBindPhone) {
+      const bindPhone = this.data.phone.trim()
+      if (!/^\d{6,20}$/.test(bindPhone)) {
+        wx.showToast({ title: '请输入正确的手机号', icon: 'none' })
+        return
+      }
+      this.setData({ loggingIn: true, loginFocus: false, errorMessage: '', requestId: '' })
+      try {
+        const code = await wxLoginCode()
+        const result = await miniWechatLogin({ code, phone: bindPhone })
+        const me = await persistTokenAndFetchMe(result)
+        this.applyLoggedInState(me)
+      } catch (error) {
+        if (backendErrorCode(error) === 'WECHAT_PHONE_UNBOUND') {
+          this.setData({
+            loggingIn: false,
+            errorMessage: '生产环境请使用「微信手机号授权」按钮完成绑定；明文手机号不作为生产绑号凭证。',
+          })
+          return
+        }
+        const view = describeError(error)
+        this.setData({ loggingIn: false, errorMessage: view.message, requestId: view.request_id })
+      }
+      return
+    }
+
     const phone = this.data.phone.trim()
     if (!/^\d{6,}$/.test(phone)) {
       wx.showToast({ title: '请输入正确的手机号', icon: 'none' })
@@ -385,34 +504,7 @@ Page({
     this.setData({ loggingIn: true, loginFocus: false, errorMessage: '', requestId: '' })
     try {
       const me = await fetchMeAfterLogin(phone)
-      this.setData({
-        checking: false,
-        loaded: true,
-        loggingIn: false,
-        loggedIn: true,
-        loginFocus: false,
-        phone: '',
-        identityCode: me.identity_code,
-        identityText: identityKindText(me.identity_kind),
-        groupName: me.group_name === undefined ? '' : me.group_name,
-        customerName: '',
-        canAssist: me.identity_kind === 'salesperson' || me.identity_kind === 'staff',
-        isSalesman: me.identity_kind === 'salesperson',
-        isCourier: me.identity_kind === 'courier',
-        actingCompany: '',
-        noticeMessage: '',
-        noticeRequestId: '',
-        devMock: isDevMockSession(),
-      })
-      void this.loadCustomerName(me.identity_kind)
-      wx.showToast({ title: '登录成功', icon: 'success' })
-      // 业务员登录后按身份分流到业务员工作台；客户与配送员保留入口页原行为。
-      if (me.identity_kind === 'salesperson') {
-        wx.reLaunch({ url: '/packages/salesman/pages/home/index' })
-        return
-      }
-      // 开发期 Mock 无后端，不发首页运营位/商品请求。
-      if (!isDevMockSession()) void this.loadHomeContent()
+      this.applyLoggedInState(me)
     } catch (error) {
       const view = describeError(error)
       this.setData({ loggingIn: false, errorMessage: view.message, requestId: view.request_id })
@@ -439,6 +531,8 @@ Page({
       noticeRequestId: '',
       keyword: '',
       loginFocus: false,
+      needBindPhone: false,
+      phoneBindHint: '',
       banners: [],
       bannerIndex: 0,
       notices: [],
@@ -499,9 +593,7 @@ function productPriceText(item: ProductSummary): string {
   return `¥${fenToYuan(range.min)}~${fenToYuan(range.max)}`
 }
 
-/** 登录后立刻取一次身份快照，避免入口页出现「已登录但不知道是谁」的空窗。 */
-async function fetchMeAfterLogin(phone: string) {
-  const result = await miniLogin(phone)
+async function persistTokenAndFetchMe(result: LoginResult): Promise<MeInfo> {
   if (!isDevMockSession()) {
     clearDevMockToken()
     setToken(result.token)
@@ -509,4 +601,29 @@ async function fetchMeAfterLogin(phone: string) {
   // 换账号后不能沿用上一个客户的代客范围与缓存。
   clearActingScope()
   return fetchMe()
+}
+
+/** 登录后立刻取一次身份快照，避免入口页出现「已登录但不知道是谁」的空窗。 */
+async function fetchMeAfterLogin(phone: string) {
+  const result = await miniLogin(phone)
+  return persistTokenAndFetchMe(result)
+}
+
+/** 仅微信开发者工具 `develop` 版本展示明文手机号辅助绑定入口（生产后端同样 fail-closed）。 */
+function isDevelopEnv(): boolean {
+  try {
+    if (typeof wx === 'undefined' || typeof wx.getAccountInfoSync !== 'function') return false
+    const info = wx.getAccountInfoSync()
+    return info !== null && info !== undefined && info.miniProgram !== undefined && info.miniProgram.envVersion === 'develop'
+  } catch {
+    return false
+  }
+}
+
+function backendErrorCode(error: unknown): string {
+  if (typeof error === 'object' && error !== null && 'code' in error) {
+    const code = (error as { code?: unknown }).code
+    if (typeof code === 'string') return code
+  }
+  return ''
 }

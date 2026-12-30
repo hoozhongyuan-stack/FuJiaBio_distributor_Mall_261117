@@ -266,6 +266,8 @@ fn emitted_codes() -> Vec<&'static str> {
         AppError::PaymentIdentityBindingConflict.code(),
         AppError::SunCodeUnavailable.code(),
         AppError::SettingsWriteFenceActive.code(),
+        AppError::WechatPhoneUnbound.code(),
+        AppError::WechatBindingConflict.code(),
         AppError::PaymentIdentityLockTimeout.code(),
         AppError::NotImplemented("any::facade").code(),
         AppError::Internal("boom".to_owned()).code(),

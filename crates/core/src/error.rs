@@ -338,6 +338,10 @@ pub enum AppError {
     CustomerPayDisabled,
     #[error("手机号一键登录未开放，请使用账号密码或微信授权登录")]
     MiniPhoneLoginDisabled,
+    #[error("当前微信尚未绑定可用手机号")]
+    WechatPhoneUnbound,
+    #[error("微信绑定与手机号所属身份冲突")]
+    WechatBindingConflict,
     #[error("邀请不存在或已失效")]
     InviteNotFound,
     #[error("邀请场景无效或不存在")]
@@ -448,7 +452,8 @@ impl AppError {
             | Self::StockCountBookChanged { .. }
             | Self::TransferVarianceAlreadyClosed { .. }
             | Self::InvoiceAlreadyIssued { .. }
-            | Self::SettlementPeriodOverlap { .. } => 409,
+            | Self::SettlementPeriodOverlap { .. }
+            | Self::WechatBindingConflict => 409,
             Self::MiniCodeInvalid | Self::CallbackSignatureInvalid => 401,
             Self::CustomerNotApproved
             | Self::CustomerPayDisabled
@@ -467,7 +472,8 @@ impl AppError {
             | Self::PlatformKeyConflict { .. }
             | Self::RetireWindowConfirmRequired
             | Self::RetireWindowOutOfRange
-            | Self::SsrfBlocked => 422,
+            | Self::SsrfBlocked
+            | Self::WechatPhoneUnbound => 422,
             Self::ConfigVersionConflict { .. }
             | Self::DraftRevisionConflict { .. }
             | Self::PaymentMerchantIdentityLocked { .. }
@@ -493,6 +499,8 @@ impl AppError {
             Self::CustomerNotApproved => "CUSTOMER_NOT_APPROVED",
             Self::CustomerPayDisabled => "CUSTOMER_PAY_DISABLED",
             Self::MiniPhoneLoginDisabled => "AUTH_MINI_PHONE_LOGIN_DISABLED",
+            Self::WechatPhoneUnbound => "WECHAT_PHONE_UNBOUND",
+            Self::WechatBindingConflict => "WECHAT_BINDING_CONFLICT",
             Self::InviteNotFound => "INVITE_NOT_FOUND",
             Self::InviteSceneInvalid => "INVITE_SCENE_INVALID",
             Self::SettingsLegacyWriteRemoved { .. } => "SETTINGS_LEGACY_WRITE_REMOVED",
@@ -700,6 +708,10 @@ impl AppError {
             Self::RetireWindowOutOfRange => {
                 Some(vec![FieldError::new("retire_window_hours", "out_of_range")])
             }
+            Self::WechatPhoneUnbound => Some(vec![FieldError::new(
+                "phone",
+                "当前微信尚未绑定可用手机号，请授权手机号后重试",
+            )]),
             _ => None,
         }
     }

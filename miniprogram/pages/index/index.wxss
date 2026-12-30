@@ -91,6 +91,22 @@
   width: 100%;
 }
 
+.get-phone-btn {
+  margin: 16rpx 0 24rpx;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-button);
+  background-color: var(--color-action-primary-bg);
+  color: var(--color-action-primary-text);
+  font-size: var(--font-body-strong-size);
+  line-height: 88rpx;
+  text-align: center;
+}
+
+.get-phone-btn::after {
+  border: 0;
+}
+
 .guest-search {
   margin-top: var(--layout-section-gap);
 }

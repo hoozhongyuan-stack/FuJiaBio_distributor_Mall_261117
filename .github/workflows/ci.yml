@@ -1663,6 +1663,15 @@ jobs:
           B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
         run: cargo test -p b2b-adapters --test reservations_pg --test coupons_pg -- --nocapture
 
+      # B-14 生产微信登录（真库）：jscode2session 成功/失败、getPhoneNumber 换号绑定、未绑定手机号、
+      # 已有三端身份与角色守卫、绑定冲突/并发串行化、生产手机号直登 fail-closed、会话与秘密不落日志/审计。
+      - name: B-14 生产微信登录与绑定冲突（真库）
+        if: matrix.suite == 'integration'
+        env:
+          SQLX_OFFLINE: "true"
+          B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
+        run: cargo test -p b2b-app --test mp_production_login -- --include-ignored --nocapture
+
       - name: 安装 sqlx-cli
         if: matrix.suite == 'modules'
         run: cargo install sqlx-cli --version 0.8.6 --no-default-features --features postgres,rustls --locked

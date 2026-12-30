@@ -603,6 +603,16 @@ pub struct PhoneIdentityRecord {
     pub status: String,
 }
 
+/// `wechat_user_bindings` 一行归属（B-14）。
+///
+/// 只承载绑定归属字段；绝不包含 `session_key`（`session_key` 无列、不落库）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WechatUserBinding {
+    pub user_id: UserId,
+    pub identity_id: IdentityId,
+    pub unionid: Option<String>,
+}
+
 /// 会话快照：缓存内容的形态，权限判定必须配 `auth_version` 使用。
 #[derive(Debug, Clone)]
 pub struct SessionSnapshot {
@@ -909,6 +919,63 @@ pub trait SessionRepository: Send + Sync + std::fmt::Debug {
         tx: &'a mut dyn TransactionHandle,
         phone: &'a str,
     ) -> BoxFuture<'a, Result<(UserId, IdentityId, bool), AppError>>;
+
+    /// 同一 `(app_id, openid)` 首次绑定串行化锁（事务级 advisory lock，事务结束自动释放）。
+    ///
+    /// 必须在事务内第一条读 `wechat_user_bindings` 之前获取；全局锁顺序登记见 `AGENTS.md` R3。
+    fn lock_wechat_binding<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _scope_key: &'a str,
+    ) -> BoxFuture<'a, Result<(), AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("identity::lock_wechat_binding")) })
+    }
+
+    /// 按 `(app_id, openid)` 读取 `wechat_user_bindings` 绑定行。
+    fn find_wechat_binding<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _app_id: &'a str,
+        _openid: &'a str,
+    ) -> BoxFuture<'a, Result<Option<WechatUserBinding>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("identity::find_wechat_binding")) })
+    }
+
+    /// 首次写入绑定行；`ON CONFLICT (app_id, openid) DO NOTHING` 返回是否本次真正插入。
+    #[allow(clippy::too_many_arguments)]
+    fn insert_wechat_binding<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _app_id: &'a str,
+        _openid: &'a str,
+        _user_id: UserId,
+        _identity_id: IdentityId,
+        _unionid: Option<&'a str>,
+        _now: DateTime<Utc>,
+    ) -> BoxFuture<'a, Result<bool, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("identity::insert_wechat_binding")) })
+    }
+
+    /// 已绑定 openid 刷新 `last_login_at` 与 `unionid`（`COALESCE`），不触碰归属列。
+    fn touch_wechat_binding<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _app_id: &'a str,
+        _openid: &'a str,
+        _unionid: Option<&'a str>,
+        _now: DateTime<Utc>,
+    ) -> BoxFuture<'a, Result<(), AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("identity::touch_wechat_binding")) })
+    }
+
+    /// 按主键读取身份行（含 `user_id`/`kind`/`status`）。
+    fn find_identity_by_id<'a>(
+        &'a self,
+        _tx: &'a mut dyn TransactionHandle,
+        _identity_id: IdentityId,
+    ) -> BoxFuture<'a, Result<Option<PhoneIdentityRecord>, AppError>> {
+        Box::pin(async { Err(AppError::NotImplemented("identity::find_identity_by_id")) })
+    }
 }
 
 /// identity 门面。其他模块与 HTTP 层只经由本类型访问身份/会话能力。
@@ -1125,6 +1192,65 @@ impl IdentityFacade {
         phone: &str,
     ) -> Result<Vec<PhoneIdentityRecord>, AppError> {
         self.sessions.find_identities_by_phone(tx, phone).await
+    }
+
+    /// 同一 `(app_id, openid)` 首次绑定串行化锁（事务级 advisory lock）。
+    pub async fn lock_wechat_binding(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        scope_key: &str,
+    ) -> Result<(), AppError> {
+        self.sessions.lock_wechat_binding(tx, scope_key).await
+    }
+
+    /// 按 `(app_id, openid)` 读取绑定归属。
+    pub async fn find_wechat_binding(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        app_id: &str,
+        openid: &str,
+    ) -> Result<Option<WechatUserBinding>, AppError> {
+        self.sessions.find_wechat_binding(tx, app_id, openid).await
+    }
+
+    /// 首次写入绑定行（`ON CONFLICT DO NOTHING` 防 23505）；返回是否本次插入。
+    #[allow(clippy::too_many_arguments)]
+    pub async fn insert_wechat_binding(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        app_id: &str,
+        openid: &str,
+        user_id: UserId,
+        identity_id: IdentityId,
+        unionid: Option<&str>,
+        now: DateTime<Utc>,
+    ) -> Result<bool, AppError> {
+        self.sessions
+            .insert_wechat_binding(tx, app_id, openid, user_id, identity_id, unionid, now)
+            .await
+    }
+
+    /// 刷新绑定最近登录时间与 `unionid`（不更新归属列）。
+    pub async fn touch_wechat_binding(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        app_id: &str,
+        openid: &str,
+        unionid: Option<&str>,
+        now: DateTime<Utc>,
+    ) -> Result<(), AppError> {
+        self.sessions
+            .touch_wechat_binding(tx, app_id, openid, unionid, now)
+            .await
+    }
+
+    /// 按主键读取身份行。
+    pub async fn find_identity_by_id(
+        &self,
+        tx: &mut dyn TransactionHandle,
+        identity_id: IdentityId,
+    ) -> Result<Option<PhoneIdentityRecord>, AppError> {
+        self.sessions.find_identity_by_id(tx, identity_id).await
     }
 
     /// 期初导入客户：按手机号确保账号与客户身份存在。
