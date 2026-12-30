@@ -482,12 +482,16 @@ jobs:
           ADMIN_PSQL=(psql -h 127.0.0.1 -p 5432 -U postgres -d postgres -v ON_ERROR_STOP=1 -q -At)
           cleanup() {
             "${ADMIN_PSQL[@]}" -c "DROP DATABASE IF EXISTS b2b_startup_ci WITH (FORCE)" || true
+            "${ADMIN_PSQL[@]}" -c "DROP DATABASE IF EXISTS b2b_startup_extra_ci WITH (FORCE)" || true
           }
           trap cleanup EXIT
           cleanup
           "${ADMIN_PSQL[@]}" -c "CREATE DATABASE b2b_startup_ci OWNER b2b_migrator"
+          "${ADMIN_PSQL[@]}" -c "CREATE DATABASE b2b_startup_extra_ci OWNER b2b_migrator"
           DATABASE_URL="postgres://b2b_migrator:ci_migrator_only@127.0.0.1:5432/b2b_startup_ci" ./target/debug/b2b-migrate
+          DATABASE_URL="postgres://b2b_migrator:ci_migrator_only@127.0.0.1:5432/b2b_startup_extra_ci" ./target/debug/b2b-migrate
           bash -n scripts/db/bootstrap_initial_admin.sh
+          python3 -B scripts/db/test_bootstrap_initial_admin.py
           cargo test -p b2b-app --test production_startup -- --include-ignored --nocapture --test-threads=1
 
       # 恢复演练脚本守卫（非破坏性）：shell 语法检查 + 0021 演练脚本在未确认/非演练库上必须拒绝（不触碰数据）。
