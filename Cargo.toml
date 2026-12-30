@@ -65,3 +65,7 @@ must_use_candidate = "allow"
 [profile.release]
 lto = "thin"
 codegen-units = 1
+
+# 真库测试频繁创建和校验账号。仅优化测试时的依赖编译，保持密码参数及发布配置不变。
+[profile.test.package.argon2]
+opt-level = 3
