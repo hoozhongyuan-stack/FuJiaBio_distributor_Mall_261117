@@ -3950,7 +3950,8 @@ async fn b1_delegation_guards_and_b63_dto_closed_e8_no_legacy_unparsed() {
     }
 
     // 2) permission.change 与 access.denied：版本化 DTO 写侧 + E8 读回不落 legacy_unparsed。
-    let rows: Vec<(i64, String, String, Option<Value>, Option<Value>)> = sqlx::query_as(
+    type AuditLogRow = (i64, String, String, Option<Value>, Option<Value>);
+    let rows: Vec<AuditLogRow> = sqlx::query_as(
         "SELECT id, action, result, before_data, after_data FROM audit_logs WHERE id > $1 AND action IN ('permission.change', 'access.denied') ORDER BY id",
     )
     .bind(start_max_id)
