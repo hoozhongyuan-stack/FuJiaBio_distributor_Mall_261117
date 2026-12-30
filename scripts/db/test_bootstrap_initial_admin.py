@@ -535,10 +535,15 @@ class PsqlUrlAndArgLeakTests(unittest.TestCase):
             ),
         ]
         for raw_url, want_url, want_pw, want_host, want_port in cases:
-            with self.subTest(raw=raw_url):
+            with self.subTest(raw=raw_url), mock.patch.dict(os.environ, {}, clear=True):
+                # 隔离父进程环境（如 CI 步骤 export PGPASSWORD），使无口令 URL 的断言确定性成立；
+                # URL 无口令时保留外部 PGPASSWORD/PGPASSFILE 的行为由 test_b03 显式覆盖。
                 clean, env = mod.psql_url_and_env(raw_url)
                 self.assertEqual(clean, want_url)
-                self.assertEqual(env.get("PGPASSWORD"), want_pw)
+                if want_pw is None:
+                    self.assertTrue(env.get("PGPASSWORD") is None, "无口令 URL 且父环境干净时不应凭空产生 PGPASSWORD")
+                else:
+                    self.assertTrue(env.get("PGPASSWORD") == want_pw, "PGPASSWORD 与预期不符（值已省略）")
                 self.assertNotIn(":p@", clean)
                 self.assertIn("[", clean)
                 self.assertIn("]", clean)
