@@ -294,30 +294,31 @@ async fn salesman_profile_full_chain_rbac_and_scope() {
           WHERE action = 'access.denied'
             AND actor_user_id = $1
             AND after_data->>'permission_code' = 'salesman.manage'
-            AND after_data->>'entry' = 'list'",
+            AND after_data->>'endpoint_template' = '/api/v1/admin/salesmen'",
     )
     .bind(no_perm_user_id)
     .fetch_one(&pool)
     .await
     .expect("查列表越权审计");
     assert_eq!(
-        denied_list, 1,
-        "GET /admin/salesmen 越权应写 entry=list 的 access.denied"
+        denied_list, 2,
+        "GET 与 POST /admin/salesmen 越权应各写真实路由模板 /api/v1/admin/salesmen 的 access.denied"
     );
     let denied_write: i64 = sqlx::query_scalar(
         "SELECT count(*)::bigint FROM audit_logs
           WHERE action = 'access.denied'
             AND actor_user_id = $1
             AND after_data->>'permission_code' = 'salesman.manage'
-            AND after_data->>'entry' = 'detail'",
+            AND after_data->>'required_identity_kind' = 'staff'
+            AND NOT (after_data ? 'entry')",
     )
     .bind(no_perm_user_id)
     .fetch_one(&pool)
     .await
     .expect("查写越权审计");
-    assert!(
-        denied_write >= 1,
-        "无权限写操作应写 access.denied（entry=detail）"
+    assert_eq!(
+        denied_write, 2,
+        "N3 access.denied 写侧不带 entry 字段、带 staff required_identity_kind"
     );
 
     // 2) 创建（按手机号复用/新建 salesperson 身份）。

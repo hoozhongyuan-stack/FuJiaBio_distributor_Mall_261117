@@ -1331,18 +1331,21 @@ async fn agreement_lifecycle_public_read_sanitize_audit_and_rbac() {
         "SELECT count(*)::bigint FROM audit_logs
           WHERE action = 'access.denied' AND actor_user_id = $1
             AND after_data->>'permission_code' = 'agreement.manage'
-            AND after_data->>'entry' = 'list'",
+            AND after_data->>'endpoint_template' = '/api/v1/admin/agreements'",
     )
     .bind(no_perm_user_id)
     .fetch_one(&pool)
     .await
     .expect("查列表越权审计");
-    assert_eq!(denied_list, 1, "读列表越权应写 entry=list 的 access.denied");
+    assert_eq!(
+        denied_list, 1,
+        "读列表越权应写真实路由模板 /api/v1/admin/agreements 的 access.denied"
+    );
     let denied_detail: i64 = sqlx::query_scalar(
         "SELECT count(*)::bigint FROM audit_logs
           WHERE action = 'access.denied' AND actor_user_id = $1
             AND after_data->>'permission_code' = 'agreement.manage'
-            AND after_data->>'entry' = 'detail'",
+            AND after_data->>'endpoint_template' IN ('/api/v1/admin/agreements/{code}/versions', '/api/v1/admin/agreements/{code}/versions/{version_no}')",
     )
     .bind(no_perm_user_id)
     .fetch_one(&pool)
@@ -1350,7 +1353,7 @@ async fn agreement_lifecycle_public_read_sanitize_audit_and_rbac() {
     .expect("查详情越权审计");
     assert_eq!(
         denied_detail, 2,
-        "写新建/读详情越权应各写 entry=detail 的 access.denied"
+        "写新建/读详情越权应各写真实路由模板（含 {{code}}/{{version_no}} 占位）的 access.denied"
     );
 
     // 10) 引导账号（admin.identity + admin.permission）经真实 PUT 向非本组 Staff 组授予 agreement.manage。

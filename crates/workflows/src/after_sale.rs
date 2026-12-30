@@ -15,12 +15,12 @@ use b2b_core::ports::UnitOfWork;
 use b2b_core::quote::quote_version_hash;
 use b2b_core::{AppError, Clock, CustomerId, FieldError, ShopTimeZone};
 use b2b_modules::{
-    AccessEntry, AfterSaleAdminFilter, AfterSaleCustomerFilter, AfterSaleFacade,
-    AfterSaleReceiveItemUpdate, AfterSaleReceiveUpdate, AfterSaleRecord, AfterSaleRestockLine,
-    AuditEntry, AuditResult, CustomerFacade, CustomerScope, DeliveryFacade, IdempotencyOutcome,
-    IdentityFacade, IdentityKind, InventoryFacade, InvoiceFacade, NewAfterSale, NewAfterSaleItem,
-    NewOutboxEvent, OutboundFacade, PlatformFacade, RefundExecutionFacade, SalespersonScope,
-    SessionView, TradeFacade, after_sale_allowed_actions, after_sale_json,
+    AfterSaleAdminFilter, AfterSaleCustomerFilter, AfterSaleFacade, AfterSaleReceiveItemUpdate,
+    AfterSaleReceiveUpdate, AfterSaleRecord, AfterSaleRestockLine, AuditEntry, AuditResult,
+    CustomerFacade, CustomerScope, DeliveryFacade, IdempotencyOutcome, IdentityFacade,
+    IdentityKind, InventoryFacade, InvoiceFacade, NewAfterSale, NewAfterSaleItem, NewOutboxEvent,
+    OutboundFacade, PlatformFacade, RefundExecutionFacade, SalespersonScope, SessionView,
+    TradeFacade, after_sale_allowed_actions, after_sale_json,
 };
 use chrono::{Duration, Months};
 use rust_decimal::Decimal;
@@ -268,7 +268,7 @@ impl AfterSaleWorkflow {
                         self.record_access_denied(
                             session,
                             denial_permission,
-                            AccessEntry::Detail,
+                            "/api/v1/orders/{order_no}/after-sales",
                             "after_sale",
                             None,
                             request.request_id.as_deref(),
@@ -301,7 +301,7 @@ impl AfterSaleWorkflow {
                 self.record_access_denied(
                     session,
                     denial_permission,
-                    AccessEntry::Detail,
+                    "/api/v1/orders/{order_no}/after-sales",
                     "order",
                     Some(order.order_id.get()),
                     request.request_id.as_deref(),
@@ -325,7 +325,7 @@ impl AfterSaleWorkflow {
                         self.record_access_denied(
                             session,
                             "after_sale.manage",
-                            AccessEntry::Detail,
+                            "/api/v1/orders/{order_no}/after-sales",
                             "order",
                             Some(order.order_id.get()),
                             request.request_id.as_deref(),
@@ -600,7 +600,7 @@ impl AfterSaleWorkflow {
                     self.record_access_denied(
                         session,
                         "after_sale.view",
-                        AccessEntry::Detail,
+                        "/api/v1/after-sales/{after_sale_no}",
                         "after_sale",
                         Some(record.after_sale_id),
                         None,
@@ -621,7 +621,7 @@ impl AfterSaleWorkflow {
                     self.record_access_denied(
                         session,
                         "after_sale.view",
-                        AccessEntry::Detail,
+                        "/api/v1/after-sales/{after_sale_no}",
                         "after_sale",
                         Some(record.after_sale_id),
                         None,
@@ -674,7 +674,7 @@ impl AfterSaleWorkflow {
             self.record_access_denied(
                 session,
                 "after_sale.view",
-                AccessEntry::List,
+                "/api/v1/admin/after-sales",
                 "after_sale",
                 None,
                 None,
@@ -923,7 +923,7 @@ impl AfterSaleWorkflow {
                 self.record_access_denied(
                     session,
                     "after_sale.manage",
-                    AccessEntry::Detail,
+                    "/api/v1/after-sales/{after_sale_no}/review",
                     "after_sale",
                     None,
                     request.request_id.as_deref(),
@@ -956,7 +956,7 @@ impl AfterSaleWorkflow {
                     self.record_access_denied(
                         session,
                         "after_sale.manage",
-                        AccessEntry::Detail,
+                        "/api/v1/after-sales/{after_sale_no}/review",
                         "after_sale",
                         Some(found.after_sale_id),
                         request.request_id.as_deref(),
@@ -1539,17 +1539,15 @@ impl AfterSaleWorkflow {
         &self,
         session: &SessionView,
         permission: &str,
-        entry: AccessEntry,
+        endpoint_template: &str,
         object_type: &str,
         object_id: Option<i64>,
         request_id: Option<&str>,
     ) {
-        let endpoint_template = crate::access_denied::access_denied_endpoint_template(object_type);
         let dto = b2b_modules::settings_audit::ConfigAuditDTO::AccessDenied {
-            endpoint_template,
+            endpoint_template: endpoint_template.to_owned(),
             required_identity_kind: b2b_modules::settings_audit::RequiredStaffTag::Staff,
             permission_code: Some(permission.to_owned()),
-            entry: Some(entry.as_str().to_owned()),
         };
         let Ok(payload) = dto.to_audit_json("failed") else {
             return;

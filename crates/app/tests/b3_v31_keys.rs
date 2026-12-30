@@ -1929,3 +1929,331 @@ async fn b5_apiv3_previous_expiry_clock_only_cleanup_and_audit() {
     .unwrap();
     assert_eq!(cnt_audit, cnt_audit_after, "重复同步不重复产生过期清理审计");
 }
+
+/// N1 并发回归：多业务事务走 `sync_throttled_with_tx`（shop_payment_methods）同时并发
+/// E2-P APIv3 轮换与后台清理，断言无 40P01/25P02 传导、业务事务不中断、不重复写 `secret.cleared`。
+#[tokio::test]
+#[ignore = "需要真实数据库"]
+async fn b5_n1_concurrent_shop_payment_methods_rotation_cleanup_no_tx_abort() {
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    let _guard = m1c::DB_TEST_LOCK.lock().await;
+    let p = m1c::admin_pool().await;
+    m1c::reset_m1_state(&p).await;
+    let mc = Arc::new(b2b_core::MockClock::new(
+        chrono::DateTime::from_timestamp(Utc::now().timestamp(), 0).unwrap(),
+    ));
+    let (router, state, _) = m1c::build_m1_router(
+        &m1c::app_database_url(),
+        m1c::test_cipher(),
+        WriteFenceMode::Off,
+        false,
+        Default::default(),
+        true,
+        Some(mc.clone()),
+    )
+    .await;
+    let tag = m1c::run_tag();
+    let staff = m1c::seed_staff(&p, &tag, "n1cc", &[m1c::M1_CODE], m1c::PASSWORD).await;
+    let token = m1c::login_staff(&router, &staff.login_name, m1c::PASSWORD).await;
+    let cust = m1c::seed_customer(&p, &tag, "approved", true).await;
+    let origin = m1c::public_base().trim_end_matches('/').to_owned();
+    let pk = m1c::pk_item("PK-N1CC", "plat_n1_cc", Some(mc.now() - Duration::hours(1)));
+    let sync_port = state
+        .snapshot_sync_port()
+        .expect("AppState 已装配 ConfigSnapshotSync");
+
+    // 初始发布 K1，再轮换到 K2 形成 1 小时 previous 窗口。
+    let mut vals1 = m1c::payment_values("1900001234", "wx0123456789abcdef", false, &origin);
+    vals1["platform_keys"] = json!([pk.clone()]);
+    let mut sec1 = m1c::payment_secrets();
+    sec1["api_v3_key"] = json!("11145678901234567890123456789012");
+    let (s, b) = m1c::e2d_pass(
+        &router,
+        &token,
+        "payment",
+        m1c::state_group(&p, "payment").await.1,
+        vals1,
+        sec1,
+        json!([]),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "初始 E2-D：{b}");
+    let (s, b) = m1c::e2p(
+        &router,
+        &token,
+        &["payment"],
+        json!({"payment": b["draft_revision"]}),
+        m1c::shop_version(&p).await,
+        json!({"previous_window_hours": 1}),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "初始 E2-P：{b}");
+
+    let mut vals2 = m1c::payment_values("1900001234", "wx0123456789abcdef", false, &origin);
+    vals2["platform_keys"] = json!([pk.clone()]);
+    let mut sec2 = m1c::payment_secrets();
+    sec2["api_v3_key"] = json!("22245678901234567890123456789012");
+    let (s, b) = m1c::e2d_pass(
+        &router,
+        &token,
+        "payment",
+        m1c::state_group(&p, "payment").await.1,
+        vals2,
+        sec2,
+        json!([]),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "轮换 E2-D：{b}");
+    let (s, b) = m1c::e2p(
+        &router,
+        &token,
+        &["payment"],
+        json!({"payment": b["draft_revision"]}),
+        m1c::shop_version(&p).await,
+        json!({"previous_window_hours": 1}),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "轮换 E2-P：{b}");
+
+    let start_max_id: i64 = sqlx::query_scalar("SELECT COALESCE(MAX(id), 0) FROM audit_logs")
+        .fetch_one(&p)
+        .await
+        .unwrap();
+    let cleared_sql = "SELECT count(*) FROM audit_logs WHERE id > $1 AND action = 'secret.cleared' AND after_data->>'name' = 'wechatpay_api_v3_key_previous' AND after_data->>'reason_code' = 'previous_window_expired'";
+
+    // ---- 段 A：previous 已到期，并发后台清理 + 并发业务事务只读同步 ----
+    let exp: DateTime<Utc> =
+        sqlx::query_scalar("SELECT apiv3_previous_expires_at FROM shop_settings WHERE id = 1")
+            .fetch_one(&p)
+            .await
+            .unwrap();
+    mc.advance(Duration::seconds((exp - mc.now()).num_seconds() + 5));
+
+    let biz_errors_a: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let mut set_a = tokio::task::JoinSet::new();
+    for _ in 0..6 {
+        let sync_port = Arc::clone(&sync_port);
+        set_a.spawn(async move {
+            for _ in 0..10 {
+                if let Err(err) = sync_port.sync_now().await {
+                    return Err(format!("sync_now 失败: {err}"));
+                }
+            }
+            Ok(())
+        });
+    }
+    for _ in 0..8 {
+        let workflow = state.customer_admin_workflow();
+        let errs = Arc::clone(&biz_errors_a);
+        let cust_id = b2b_core::CustomerId::new(cust.customer_id);
+        set_a.spawn(async move {
+            for _ in 0..30 {
+                if let Err(err) = workflow.effective_payment_methods(cust_id).await {
+                    errs.lock().unwrap().push(format!("{err:?}"));
+                }
+            }
+            Ok(())
+        });
+    }
+    while let Some(joined) = set_a.join_next().await {
+        joined
+            .expect("段 A 任务不得 panic")
+            .expect("段 A 清理任务必须全部成功");
+    }
+    let biz_a = biz_errors_a.lock().unwrap().clone();
+    assert!(biz_a.is_empty(), "段 A 业务事务不得报错：{biz_a:?}");
+
+    let cleared_a: i64 = sqlx::query_scalar(cleared_sql)
+        .bind(start_max_id)
+        .fetch_one(&p)
+        .await
+        .unwrap();
+    assert_eq!(
+        cleared_a, 1,
+        "段 A 并发清理同一到期窗口只写 1 条 secret.cleared"
+    );
+    let prev_rows_a: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM app_secrets WHERE name = 'wechatpay_api_v3_key_previous'",
+    )
+    .fetch_one(&p)
+    .await
+    .unwrap();
+    assert_eq!(prev_rows_a, 0);
+
+    // ---- 段 B：业务事务 + 并发 E2-P 轮换 + 并发后台清理三方同时运行，时钟持续推进 ----
+    let phase_b_marker: i64 = sqlx::query_scalar("SELECT COALESCE(MAX(id), 0) FROM audit_logs")
+        .fetch_one(&p)
+        .await
+        .unwrap();
+    let stop_clock = Arc::new(AtomicBool::new(false));
+    let key_seq = Arc::new(AtomicUsize::new(1));
+    let biz_errors_b: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let bad_codes: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let success_rotations = Arc::new(AtomicUsize::new(0));
+
+    let clock_driver = {
+        let mc = Arc::clone(&mc);
+        let stop = Arc::clone(&stop_clock);
+        tokio::spawn(async move {
+            while !stop.load(Ordering::SeqCst) {
+                mc.advance(Duration::minutes(20));
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+        })
+    };
+
+    let mut set_b = tokio::task::JoinSet::new();
+    for _ in 0..6 {
+        let workflow = state.customer_admin_workflow();
+        let errs = Arc::clone(&biz_errors_b);
+        let cust_id = b2b_core::CustomerId::new(cust.customer_id);
+        set_b.spawn(async move {
+            for _ in 0..35 {
+                if let Err(err) = workflow.effective_payment_methods(cust_id).await {
+                    errs.lock().unwrap().push(format!("{err:?}"));
+                }
+                tokio::task::yield_now().await;
+            }
+        });
+    }
+    for _ in 0..3 {
+        let sync_port = Arc::clone(&sync_port);
+        let errs = Arc::clone(&bad_codes);
+        set_b.spawn(async move {
+            for _ in 0..25 {
+                if let Err(err) = sync_port.sync_now().await {
+                    errs.lock().unwrap().push(format!("cleaner: {err}"));
+                }
+                tokio::task::yield_now().await;
+            }
+        });
+    }
+    // 仅串行化「E2-D 写草稿 + E2-P 发布」这一对共享 payment 草稿的 CAS 步骤，避免轮换 worker 互相覆盖草稿造成纯 CAS 饥饿；
+    // 轮换仍与 6 路业务事务（sync_throttled_with_tx）及 3 路后台清理完全并发执行。
+    let rot_lock = Arc::new(tokio::sync::Mutex::new(()));
+    let rot_samples: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    for _ in 0..3 {
+        let router = router.clone();
+        let token = token.clone();
+        let p = p.clone();
+        let origin = origin.clone();
+        let pk = pk.clone();
+        let ok_count = Arc::clone(&success_rotations);
+        let key_seq = Arc::clone(&key_seq);
+        let samples = Arc::clone(&rot_samples);
+        let rot_lock = Arc::clone(&rot_lock);
+        set_b.spawn(async move {
+            let mut local_ok = 0usize;
+            let mut local_attempts = 0usize;
+            for _attempt in 0..30 {
+                if local_ok >= 4 {
+                    break;
+                }
+                local_attempts += 1;
+                let _rot_guard = rot_lock.lock().await;
+                let seq = key_seq.fetch_add(1, Ordering::SeqCst);
+                let new_key = format!("{:032}", 50_000 + seq);
+                let (_, dr, _) = m1c::state_group(&p, "payment").await;
+                let mut vals =
+                    m1c::payment_values("1900001234", "wx0123456789abcdef", false, &origin);
+                vals["platform_keys"] = json!([pk.clone()]);
+                let mut sec = m1c::payment_secrets();
+                sec["api_v3_key"] = json!(new_key);
+                let (sd, bd) =
+                    m1c::e2d_pass(&router, &token, "payment", dr, vals, sec, json!([])).await;
+                if sd != StatusCode::OK {
+                    let text = format!("{bd}");
+                    assert!(
+                        !text.contains("40P01") && !text.contains("25P02"),
+                        "E2-D 不得出现死锁/事务 aborted：{text}"
+                    );
+                    samples
+                        .lock()
+                        .unwrap()
+                        .push(format!("e2d status={sd} body={text}"));
+                    continue;
+                }
+                let dr_new = bd["draft_revision"].as_i64().unwrap_or(dr + 1);
+                let ver = m1c::shop_version(&p).await;
+                let (sp, bp) = m1c::e2p(
+                    &router,
+                    &token,
+                    &["payment"],
+                    json!({"payment": dr_new}),
+                    ver,
+                    json!({"previous_window_hours": 1}),
+                )
+                .await;
+                drop(_rot_guard);
+                if sp == StatusCode::OK {
+                    local_ok += 1;
+                    ok_count.fetch_add(1, Ordering::SeqCst);
+                } else {
+                    let text = format!("{bp}");
+                    assert!(
+                        !text.contains("40P01") && !text.contains("25P02"),
+                        "E2-P 不得出现死锁/事务 aborted：{text}"
+                    );
+                    samples
+                        .lock()
+                        .unwrap()
+                        .push(format!("e2p status={sp} body={text}"));
+                }
+            }
+            assert!(
+                local_ok >= 2,
+                "轮换 worker 成功次数过少：{local_ok} attempts={local_attempts} samples={:?}",
+                samples.lock().unwrap()
+            );
+        });
+    }
+
+    while let Some(joined) = set_b.join_next().await {
+        joined.expect("段 B 任务不得 panic");
+    }
+    stop_clock.store(true, Ordering::SeqCst);
+    clock_driver.await.expect("时钟驱动任务不得 panic");
+
+    let biz_b = biz_errors_b.lock().unwrap().clone();
+    assert!(
+        biz_b.is_empty(),
+        "段 B 业务事务不得出现任何错误（含 40P01/25P02/池超时）：{biz_b:?}"
+    );
+    let cleaner_errs = bad_codes.lock().unwrap().clone();
+    assert!(
+        cleaner_errs.is_empty(),
+        "后台清理任务不得出现 40P01/25P02/死锁错误：{cleaner_errs:?}"
+    );
+
+    let total_ok_rotations = success_rotations.load(Ordering::SeqCst) as i64;
+    assert!(
+        total_ok_rotations >= 6,
+        "段 B 至少完成 6 次成功轮换：{total_ok_rotations}"
+    );
+    let cleared_b: i64 = sqlx::query_scalar(cleared_sql)
+        .bind(phase_b_marker)
+        .fetch_one(&p)
+        .await
+        .unwrap();
+    assert!(
+        cleared_b >= 1,
+        "段 B 时钟持续推进，后台清理确实清到了过期 previous 窗口"
+    );
+    assert!(
+        cleared_b <= total_ok_rotations,
+        "段 B 产生的 previous 窗口数 {total_ok_rotations} 不得少于清理审计数 {cleared_b}（无重复清理审计）"
+    );
+
+    // 业务事务最终再跑一轮确认完全健康，无残留 aborted/锁异常。
+    let final_methods = state
+        .customer_admin_workflow()
+        .effective_payment_methods(b2b_core::CustomerId::new(cust.customer_id))
+        .await;
+    assert!(
+        final_methods.is_ok(),
+        "最终业务事务读取正常：{:?}",
+        final_methods.err()
+    );
+}

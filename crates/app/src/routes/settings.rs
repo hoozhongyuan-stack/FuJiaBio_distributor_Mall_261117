@@ -16,7 +16,6 @@ use b2b_core::settings_config::fence_blocks;
 use b2b_core::{AppError, FieldError};
 use b2b_modules::settings_audit::{GroupKey, LegacyDenyReasonCode};
 use b2b_modules::{AccessEntry, AccessTarget, IdentityKind, SessionView};
-use b2b_workflows::SettingsGroup;
 use b2b_workflows::UpdateShopSettingsRequest;
 use b2b_workflows::settings_config::increment_legacy_denied_metric;
 use serde::Deserialize;
@@ -128,28 +127,42 @@ pub async fn update_shop_settings(
         }));
     }
 
-    // B2：进入保留写路径前必须是精确 shop/trade（payment 与非精确值已在上方 410 拦截）；
-    // 下游只使用规范化枚举的规范字面量，绝不透传原始 body.group。
-    let Some(group_enum) = SettingsGroup::parse_exact(&body.group) else {
+    // N2：首尾空白非精确 group（如 " payment "、"shop "）另立独立 410 分支，
+    // 不并入 detect_legacy_shop_denial，避免抢占 AC-LEGACY-09 secret_clear_name 主码；
+    // 未命中 410 的其他非精确 group 交由用例层 SettingsGroup::parse（内部 parse_exact）精确校验（422，零 active 写入）。
+    if body.group != body.group.trim() {
+        let session_view = session.as_ref().ok().map(|s| &s.0);
+        let rid = request_id::current();
+        match state.settings_config_workflow() {
+            Ok(workflow) => {
+                workflow
+                    .record_legacy_denied(
+                        session_view,
+                        "/api/v1/admin/settings/shop",
+                        None,
+                        vec!["group".to_owned()],
+                        Some(LegacyDenyReasonCode::GroupMismatch),
+                        rid.as_deref(),
+                    )
+                    .await;
+            }
+            Err(_) => {
+                increment_legacy_denied_metric(
+                    "/api/v1/admin/settings/shop",
+                    LegacyDenyReasonCode::GroupMismatch.as_str(),
+                );
+            }
+        }
         return Err(ApiError(AppError::SettingsLegacyWriteRemoved {
             details: vec![FieldError::new("group", LEGACY_DETAIL_REASON)],
         }));
-    };
-    let normalized_group = match group_enum {
-        SettingsGroup::Shop => "shop",
-        SettingsGroup::Trade => "trade",
-        SettingsGroup::Payment => {
-            return Err(ApiError(AppError::SettingsLegacyWriteRemoved {
-                details: vec![FieldError::new("group", LEGACY_DETAIL_REASON)],
-            }));
-        }
-    };
+    }
 
     let AuthedSession(view) = session?;
     require_settings_manage(&state, &view, AccessEntry::Detail).await?;
     let key = require_idempotency_key(&headers, "更新后台设置")?;
     let request = UpdateShopSettingsRequest {
-        group: normalized_group.to_owned(),
+        group: body.group,
         values: body.values,
         confirm: body.confirm,
         current_password: body.current_password,
@@ -311,12 +324,10 @@ fn detect_legacy_shop_denial(
     values: &Value,
     clear: &[String],
 ) -> Option<LegacyShopDenial> {
-    // B2：进入 410 前只接受精确 shop|trade|payment（首尾空白、大小写变形或非闭集 group 一律视为 group 特征异常）。
-    let non_exact_group = !matches!(group, "shop" | "trade" | "payment");
+    // N2：回归 R1.4 原定义，group_mismatch 仅指 query.group 与 body.group 不一致。
     let body_group_payment = group == "payment";
     let query_group_present = query_groups.iter().any(|q| q == "payment");
-    let query_group_mismatch = query_groups.iter().any(|q| q != group);
-    let group_mismatch = non_exact_group || query_group_mismatch;
+    let group_mismatch = query_groups.iter().any(|q| q != group);
 
     let payment_keys: BTreeSet<String> = values
         .as_object()
@@ -358,11 +369,11 @@ fn detect_legacy_shop_denial(
 
     let mut details = Vec::new();
     let mut rejected_fields = Vec::new();
-    if body_group_payment || non_exact_group {
+    if body_group_payment {
         details.push(FieldError::new("group", LEGACY_DETAIL_REASON));
         rejected_fields.push("group".to_owned());
     }
-    if query_group_present || query_group_mismatch {
+    if query_group_present || group_mismatch {
         details.push(FieldError::new("query.group", LEGACY_DETAIL_REASON));
         rejected_fields.push("query.group".to_owned());
     }
@@ -544,8 +555,10 @@ async fn require_settings_manage(
             .access_denied_workflow()
             .record(
                 &actor_of(view),
+                &request_id::current_route_template()
+                    .unwrap_or_else(|| "/api/v1/admin/settings/shop".to_owned()),
                 "settings.credentials.manage",
-                entry,
+                b2b_modules::settings_audit::RequiredStaffTag::Staff,
                 request_id.as_deref(),
             )
             .await;
@@ -696,8 +709,28 @@ mod tests {
             ])
         );
 
-        // B2 回归：首尾空白与非精确 group 一律 410 命中，主码 group_mismatch，拒绝路径定位 field=group 两键。
-        for bad_group in [
+        // N2 / AC-LEGACY-09 原入参：group="miniprogram" 的支付秘密 clear 正例，
+        // 主码仍为 secret_clear_name，不被 group_mismatch 抢占，details 为 field=clear + 整数 index。
+        let d = detect_legacy_shop_denial(
+            "miniprogram",
+            &[],
+            &json!({"miniprogram_app_id":"wx123"}),
+            &["app_secret".to_owned(), "wechatpay_api_v3_key".to_owned()],
+        )
+        .expect("AC-LEGACY-09 秘密 clear 必须命中 410");
+        assert_eq!(d.primary_reason, LegacyDenyReasonCode::SecretClearName);
+        assert_eq!(
+            serde_json::to_value(&d.details).unwrap(),
+            json!([
+                {"field":"clear","index":0,"reason":LEGACY_DETAIL_REASON},
+                {"field":"clear","index":1,"reason":LEGACY_DETAIL_REASON},
+            ])
+        );
+        assert_eq!(d.rejected_fields, vec!["clear[0]", "clear[1]"]);
+
+        // N2：非精确 group 单独出现时不再被 detect_legacy_shop_denial 标为 group_mismatch；
+        // 首尾空白变体由 handler 独立 410 分支收口（见集成测试），无空白非精确 group 交由用例层 422。
+        for non_exact in [
             " payment ",
             "shop ",
             "payment\n",
@@ -706,20 +739,19 @@ mod tests {
             "miniprogram",
             "",
         ] {
-            let d = detect_legacy_shop_denial(
-                bad_group,
-                &[],
-                &json!({"shop_name":"x","cod_enabled":true}),
-                &[],
-            )
-            .unwrap_or_else(|| panic!("非精确 group {bad_group:?} 必须命中 410"));
-            assert_eq!(d.primary_reason, LegacyDenyReasonCode::GroupMismatch);
-            assert_eq!(
-                serde_json::to_value(&d.details).unwrap(),
-                json!([{"field":"group","reason":LEGACY_DETAIL_REASON}]),
-                "{bad_group:?}"
+            assert!(
+                detect_legacy_shop_denial(
+                    non_exact,
+                    &[],
+                    &json!({"miniprogram_app_id":"wx123","cod_enabled":true}),
+                    &["not_a_secret_field".to_owned()],
+                )
+                .is_none(),
+                "非精确 group {non_exact:?} 不抢占 group_mismatch"
             );
-            assert_eq!(d.rejected_fields, vec!["group"]);
+        }
+        for ws_group in [" payment ", "shop ", "payment\n", " shop"] {
+            assert_ne!(ws_group, ws_group.trim(), "{ws_group:?} 首尾含空白");
         }
     }
 }

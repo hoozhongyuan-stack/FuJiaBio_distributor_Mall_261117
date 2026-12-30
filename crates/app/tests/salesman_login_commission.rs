@@ -1513,7 +1513,7 @@ async fn salesman_commission_self_only_reversal_month_boundary_and_empty() {
             "{label} 不应可读业务员提成：{body}"
         );
     }
-    // 非业务员身份 403 均落 access.denied（与 performance 同口径：permission=sales.edit、entry=list）。
+    // 非业务员身份 403 均落 access.denied（与 performance 同口径：permission=sales.edit、真实端点模板）。
     for (identity, user_id) in [
         (format!("customer:SL{tag}customera"), customer_a.user_id),
         (format!("courier:SL{tag}boundcourier"), courier.user_id),
@@ -1523,7 +1523,7 @@ async fn salesman_commission_self_only_reversal_month_boundary_and_empty() {
             "SELECT actor_user_id, request_id, result FROM audit_logs
               WHERE action = 'access.denied' AND actor_identity = $1
                 AND after_data->>'permission_code' = 'sales.edit'
-                AND after_data->>'entry' = 'list'",
+                AND after_data->>'endpoint_template' = '/api/v1/salesman/commission'",
         )
         .bind(&identity)
         .fetch_one(&fx.pool)
@@ -1542,7 +1542,7 @@ async fn salesman_commission_self_only_reversal_month_boundary_and_empty() {
             "SELECT count(*) FROM audit_logs
               WHERE action = 'access.denied' AND actor_identity = $1
                 AND after_data->>'permission_code' = 'sales.edit'
-                AND after_data->>'entry' = 'list'",
+                AND after_data->>'endpoint_template' = '/api/v1/salesman/commission'",
         )
         .bind(&identity)
         .fetch_one(&fx.pool)
@@ -1554,7 +1554,7 @@ async fn salesman_commission_self_only_reversal_month_boundary_and_empty() {
         );
     }
 
-    // 业务员缺少 sales.edit：403 + access.denied（permission=sales.edit、entry=list）。
+    // 业务员缺少 sales.edit：403 + access.denied（permission=sales.edit、endpoint_template=/api/v1/salesman/commission）。
     let sales_noperm = seed_identity(
         &fx.pool,
         &tag,
@@ -1597,7 +1597,7 @@ async fn salesman_commission_self_only_reversal_month_boundary_and_empty() {
         "SELECT actor_user_id, request_id, result FROM audit_logs
           WHERE action = 'access.denied' AND actor_identity = $1
             AND after_data->>'permission_code' = 'sales.edit'
-            AND after_data->>'entry' = 'list'",
+            AND after_data->>'endpoint_template' = '/api/v1/salesman/commission'",
     )
     .bind(format!("salesperson:SL{tag}salesnoperm"))
     .fetch_one(&fx.pool)
@@ -1616,7 +1616,7 @@ async fn salesman_commission_self_only_reversal_month_boundary_and_empty() {
         "SELECT count(*) FROM audit_logs
           WHERE action = 'access.denied' AND actor_identity = $1
             AND after_data->>'permission_code' = 'sales.edit'
-            AND after_data->>'entry' = 'list'",
+            AND after_data->>'endpoint_template' = '/api/v1/salesman/commission'",
     )
     .bind(format!("salesperson:SL{tag}salesnoperm"))
     .fetch_one(&fx.pool)

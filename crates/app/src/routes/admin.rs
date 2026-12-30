@@ -180,8 +180,9 @@ pub async fn update_permissions(
             .access_denied_workflow()
             .record(
                 &actor_of(&view),
+                "/api/v1/admin/permission-groups/{group_id}/permissions",
                 "admin.permission",
-                AccessEntry::Detail,
+                b2b_modules::settings_audit::RequiredStaffTag::Staff,
                 rid.as_deref(),
             )
             .await;
@@ -239,8 +240,10 @@ async fn require_staff_audit_view(
             .access_denied_workflow()
             .record(
                 &actor_of(view),
+                &request_id::current_route_template()
+                    .unwrap_or_else(|| "/api/v1/admin/audit-logs".to_owned()),
                 "audit.view",
-                AccessEntry::Detail,
+                b2b_modules::settings_audit::RequiredStaffTag::Staff,
                 request_id.as_deref(),
             )
             .await;
@@ -284,7 +287,13 @@ pub(crate) async fn require_permission_with_entry(
         let request_id = request_id::current();
         state
             .access_denied_workflow()
-            .record(&actor_of(view), permission, entry, request_id.as_deref())
+            .record(
+                &actor_of(view),
+                &request_id::current_route_template().unwrap_or_else(|| "/api/v1".to_owned()),
+                permission,
+                b2b_modules::settings_audit::RequiredStaffTag::Staff,
+                request_id.as_deref(),
+            )
             .await;
         return Err(ApiError(AppError::Forbidden));
     }
@@ -313,8 +322,10 @@ pub(crate) async fn deny_customer_scope(
         .access_denied_workflow()
         .record_with_object(
             &actor_of(view),
+            &request_id::current_route_template()
+                .unwrap_or_else(|| "/api/v1/customers/{customer_id}".to_owned()),
             permission,
-            AccessEntry::Detail,
+            b2b_modules::settings_audit::RequiredStaffTag::Staff,
             "customers",
             Some(customer_id),
             request_id.as_deref(),
@@ -337,8 +348,10 @@ pub(crate) async fn deny_customer_policy(
         .access_denied_workflow()
         .record_with_object(
             &actor_of(view),
+            &request_id::current_route_template()
+                .unwrap_or_else(|| "/api/v1/customers/{customer_id}".to_owned()),
             permission,
-            AccessEntry::Detail,
+            b2b_modules::settings_audit::RequiredStaffTag::Staff,
             "customers",
             Some(customer_id),
             request_id.as_deref(),

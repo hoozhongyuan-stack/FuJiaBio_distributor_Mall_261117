@@ -201,17 +201,17 @@ async fn denied_count(
     pool: &PgPool,
     actor_user_id: i64,
     permission: &str,
-    entry: Option<&str>,
+    endpoint_template: Option<&str>,
 ) -> i64 {
-    match entry {
-        Some(entry) => sqlx::query_scalar(
+    match endpoint_template {
+        Some(endpoint_template) => sqlx::query_scalar(
             "SELECT count(*)::bigint FROM audit_logs
               WHERE action = 'access.denied' AND actor_user_id = $1
-                AND after_data->>'permission_code' = $2 AND after_data->>'entry' = $3",
+                AND after_data->>'permission_code' = $2 AND after_data->>'endpoint_template' = $3",
         )
         .bind(actor_user_id)
         .bind(permission)
-        .bind(entry)
+        .bind(endpoint_template)
         .fetch_one(pool)
         .await
         .expect("查越权审计"),
@@ -1206,7 +1206,13 @@ async fn manual_stock_in_cost_redline_permissions_bootstrap_and_nonstaff() {
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN, "无权限列表应 403：{body}");
     assert_eq!(
-        denied_count(&pool, noperm_user, "purchase.view", Some("list")).await,
+        denied_count(
+            &pool,
+            noperm_user,
+            "purchase.view",
+            Some("/api/v1/admin/manual-stock-ins"),
+        )
+        .await,
         1
     );
     let (status, body) = call(
@@ -1219,7 +1225,13 @@ async fn manual_stock_in_cost_redline_permissions_bootstrap_and_nonstaff() {
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN, "无权限详情应 403：{body}");
     assert_eq!(
-        denied_count(&pool, noperm_user, "purchase.view", Some("detail")).await,
+        denied_count(
+            &pool,
+            noperm_user,
+            "purchase.view",
+            Some("/api/v1/admin/manual-stock-ins/{doc_no}"),
+        )
+        .await,
         1
     );
     let (status, body) = create_order(
@@ -1231,7 +1243,13 @@ async fn manual_stock_in_cost_redline_permissions_bootstrap_and_nonstaff() {
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN, "无权限建单应 403：{body}");
     assert_eq!(
-        denied_count(&pool, noperm_user, "stock.operate", Some("detail")).await,
+        denied_count(
+            &pool,
+            noperm_user,
+            "stock.operate",
+            Some("/api/v1/admin/manual-stock-ins"),
+        )
+        .await,
         1
     );
     let (status, body) = confirm_order(
@@ -1243,8 +1261,14 @@ async fn manual_stock_in_cost_redline_permissions_bootstrap_and_nonstaff() {
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN, "无权限确认应 403：{body}");
     assert_eq!(
-        denied_count(&pool, noperm_user, "stock.operate", Some("detail")).await,
-        2
+        denied_count(
+            &pool,
+            noperm_user,
+            "stock.operate",
+            Some("/api/v1/admin/manual-stock-ins/{doc_no}/confirm"),
+        )
+        .await,
+        1
     );
 
     // ---- 3) 引导账号真实 PUT 授予 stock.operate + purchase.view ----
@@ -1351,7 +1375,7 @@ async fn manual_stock_in_cost_redline_permissions_bootstrap_and_nonstaff() {
         body: Option<Value>,
         key: Option<&'static str>,
         permission: &'static str,
-        entry: &'static str,
+        endpoint_template: &'static str,
     }
     let ns_cases = [
         NonStaffCase {
@@ -1361,7 +1385,7 @@ async fn manual_stock_in_cost_redline_permissions_bootstrap_and_nonstaff() {
             body: None,
             key: None,
             permission: "purchase.view",
-            entry: "list",
+            endpoint_template: "/api/v1/admin/manual-stock-ins",
         },
         NonStaffCase {
             label: "detail",
@@ -1370,7 +1394,7 @@ async fn manual_stock_in_cost_redline_permissions_bootstrap_and_nonstaff() {
             body: None,
             key: None,
             permission: "purchase.view",
-            entry: "detail",
+            endpoint_template: "/api/v1/admin/manual-stock-ins/{doc_no}",
         },
         NonStaffCase {
             label: "create",
@@ -1385,7 +1409,7 @@ async fn manual_stock_in_cost_redline_permissions_bootstrap_and_nonstaff() {
             )),
             key: Some("msi-ns-create"),
             permission: "stock.operate",
-            entry: "detail",
+            endpoint_template: "/api/v1/admin/manual-stock-ins",
         },
         NonStaffCase {
             label: "confirm",
@@ -1394,7 +1418,7 @@ async fn manual_stock_in_cost_redline_permissions_bootstrap_and_nonstaff() {
             body: None,
             key: Some("msi-ns-confirm"),
             permission: "stock.operate",
-            entry: "detail",
+            endpoint_template: "/api/v1/admin/manual-stock-ins/{doc_no}/confirm",
         },
     ];
     for case in ns_cases {
@@ -1413,10 +1437,15 @@ async fn manual_stock_in_cost_redline_permissions_bootstrap_and_nonstaff() {
             "非 Staff 调用 {} 应 403：{resp}",
             case.label
         );
-        let expected_count = if case.label == "confirm" { 2 } else { 1 };
         assert_eq!(
-            denied_count(&pool, ns_user, case.permission, Some(case.entry)).await,
-            expected_count,
+            denied_count(
+                &pool,
+                ns_user,
+                case.permission,
+                Some(case.endpoint_template),
+            )
+            .await,
+            1,
             "非 Staff 每次被拒应写一条 access.denied（{}）",
             case.label
         );

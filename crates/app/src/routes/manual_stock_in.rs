@@ -173,7 +173,14 @@ async fn require_manual_stock_permission(
         let request_id = request_id::current();
         state
             .access_denied_workflow()
-            .record(&actor_of(view), permission, entry, request_id.as_deref())
+            .record(
+                &actor_of(view),
+                &request_id::current_route_template()
+                    .unwrap_or_else(|| "/api/v1/admin/manual-stock-ins".to_owned()),
+                permission,
+                b2b_modules::settings_audit::RequiredStaffTag::Staff,
+                request_id.as_deref(),
+            )
             .await;
         return Err(ApiError(AppError::Forbidden));
     }

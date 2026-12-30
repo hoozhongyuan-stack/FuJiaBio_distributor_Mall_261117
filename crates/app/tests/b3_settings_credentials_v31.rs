@@ -882,30 +882,13 @@ async fn ac_legacy_04_to_09_priority_zero_partial_write_and_nonsecret_control() 
             ]),
         ),
         (
-            json!({"group":"shop","values":{"shop_name":"x"},"confirm":true,"clear":["app_secret","wechatpay_api_v3_key"]}),
+            json!({"group":"miniprogram","values":{"miniprogram_app_id":"wx123"},"confirm":true,"clear":["app_secret","wechatpay_api_v3_key"]}),
             "secret_clear_name",
             json!([
                 {"field":"clear","index":0,"reason":"payment_fields_require_draft_publish_flow"},
                 {"field":"clear","index":1,"reason":"payment_fields_require_draft_publish_flow"},
             ]),
             json!(["clear[0]", "clear[1]"]),
-        ),
-        // B2：group 首尾空白/非精确值命中 410，主码 group_mismatch，定位 field=group 两键。
-        (
-            json!({"group":" payment ","values":{"cod_enabled":true},"confirm":true,"clear":[]}),
-            "group_mismatch",
-            json!([
-                {"field":"group","reason":"payment_fields_require_draft_publish_flow"},
-            ]),
-            json!(["group"]),
-        ),
-        (
-            json!({"group":"shop ","values":{"shop_name":"x"},"confirm":true,"clear":[]}),
-            "group_mismatch",
-            json!([
-                {"field":"group","reason":"payment_fields_require_draft_publish_flow"},
-            ]),
-            json!(["group"]),
         ),
     ] {
         let (s, b) = m1c::call(
@@ -966,10 +949,10 @@ async fn ac_legacy_04_to_09_priority_zero_partial_write_and_nonsecret_control() 
     );
     assert_eq!(rf, json!(["query.group"]), "审计 rejected_fields：{rf}");
 
-    // AC-LEGACY-09 对照：精确 shop/trade 组且 clear 仅含非密未知键时不触发 410，走普通校验路径（422 VALIDATION_FAILED）。
+    // AC-LEGACY-09 对照：clear 仅含非密未知键时不触发 410，走普通校验路径（422 VALIDATION_FAILED）。
     for (body, tag) in [
         (
-            json!({"group":"trade","values":{"auto_confirm_days":7},"confirm":true,"clear":["not_a_secret_field"]}),
+            json!({"group":"miniprogram","values":{"miniprogram_app_id":"wx123"},"confirm":true,"clear":["not_a_secret_field"]}),
             "ctl-a",
         ),
         (
@@ -1003,6 +986,192 @@ async fn ac_legacy_04_to_09_priority_zero_partial_write_and_nonsecret_control() 
         snap_before, snap_after,
         "410 攻击后 shop_settings 不得有任何部分写入"
     );
+    m1c::reset_m1_state(&p).await;
+}
+
+/// N2 独立用例：group 首尾空白变体（" payment "、"shop " 等）单独走 410 收口，零 active 写入、
+/// 审计独立留痕；不抢占 AC-LEGACY-09 `miniprogram` 的 `secret_clear_name` 主码。
+#[tokio::test]
+#[ignore = "需要真实数据库"]
+async fn e0_3_whitespace_group_410_independent_zero_active_write() {
+    let _guard = m1c::DB_TEST_LOCK.lock().await;
+    let p = m1c::admin_pool().await;
+    m1c::reset_m1_state(&p).await;
+    let (router, _state, _) = m1c::build_m1_router(
+        &m1c::app_database_url(),
+        m1c::test_cipher(),
+        WriteFenceMode::Off,
+        false,
+        Default::default(),
+        false,
+        None,
+    )
+    .await;
+    let tag = m1c::run_tag();
+    let staff = m1c::seed_staff(
+        &p,
+        &tag,
+        "lgws",
+        &["settings.manage", m1c::M1_CODE],
+        m1c::PASSWORD,
+    )
+    .await;
+    let token = m1c::login_staff(&router, &staff.login_name, m1c::PASSWORD).await;
+
+    let (s, b) = m1c::call(
+        &router,
+        Method::PUT,
+        "/api/v1/admin/settings/shop",
+        Some(&token),
+        Some(&m1c::idem_key("ws-base")),
+        Some(json!({
+            "group":"shop",
+            "values":{
+                "shop_name":"空白变体基线","service_phone":"4000000000","service_note":"n",
+                "logo_key":"","address":"a","business_hours":"9-18","notice":"n"
+            },
+            "confirm":true,
+            "clear":[]
+        })),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "基线 shop 写入应 200：{b}");
+
+    let shop_snap_before: String =
+        sqlx::query_scalar("SELECT row_to_json(s)::text FROM shop_settings s WHERE id = 1")
+            .fetch_one(&p)
+            .await
+            .unwrap();
+    let secrets_snap_before: String = sqlx::query_scalar(
+        "SELECT COALESCE(md5(string_agg(name || ':' || encode(cipher_text, 'hex'), ',' ORDER BY name)), '') FROM app_secrets",
+    )
+    .fetch_one(&p)
+    .await
+    .unwrap();
+    let pk_snap_before: i64 = sqlx::query_scalar("SELECT count(*) FROM wechat_platform_keys")
+        .fetch_one(&p)
+        .await
+        .unwrap();
+
+    let ws_bodies = [
+        json!({"group":" payment ","values":{"cod_enabled":true},"confirm":true,"clear":[]}),
+        json!({"group":"shop ","values":{"shop_name":"x"},"confirm":true,"clear":[]}),
+        json!({"group":" payment","values":{"shop_name":"x"},"confirm":true,"clear":[]}),
+        json!({"group":"payment ","values":{},"confirm":true,"clear":[]}),
+        json!({"group":"payment\n","values":{"shop_name":"x"},"confirm":true,"clear":[]}),
+        json!({"group":"\tshop","values":{"shop_name":"x"},"confirm":true,"clear":[]}),
+        json!({"group":"shop ","values":{"shop_name":"x"},"confirm":true,"clear":["not_a_secret_field"]}),
+    ];
+    let mut expected_aud = 0i64;
+    for (idx, body) in ws_bodies.into_iter().enumerate() {
+        let (s, b) = m1c::call(
+            &router,
+            Method::PUT,
+            "/api/v1/admin/settings/shop",
+            Some(&token),
+            Some(&m1c::idem_key(&format!("ws-{idx}"))),
+            Some(body),
+        )
+        .await;
+        assert_eq!(s, StatusCode::GONE, "空白变体必须 410：{b}");
+        m1c::assert_err_shape(&b, "SETTINGS_LEGACY_WRITE_REMOVED");
+        assert_eq!(
+            b["details"],
+            json!([{"field":"group","reason":"payment_fields_require_draft_publish_flow"}]),
+            "空白变体 details 定位 field=group：{b}"
+        );
+        assert!(b.get("reason_code").is_none());
+        expected_aud += 1;
+
+        // 审计校验：每请求恰 +1，reason_code=group_mismatch（独立分支）、rejected_fields=["group"]、不挂具体 group。
+        let cnt: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM audit_logs WHERE actor_user_id = $1 AND action = 'settings.legacy_write.denied'",
+        )
+        .bind(staff.user_id)
+        .fetch_one(&p)
+        .await
+        .unwrap();
+        let (rc, rf, grp, ver): (Option<String>, Value, Option<Value>, Option<i64>) = sqlx::query_as(
+            "SELECT after_data->>'reason_code', after_data->'rejected_fields', after_data->'group', (after_data->>'schema_version')::bigint FROM audit_logs WHERE actor_user_id = $1 AND action = 'settings.legacy_write.denied' ORDER BY id DESC LIMIT 1",
+        )
+        .bind(staff.user_id)
+        .fetch_one(&p)
+        .await
+        .unwrap();
+        assert_eq!(cnt, expected_aud, "每个 Staff 空白 410 恰新增 1 条审计");
+        assert_eq!(rc.as_deref(), Some("group_mismatch"), "{rc:?}");
+        assert_eq!(rf, json!(["group"]), "{rf}");
+        assert!(grp.is_none(), "非精确 group 审计不挂 GroupKey：{grp:?}");
+        assert_eq!(ver, Some(1));
+    }
+
+    // 匿名命中空白变体同样 410，且不写审计。
+    let (s, b) = m1c::call(
+        &router,
+        Method::PUT,
+        "/api/v1/admin/settings/shop",
+        None,
+        Some(&m1c::idem_key("ws-anon")),
+        Some(json!({"group":" payment ","values":{},"confirm":true,"clear":[]})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::GONE, "匿名空白变体也 410：{b}");
+    m1c::assert_err_shape(&b, "SETTINGS_LEGACY_WRITE_REMOVED");
+    let null_actor_aud: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM audit_logs WHERE action = 'settings.legacy_write.denied' AND actor_user_id IS NULL",
+    )
+    .fetch_one(&p)
+    .await
+    .unwrap();
+    assert_eq!(null_actor_aud, 0, "匿名 410 不写审计");
+
+    // 零 active 写入断言：shop_settings / app_secrets / 平台公钥表完全不变。
+    let shop_snap_after: String =
+        sqlx::query_scalar("SELECT row_to_json(s)::text FROM shop_settings s WHERE id = 1")
+            .fetch_one(&p)
+            .await
+            .unwrap();
+    let secrets_snap_after: String = sqlx::query_scalar(
+        "SELECT COALESCE(md5(string_agg(name || ':' || encode(cipher_text, 'hex'), ',' ORDER BY name)), '') FROM app_secrets",
+    )
+    .fetch_one(&p)
+    .await
+    .unwrap();
+    let pk_snap_after: i64 = sqlx::query_scalar("SELECT count(*) FROM wechat_platform_keys")
+        .fetch_one(&p)
+        .await
+        .unwrap();
+    assert_eq!(
+        shop_snap_before, shop_snap_after,
+        "shop_settings 零 active 变化"
+    );
+    assert_eq!(
+        secrets_snap_before, secrets_snap_after,
+        "app_secrets 零 active 变化"
+    );
+    assert_eq!(pk_snap_before, pk_snap_after, "平台公钥零变化");
+
+    // 同测试内交叉确认：AC-LEGACY-09 主码 secret_clear_name 不被抢占；非密对照仍 422。
+    let (s, b) = m1c::call(
+        &router,
+        Method::PUT,
+        "/api/v1/admin/settings/shop",
+        Some(&token),
+        Some(&m1c::idem_key("ws-after-legacy09")),
+        Some(json!({"group":"miniprogram","values":{"miniprogram_app_id":"wx123"},"confirm":true,"clear":["app_secret","wechatpay_api_v3_key"]})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::GONE, "{b}");
+    let (rc, rf): (Option<String>, Value) = sqlx::query_as(
+        "SELECT after_data->>'reason_code', after_data->'rejected_fields' FROM audit_logs WHERE actor_user_id = $1 AND action = 'settings.legacy_write.denied' ORDER BY id DESC LIMIT 1",
+    )
+    .bind(staff.user_id)
+    .fetch_one(&p)
+    .await
+    .unwrap();
+    assert_eq!(rc.as_deref(), Some("secret_clear_name"), "主码不被抢占");
+    assert_eq!(rf, json!(["clear[0]", "clear[1]"]));
+
     m1c::reset_m1_state(&p).await;
 }
 
@@ -3645,7 +3814,8 @@ async fn b1_delegation_guards_and_b63_dto_closed_e8_no_legacy_unparsed() {
         vec!["order.view".to_owned()]
     );
 
-    // --- 审计类别：委派成功 grant_delegation / revoke_delegation；拒绝 *_denied；引导 grant/revoke_bootstrap ---
+    // --- N3 审计类别：委派成功使用规格 4 值内 grant_temporary/revoke_temporary；拒绝 *_delegation_denied；
+    //     普通权限编辑改用非闭集基线动作 permission_group.updated ---
     let t_del = m1c::seed_staff(&p, &tag, "b1tdel", &[], m1c::PASSWORD).await;
     let (s, b) = put_perms(
         &router,
@@ -3671,13 +3841,13 @@ async fn b1_delegation_guards_and_b63_dto_closed_e8_no_legacy_unparsed() {
         vec![m1c::M1_CODE.to_owned()]
     );
 
-    // 基线 run()：引导授予 audit.view → grant_bootstrap，再撤销 → revoke_bootstrap。
+    // 普通权限编辑（引导授予 audit.view → 撤销）：写 permission_group.updated（非 16 闭集 action）。
     let (s, b) = put_perms(&router, &boot_token, t_del.group_id, json!(["audit.view"])).await;
     assert_eq!(s, StatusCode::OK, "基线授予 audit.view 应 200：{b}");
     let (s, b) = put_perms(&router, &boot_token, t_del.group_id, json!([])).await;
     assert_eq!(s, StatusCode::OK, "基线撤销 audit.view 应 200：{b}");
 
-    // --- B6.3：access.denied 两类写侧（AccessDeniedWorkflow 与 SettingsConfigWorkflow::record_access_denied） ---
+    // --- access.denied 多写侧（路由 require_permission、端点 Staff 守卫、用例层非 Staff） ---
     let t_plain_token = m1c::login_staff(&router, &t_ns_target.login_name, m1c::PASSWORD).await;
     let (s, _) = m1c::get(&router, "/api/v1/admin/audit-logs", &t_plain_token).await;
     assert_eq!(s, StatusCode::FORBIDDEN);
@@ -3689,7 +3859,7 @@ async fn b1_delegation_guards_and_b63_dto_closed_e8_no_legacy_unparsed() {
     .await;
     assert_eq!(s, StatusCode::FORBIDDEN);
 
-    // 无 permission.change.denied 行；所有新写 permission.change / access.denied 都是版本化 DTO。
+    // 无 permission.change.denied 行；普通编辑不再混入 permission.change。
     let legacy_denied_count: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM audit_logs WHERE id > $1 AND action = 'permission.change.denied'",
     )
@@ -3701,7 +3871,60 @@ async fn b1_delegation_guards_and_b63_dto_closed_e8_no_legacy_unparsed() {
         legacy_denied_count, 0,
         "不得再产生 permission.change.denied 审计"
     );
+    let mixed_normal_in_pc: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM audit_logs WHERE id > $1 AND action = 'permission.change' AND (result = 'ok' AND after_data->>'permission_code' <> $2)",
+    )
+    .bind(start_max_id)
+    .bind(m1c::M1_CODE)
+    .fetch_one(&p)
+    .await
+    .unwrap();
+    assert_eq!(
+        mixed_normal_in_pc, 0,
+        "普通权限编辑不得写 permission.change（除凭据码委派）"
+    );
 
+    // 1) 普通权限编辑 permission_group.updated：E8 走脱敏投影，不落 legacy_unparsed、不含规格外枚举。
+    let pg_rows: Vec<(i64, Option<Value>, Option<Value>)> = sqlx::query_as(
+        "SELECT id, before_data, after_data FROM audit_logs WHERE id > $1 AND action = 'permission_group.updated' AND object_id = $2 ORDER BY id",
+    )
+    .bind(start_max_id)
+    .bind(t_del.group_id)
+    .fetch_all(&p)
+    .await
+    .unwrap();
+    assert_eq!(
+        pg_rows.len(),
+        2,
+        "audit.view 授予与撤销应各写 1 条 permission_group.updated：{}",
+        pg_rows.len()
+    );
+    for (id, before, after) in &pg_rows {
+        let after = after.as_ref().expect("permission_group.updated after_data");
+        assert!(
+            after.get("kind").is_none(),
+            "非闭集 action 不带内部 kind 标签"
+        );
+        assert!(after.get("change").is_none());
+        assert!(after["permissions"].is_array(), "{after}");
+        assert!(
+            before.as_ref().is_some_and(|b| b.get("kind").is_none()),
+            "before_data 应为普通脱敏对象"
+        );
+        let (s, e8) = m1c::get(
+            &router,
+            &format!("/api/v1/admin/audit-logs/{id}"),
+            &boot_token,
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "E8 详情 200：{e8}");
+        assert_ne!(e8["after_data"]["kind"], "legacy_unparsed", "{e8}");
+        assert_ne!(e8["before_data"]["kind"], "legacy_unparsed", "{e8}");
+        assert!(e8["after_data"]["permissions"].is_array(), "{e8}");
+        assert!(e8["after_data"].get("change").is_none(), "{e8}");
+    }
+
+    // 2) permission.change 与 access.denied：版本化 DTO 写侧 + E8 读回不落 legacy_unparsed。
     let rows: Vec<(i64, String, Option<Value>, Option<Value>)> = sqlx::query_as(
         "SELECT id, action, before_data, after_data FROM audit_logs WHERE id > $1 AND action IN ('permission.change', 'access.denied') ORDER BY id",
     )
@@ -3709,18 +3932,23 @@ async fn b1_delegation_guards_and_b63_dto_closed_e8_no_legacy_unparsed() {
     .fetch_all(&p)
     .await
     .unwrap();
-    assert!(
-        rows.len() >= 11,
-        "应产生足够 permission.change / access.denied 行（7 条 permission.change + 4 条 access.denied）：{}",
-        rows.len()
-    );
 
+    let allowed_changes: std::collections::BTreeSet<&str> = [
+        "grant_temporary",
+        "revoke_temporary",
+        "grant_delegation_denied",
+        "revoke_delegation_denied",
+    ]
+    .into_iter()
+    .collect();
     let mut change_kinds = std::collections::BTreeSet::new();
+    let mut endpoint_templates = std::collections::BTreeSet::new();
+    let mut pc_count = 0usize;
     let mut saw_access_denied = 0usize;
     for (id, action, before, after) in &rows {
         assert!(
             before.is_none(),
-            "版本化审计 before_data 应为 NULL 以免 E8 legacy_unparsed：id={id}"
+            "版本化审计 before_data 应为 NULL：id={id}"
         );
         let after = after
             .as_ref()
@@ -3730,21 +3958,31 @@ async fn b1_delegation_guards_and_b63_dto_closed_e8_no_legacy_unparsed() {
             "写侧必须带 schema_version=1：id={id} {after}"
         );
         if action == "permission.change" {
-            change_kinds.insert(after["change"].as_str().unwrap_or("").to_owned());
+            pc_count += 1;
+            let change = after["change"].as_str().unwrap_or("");
+            assert!(
+                allowed_changes.contains(change),
+                "change={change:?} 必须在 R3.6.2 四值闭集内（无 grant_delegation/grant_bootstrap 等私扩枚举）：id={id}"
+            );
+            change_kinds.insert(change.to_owned());
             assert_eq!(after["kind"], "permission.change");
         } else {
             saw_access_denied += 1;
             assert_eq!(after["kind"], "access.denied");
             assert_eq!(after["required_identity_kind"], "staff");
             assert!(
-                after["endpoint_template"]
-                    .as_str()
-                    .unwrap_or("")
-                    .starts_with('/')
+                after.get("entry").is_none(),
+                "N3 AccessDenied DTO 已去 entry 字段：id={id} {after}"
             );
+            let tpl = after["endpoint_template"].as_str().unwrap_or("");
+            assert!(
+                tpl.starts_with("/api/v1/") && tpl != "/api/v1/" && !tpl.contains('?'),
+                "endpoint_template 必须是真实路由模板而非伪路由：{tpl}"
+            );
+            endpoint_templates.insert(tpl.to_owned());
         }
 
-        // E8 读回：after_data 与 before_data 均不落 legacy_unparsed。
+        // E8 读回：after_data 与 before_data 均不落 legacy_unparsed，且不出现规格外枚举。
         let (s, e8) = m1c::get(
             &router,
             &format!("/api/v1/admin/audit-logs/{id}"),
@@ -3766,22 +4004,36 @@ async fn b1_delegation_guards_and_b63_dto_closed_e8_no_legacy_unparsed() {
             !e8["before_data"].is_object() || e8["before_data"]["kind"] != "legacy_unparsed",
             "E8 before_data 落 legacy_unparsed id={id}：{e8}"
         );
+        if action == "permission.change" {
+            assert_eq!(e8["after_data"]["change"], after["change"], "{e8}");
+        } else {
+            assert_eq!(
+                e8["after_data"]["endpoint_template"], after["endpoint_template"],
+                "{e8}"
+            );
+            assert_eq!(e8["after_data"]["required_identity_kind"], "staff", "{e8}");
+            assert!(e8["after_data"].get("entry").is_none(), "{e8}");
+        }
     }
-    for expected in [
-        "grant_delegation",
-        "revoke_delegation",
-        "grant_delegation_denied",
-        "revoke_delegation_denied",
-        "grant_bootstrap",
-        "revoke_bootstrap",
-    ] {
+    assert!(pc_count >= 5, "permission.change 行数不足：{pc_count}");
+    for expected in allowed_changes {
         assert!(
             change_kinds.contains(expected),
-            "缺少 change={expected}，实得 {change_kinds:?}"
+            "缺少规格内 change={expected}，实得 {change_kinds:?}"
         );
     }
     assert!(
         saw_access_denied >= 4,
         "AccessDenied DTO 覆盖行数不足：{saw_access_denied}"
     );
+    for expected_tpl in [
+        "/api/v1/admin/permission-groups/{group_id}/permissions",
+        "/api/v1/admin/audit-logs",
+        "/api/v1/admin/settings/capabilities",
+    ] {
+        assert!(
+            endpoint_templates.contains(expected_tpl),
+            "缺少真实路由模板 {expected_tpl}，实得 {endpoint_templates:?}"
+        );
+    }
 }

@@ -208,14 +208,6 @@ pub enum PermissionChangeKind {
     GrantTemporary,
     #[serde(rename = "revoke_temporary")]
     RevokeTemporary,
-    #[serde(rename = "grant_bootstrap")]
-    GrantBootstrap,
-    #[serde(rename = "revoke_bootstrap")]
-    RevokeBootstrap,
-    #[serde(rename = "grant_delegation")]
-    GrantDelegation,
-    #[serde(rename = "revoke_delegation")]
-    RevokeDelegation,
     #[serde(rename = "grant_delegation_denied")]
     GrantDelegationDenied,
     #[serde(rename = "revoke_delegation_denied")]
@@ -359,8 +351,6 @@ pub enum ConfigAuditDTO {
         required_identity_kind: RequiredStaffTag,
         #[serde(skip_serializing_if = "Option::is_none")]
         permission_code: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        entry: Option<String>,
     },
     #[serde(rename = "settings.legacy_write.denied")]
     SettingsLegacyWriteDenied {
@@ -542,7 +532,6 @@ impl ConfigAuditDTO {
             Self::AccessDenied {
                 endpoint_template,
                 permission_code,
-                entry,
                 ..
             } => {
                 if !endpoint_template.starts_with('/')
@@ -556,11 +545,6 @@ impl ConfigAuditDTO {
                 if let Some(code) = permission_code {
                     if !is_safe_permission_code(code) {
                         return Err("permission_code not in whitelist");
-                    }
-                }
-                if let Some(e) = entry {
-                    if !matches!(e.as_str(), "list" | "detail" | "export" | "attachment") {
-                        return Err("entry outside AccessEntry whitelist");
                     }
                 }
             }
@@ -876,14 +860,10 @@ mod b63_permission_kind_tests {
     use super::{ConfigAuditDTO, PermissionChangeKind, RequiredStaffTag};
 
     #[test]
-    fn permission_change_kind_eight_variants_and_access_denied_dto() {
+    fn permission_change_kind_four_spec_variants_and_access_denied_dto() {
         let expected = [
             (PermissionChangeKind::GrantTemporary, "grant_temporary"),
             (PermissionChangeKind::RevokeTemporary, "revoke_temporary"),
-            (PermissionChangeKind::GrantBootstrap, "grant_bootstrap"),
-            (PermissionChangeKind::RevokeBootstrap, "revoke_bootstrap"),
-            (PermissionChangeKind::GrantDelegation, "grant_delegation"),
-            (PermissionChangeKind::RevokeDelegation, "revoke_delegation"),
             (
                 PermissionChangeKind::GrantDelegationDenied,
                 "grant_delegation_denied",
@@ -914,16 +894,32 @@ mod b63_permission_kind_tests {
             assert!(dto.to_audit_json("failed").is_ok());
         }
 
+        for forbidden in [
+            "grant_bootstrap",
+            "revoke_bootstrap",
+            "grant_delegation",
+            "revoke_delegation",
+        ] {
+            assert!(
+                serde_json::from_value::<PermissionChangeKind>(serde_json::json!(forbidden))
+                    .is_err(),
+                "规格外枚举 {forbidden} 不得反序列化成功"
+            );
+        }
+
         let ad = ConfigAuditDTO::AccessDenied {
-            endpoint_template: "/api/v1/admin/permission-groups".to_owned(),
+            endpoint_template: "/api/v1/admin/permission-groups/{group_id}/permissions".to_owned(),
             required_identity_kind: RequiredStaffTag::Staff,
             permission_code: Some("order.view".to_owned()),
-            entry: Some("detail".to_owned()),
         };
         assert!(ad.to_audit_json("failed").is_ok());
         assert!(
             ad.to_audit_json("ok").is_err(),
             "access.denied 仅允许 failed result"
         );
+        // 携带规格外 entry 字段的旧载荷反序列化失败 → 读侧投影 legacy_unparsed，新写侧绝不产出 entry。
+        let mut ad_json = serde_json::to_value(&ad).unwrap();
+        ad_json["entry"] = serde_json::json!("detail");
+        assert!(serde_json::from_value::<ConfigAuditDTO>(ad_json).is_err());
     }
 }

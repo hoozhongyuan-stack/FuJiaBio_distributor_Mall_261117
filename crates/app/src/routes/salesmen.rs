@@ -198,7 +198,7 @@ async fn map_workflow_error(
     state: &AppState,
     view: &SessionView,
     object_id: Option<i64>,
-    entry: AccessEntry,
+    _entry: AccessEntry,
 ) -> ApiError {
     if matches!(err, AppError::Forbidden) {
         let request_id = request_id::current();
@@ -206,8 +206,10 @@ async fn map_workflow_error(
             .access_denied_workflow()
             .record_with_object(
                 &actor_of(view),
+                &request_id::current_route_template()
+                    .unwrap_or_else(|| "/api/v1/admin/salesmen".to_owned()),
                 "salesman.manage",
-                entry,
+                b2b_modules::settings_audit::RequiredStaffTag::Staff,
                 "salesperson",
                 object_id,
                 request_id.as_deref(),

@@ -314,12 +314,11 @@ impl UpdatePermissionsWorkflow {
         actor: &AuditActor,
         request_id: Option<&str>,
     ) {
-        let endpoint_template = format!("/api/v1/admin/permission-groups/{group_id}/permissions");
+        let endpoint_template = "/api/v1/admin/permission-groups/{group_id}/permissions".to_owned();
         let dto = ConfigAuditDTO::AccessDenied {
             endpoint_template,
             required_identity_kind: RequiredStaffTag::Staff,
             permission_code: Some("admin.permission".to_owned()),
-            entry: Some("detail".to_owned()),
         };
         let res = async {
             let payload = dto
@@ -598,11 +597,12 @@ impl UpdatePermissionsWorkflow {
             self.identity.bump_auth_version(tx, *member).await?;
         }
 
+        // N3：R3.6.2 收敛 4 值闭集，委派成功留痕使用规格既有 grant_temporary / revoke_temporary。
         let dto = ConfigAuditDTO::PermissionChange {
             change: if is_grant {
-                PermissionChangeKind::GrantDelegation
+                PermissionChangeKind::GrantTemporary
             } else {
-                PermissionChangeKind::RevokeDelegation
+                PermissionChangeKind::RevokeTemporary
             },
             group_id,
             permission_code: SETTINGS_CREDENTIALS_MANAGE_PERMISSION.to_owned(),
@@ -682,55 +682,23 @@ impl UpdatePermissionsWorkflow {
             self.identity.bump_auth_version(tx, *member).await?;
         }
 
-        let is_grant = permissions
-            .iter()
-            .any(|code| !before.permissions.iter().any(|b| b == code));
-        let changed_codes: Vec<&String> = permissions
-            .iter()
-            .filter(|code| !before.permissions.contains(code))
-            .chain(
-                before
-                    .permissions
-                    .iter()
-                    .filter(|code| !permissions.contains(code)),
-            )
-            .collect();
-        let touches_bootstrap = changed_codes
-            .iter()
-            .any(|code| BOOTSTRAP_GRANTABLE_PERMISSIONS.contains(&code.as_str()));
-        let change = match (touches_bootstrap, is_grant) {
-            (true, true) => PermissionChangeKind::GrantBootstrap,
-            (true, false) => PermissionChangeKind::RevokeBootstrap,
-            (false, true) => PermissionChangeKind::GrantDelegation,
-            (false, false) => PermissionChangeKind::RevokeDelegation,
-        };
-        let permission_code = changed_codes
-            .first()
-            .map(|code| (*code).clone())
-            .or_else(|| permissions.first().cloned())
-            .unwrap_or_else(|| SETTINGS_MANAGE_PERMISSION.to_owned());
-        let dto = ConfigAuditDTO::PermissionChange {
-            change,
-            group_id,
-            permission_code,
-            before_permissions: before.permissions.clone(),
-            after_permissions: permissions.clone(),
-            change_ticket: None,
-            target_identity_ids: Some(members.iter().map(|member| member.get()).collect()),
-            customer_owner_group_id: None,
-            reason_code: None,
-            expires_at: None,
-            revoked_by: None,
-        };
-        let payload = dto
-            .to_audit_json("ok")
-            .map_err(|err| AppError::Internal(format!("permission audit dto invalid: {err}")))?;
-
-        let mut audit = AuditEntry::ok("permission.change", "permission_group", Some(group_id));
+        // N3（方案 A）：普通权限编辑不属于 R3.6.2 permission.change 4 值闭集，不塞入 permission.change，
+        // 改用基线业务动作 `permission_group.updated`（非 16 闭集 action，E8 走脱敏投影而非 legacy_unparsed）。
+        let mut audit = AuditEntry::ok(
+            "permission_group.updated",
+            "permission_group",
+            Some(group_id),
+        );
         audit.actor_user_id = actor.user_id;
         audit.actor_identity = actor.identity.clone();
-        audit.before_data = None;
-        audit.after_data = Some(payload);
+        audit.before_data = Some(json!({
+            "group_id": group_id,
+            "permissions": before.permissions,
+        }));
+        audit.after_data = Some(json!({
+            "group_id": group_id,
+            "permissions": permissions,
+        }));
         audit.request_id = request_id.map(str::to_owned);
         self.platform.append_audit(tx, &audit).await?;
 

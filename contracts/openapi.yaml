@@ -255,7 +255,7 @@ paths:
         的引导账号可向**非本组**目标组受控授予（即使引导账号自身未持有该码；同事务 bump
         `auth_version` + 写 `permission.change` 审计 + 投递 `permission.changed` outbox），
         普通持有者不得转授；目标组含非 Staff 身份（如 `salesperson`/`courier` 成员）时
-        403 并写 `permission.change.denied`（防止业务员被配上后 `scope=all` 管全员）。
+        403 并写 `permission.change`（`result=failed`，防止业务员被配上后 `scope=all` 管全员）。
       parameters:
         - name: group_id
           in: path

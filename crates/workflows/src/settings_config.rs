@@ -451,7 +451,6 @@ impl SettingsConfigWorkflow {
             endpoint_template: endpoint_template.chars().take(200).collect(),
             required_identity_kind: RequiredStaffTag::Staff,
             permission_code: code,
-            entry: None,
         };
         self.write_failed_audit_best_effort(Some(session), &dto, "endpoint", None, request_id)
             .await;
@@ -719,13 +718,9 @@ impl SnapshotSync for ConfigSnapshotSync {
         tx: &'a mut dyn TransactionHandle,
     ) -> BoxFuture<'a, Result<Arc<ConfigSnapshot>, AppError>> {
         Box::pin(async move {
-            // B5：轻量路径（报价/下单/退款事务内同步）同样执行到期清理与审计；不加行锁避免改变业务锁序。
-            if let Err(err) =
-                cleanup_expired_previous_in_tx(tx, self.clock.now(), &self.settings_config, false)
-                    .await
-            {
-                tracing::warn!(error = %err, "轻量路径 previous APIv3 到期清理失败（继续刷新快照）");
-            }
+            // N1：业务事务内的节流同步严格只读，不做 previous 到期写清理（避免锁序反转、
+            // 写冲突死锁及吞 SQL 错误后复用已进入 aborted 状态的 tx 触发 25P02）。
+            // DB 清理只放独立短事务（后台 sync_now / 周期同步）与已先锁 shop_settings 的发布事务。
             self.refresh_on_tx(tx).await
         })
     }
@@ -1954,14 +1949,17 @@ fn bool_from_map(map: &Map<String, Value>, key: &str, fallback: bool) -> bool {
     map.get(key).and_then(Value::as_bool).unwrap_or(fallback)
 }
 
-/// B5：在当前事务内执行 previous APIv3 到期清理（删除 previous 密文行、清空到期时间、写 `secret.cleared`）。
+/// B5/N1：执行 previous APIv3 到期清理（删除 previous 密文行、清空到期时间、按需写 `secret.cleared`）。
+///
+/// 锁序固定先 `shop_settings FOR UPDATE` 再删 `app_secrets`（与发布事务一致）；并发清理在同一行锁上串行，
+/// 后到者在 READ COMMITTED 下读到 `exp = NULL` 直接提前返回。`secret.cleared` 仅在 `deleted == true` 时写。
+/// 所有 SQL 错误一律返回调用方回滚整个短事务，绝不吞错后继续复用同一 `tx`。
 async fn cleanup_expired_previous_in_tx(
     tx: &mut dyn TransactionHandle,
     now: DateTime<Utc>,
     settings_config: &SettingsConfigFacade,
-    lock_row: bool,
 ) -> Result<bool, AppError> {
-    let shop = settings_config.load_shop_config(tx, lock_row).await?;
+    let shop = settings_config.load_shop_config(tx, true).await?;
     if shop.apiv3_previous_expires_at.is_none_or(|exp| exp > now) {
         return Ok(false);
     }
@@ -1969,6 +1967,9 @@ async fn cleanup_expired_previous_in_tx(
         .delete_active_secret(tx, "wechatpay_api_v3_key_previous")
         .await?;
     settings_config.set_apiv3_previous_expiry(tx, None).await?;
+    if !deleted {
+        return Ok(false);
+    }
     let dto = ConfigAuditDTO::SecretCleared {
         name: SecretName::new("wechatpay_api_v3_key_previous")?,
         reason_code: SecretClearReason::PreviousWindowExpired,
@@ -1988,7 +1989,7 @@ async fn cleanup_expired_previous_in_tx(
         request_id: None,
     };
     settings_config.insert_settings_audit(tx, &entry).await?;
-    Ok(deleted)
+    Ok(true)
 }
 
 /// B5：独立短事务执行 previous APIv3 到期清理，返回是否删除了 previous 密文行。
@@ -1999,13 +2000,15 @@ async fn cleanup_expired_previous_standalone(
 ) -> Result<bool, AppError> {
     let now = clock.now();
     let mut tx = uow.begin().await?;
-    match cleanup_expired_previous_in_tx(&mut *tx, now, settings_config, true).await {
+    match cleanup_expired_previous_in_tx(&mut *tx, now, settings_config).await {
         Ok(deleted) => {
             tx.commit().await?;
             Ok(deleted)
         }
         Err(err) => {
-            let _ = tx.rollback().await;
+            if let Err(rb_err) = tx.rollback().await {
+                tracing::warn!(error = %rb_err, "previous APIv3 到期清理失败后回滚也失败");
+            }
             Err(err)
         }
     }
