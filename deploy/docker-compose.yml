@@ -35,7 +35,10 @@ services:
       B2B_LOGIN_PASSWORD: ${B2B_LOGIN_PASSWORD}
       B2B_MIGRATOR_PASSWORD: ${B2B_MIGRATOR_PASSWORD}
     volumes:
-      - pgdata:/var/lib/postgresql/data
+      # PG 18 官方镜像改用 pg_ctlcluster 兼容布局（默认 PGDATA=/var/lib/postgresql/18/docker）：
+      # 若仍把卷挂到旧路径 /var/lib/postgresql/data，entrypoint 会判为旧数据挂载点并拒绝启动（exit 1）。
+      # 官方建议把单一卷挂在 /var/lib/postgresql，PGDATA 子目录随卷持久化，升级主版本亦可 pg_upgrade --link。
+      - pgdata:/var/lib/postgresql
       # initdb 只做角色引导（口令注入），不建任何业务表：
       # 建表唯一路径是下面的 migrate 服务，避免「initdb + migrate」双路径。
       - ./postgres/10_bootstrap_roles.sh:/docker-entrypoint-initdb.d/10_bootstrap_roles.sh:ro
@@ -44,6 +47,7 @@ services:
       interval: 10s
       timeout: 3s
       retries: 10
+      start_period: 30s
     restart: unless-stopped
 
   # 一次性迁移：建表 + 登记 schema_migrations。app 必须等它成功退出后才启动。
