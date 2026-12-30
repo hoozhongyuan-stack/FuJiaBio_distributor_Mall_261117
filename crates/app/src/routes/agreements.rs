@@ -213,8 +213,10 @@ async fn require_agreement_manage(
             .access_denied_workflow()
             .record(
                 &actor_of(view),
+                &request_id::current_route_template()
+                    .unwrap_or_else(|| "/api/v1/admin/agreements".to_owned()),
                 "agreement.manage",
-                entry,
+                b2b_modules::settings_audit::RequiredStaffTag::Staff,
                 request_id.as_deref(),
             )
             .await;

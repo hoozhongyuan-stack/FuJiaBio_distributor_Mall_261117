@@ -39,6 +39,10 @@ struct ErrorBody {
     details: Option<Vec<FieldError>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     retry_after_seconds: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    current_version: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    current_draft_revision: Option<i64>,
 }
 
 impl From<AppError> for ApiError {
@@ -87,6 +91,8 @@ impl IntoResponse for ApiError {
             allowed_actions,
             details: self.0.field_errors(),
             retry_after_seconds: self.0.retry_after_seconds(),
+            current_version: self.0.current_version(),
+            current_draft_revision: self.0.current_draft_revision(),
         };
 
         let mut response = (status, Json(body)).into_response();

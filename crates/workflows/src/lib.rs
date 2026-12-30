@@ -55,6 +55,7 @@ pub mod salesman_admin;
 pub mod salesman_commission;
 pub mod session_check;
 pub mod settings_admin;
+pub mod settings_config;
 pub mod settlement;
 pub mod sign;
 pub mod stock_ops;
@@ -220,7 +221,7 @@ pub use session_check::SessionAuthenticator;
 pub use settings_admin::{
     SECRET_AMAP_KEY, SECRET_AMAP_SECURITY_CODE, SECRET_MINIPROGRAM_APP_SECRET,
     SECRET_WECHATPAY_API_V3_KEY, SETTINGS_MAP_UPDATE_SCOPE, SETTINGS_MINIPROGRAM_UPDATE_SCOPE,
-    SETTINGS_SHOP_UPDATE_SCOPE, SettingsAdminWorkflow, UpdateMapSettingsRequest,
+    SETTINGS_SHOP_UPDATE_SCOPE, SettingsAdminWorkflow, SettingsGroup, UpdateMapSettingsRequest,
     UpdateMiniprogramSettingsRequest, UpdateShopSettingsRequest,
 };
 pub use settlement::{

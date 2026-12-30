@@ -19,6 +19,7 @@ use b2b_core::auth::verify_password;
 use b2b_core::ports::UnitOfWork;
 use b2b_core::quote_version_hash;
 use b2b_core::{AppError, FieldError, SecretCipher, TransactionHandle, mask_secret};
+use b2b_modules::settings_audit::{ConfigAuditDTO, ConfirmDenyReason};
 use b2b_modules::{
     AuditEntry, AuditResult, IdempotencyOutcome, IdentityFacade, IdentityKind, InvoiceFacade,
     PaymentSettingsUpdate, PlatformFacade, SecretRecord, SessionView, SettingsFacade,
@@ -52,26 +53,34 @@ const MAX_APP_ID_CHARS: usize = 64;
 
 /// 设置分组。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum SettingsGroup {
+pub enum SettingsGroup {
     Shop,
     Trade,
     Payment,
 }
 
 impl SettingsGroup {
-    fn parse(raw: &str) -> Result<Self, AppError> {
-        match raw.trim() {
-            "shop" => Ok(Self::Shop),
-            "trade" => Ok(Self::Trade),
-            "payment" => Ok(Self::Payment),
-            other => Err(AppError::Validation(vec![FieldError::new(
-                "group",
-                format!("只支持 shop / trade / payment，收到 {other}"),
-            )])),
+    /// 仅接受精确 `shop` / `trade` / `payment`（不做 trim，首尾空白一律拒绝）。
+    #[must_use]
+    pub fn parse_exact(raw: &str) -> Option<Self> {
+        match raw {
+            "shop" => Some(Self::Shop),
+            "trade" => Some(Self::Trade),
+            "payment" => Some(Self::Payment),
+            _ => None,
         }
     }
 
-    const fn as_str(self) -> &'static str {
+    fn parse(raw: &str) -> Result<Self, AppError> {
+        Self::parse_exact(raw).ok_or_else(|| {
+            AppError::Validation(vec![FieldError::new(
+                "group",
+                format!("只支持精确 shop / trade / payment，收到 {raw}"),
+            )])
+        })
+    }
+
+    pub const fn as_str(self) -> &'static str {
         match self {
             Self::Shop => "shop",
             Self::Trade => "trade",
@@ -206,7 +215,7 @@ impl SettingsAdminWorkflow {
         group: &str,
     ) -> Result<Value, AppError> {
         let session = session.ok_or(AppError::AuthRequired)?;
-        ensure_settings_manage(session)?;
+        ensure_settings_read(session)?;
         let group = SettingsGroup::parse(group)?;
         let mut tx = self.uow.begin().await?;
         let result = async {
@@ -544,7 +553,7 @@ impl SettingsAdminWorkflow {
         session: Option<&SessionView>,
     ) -> Result<Value, AppError> {
         let session = session.ok_or(AppError::AuthRequired)?;
-        ensure_settings_manage(session)?;
+        ensure_settings_read(session)?;
         let cipher = self.cipher()?;
         let mut tx = self.uow.begin().await?;
         let result = async {
@@ -734,7 +743,7 @@ impl SettingsAdminWorkflow {
     /// 读取地图凭据（`GET /admin/settings/map`）：只回掩码/已配置。
     pub async fn get_map_settings(&self, session: Option<&SessionView>) -> Result<Value, AppError> {
         let session = session.ok_or(AppError::AuthRequired)?;
-        ensure_settings_manage(session)?;
+        ensure_settings_read(session)?;
         let cipher = self.cipher()?;
         let names = map_secret_names();
         let mut tx = self.uow.begin().await?;
@@ -982,122 +991,15 @@ impl SettingsAdminWorkflow {
         password: Option<&str>,
         request_id: Option<&str>,
     ) -> Result<(), AppError> {
-        let subject = format!("settings.confirm:{}", session.session.identity_code);
-        if let Some(state) = self
-            .platform
-            .peek_rate_limit(&subject, "settings.confirm", LOGIN_WINDOW_SECONDS)
-            .await?
-        {
-            if is_locked_out(state.hits) {
-                let retry_after_seconds = lock_seconds(state.hits, state.retry_after_seconds);
-                self.audit_rejected(
-                    session,
-                    "settings.confirm.denied",
-                    "shop_settings",
-                    Some(1),
-                    json!({
-                        "group": "payment",
-                        "reason": "rate_limited",
-                        "retry_after_seconds": retry_after_seconds,
-                    }),
-                    request_id,
-                )
-                .await;
-                return Err(AppError::RateLimited {
-                    retry_after_seconds,
-                });
-            }
-        }
-
-        // 与登录口径对齐：口令不做 trim（首尾空白属于口令本身）。
-        let Some(password) = password.filter(|value| !value.is_empty()) else {
-            self.audit_rejected(
-                session,
-                "settings.confirm.denied",
-                "shop_settings",
-                Some(1),
-                json!({
-                    "group": "payment",
-                    "reason": "password_required",
-                }),
-                request_id,
-            )
-            .await;
-            return Err(AppError::Validation(vec![FieldError::new(
-                "current_password",
-                "支付设置保存必须输入当前登录密码",
-            )]));
-        };
-
-        // 只读事务取口令摘要，随后立即回滚释放连接；Argon2 校验在事务外执行。
-        let hash = {
-            let mut tx = self.uow.begin().await?;
-            let result = self
-                .identity
-                .find_staff_password_hash(&mut *tx, session.session.identity_id)
-                .await;
-            if let Err(err) = tx.rollback().await {
-                warn!(error = %err, "读取口令摘要后回滚失败");
-            }
-            result?
-        };
-        let valid = hash
-            .as_deref()
-            .is_some_and(|hash| verify_password(password, hash));
-        if !valid {
-            let outcome = self
-                .platform
-                .hit_rate_limit(
-                    &subject,
-                    "settings.confirm",
-                    LOGIN_WINDOW_SECONDS,
-                    LOGIN_FAILURE_LIMIT,
-                )
-                .await?;
-            if is_locked_out(outcome.hits) {
-                let retry_after_seconds = lock_seconds(outcome.hits, outcome.retry_after_seconds);
-                self.audit_rejected(
-                    session,
-                    "settings.confirm.denied",
-                    "shop_settings",
-                    Some(1),
-                    json!({
-                        "group": "payment",
-                        "reason": "rate_limited",
-                        "retry_after_seconds": retry_after_seconds,
-                    }),
-                    request_id,
-                )
-                .await;
-                return Err(AppError::RateLimited {
-                    retry_after_seconds,
-                });
-            }
-            self.audit_rejected(
-                session,
-                "settings.confirm.denied",
-                "shop_settings",
-                Some(1),
-                json!({
-                    "group": "payment",
-                    "reason": "password_mismatch",
-                }),
-                request_id,
-            )
-            .await;
-            return Err(AppError::Validation(vec![FieldError::new(
-                "current_password",
-                "当前登录密码不正确",
-            )]));
-        }
-        if let Err(err) = self
-            .platform
-            .clear_rate_limit(&subject, "settings.confirm")
-            .await
-        {
-            warn!(error = %err, "密码二次确认成功后清零失败计数失败");
-        }
-        Ok(())
+        confirm_current_password_shared(
+            self.uow.as_ref(),
+            self.platform.as_ref(),
+            self.identity.as_ref(),
+            session,
+            password,
+            request_id,
+        )
+        .await
     }
 
     /// 二次确认失败（confirm=false / 密码错）写拒绝审计：独立事务提交，
@@ -1236,6 +1138,17 @@ fn map_secret_names() -> Vec<String> {
         SECRET_AMAP_KEY.to_owned(),
         SECRET_AMAP_SECURITY_CODE.to_owned(),
     ]
+}
+
+fn ensure_settings_read(session: &SessionView) -> Result<(), AppError> {
+    // R1.1：旧 GET 只读允许 settings.manage 或 settings.credentials.manage（任一），仅限 Staff。
+    if session.session.identity_kind != IdentityKind::Staff
+        || (!session.group.has_permission(SETTINGS_MANAGE_PERMISSION)
+            && !session.group.has_permission("settings.credentials.manage"))
+    {
+        return Err(AppError::Forbidden);
+    }
+    Ok(())
 }
 
 fn ensure_settings_manage(session: &SessionView) -> Result<(), AppError> {
@@ -1752,6 +1665,158 @@ fn fill_actor(audit: &mut AuditEntry, session: &SessionView, request_id: Option<
     ));
     audit.result = AuditResult::Ok;
     audit.request_id = request_id.map(str::to_owned);
+}
+
+/// 支付段当前登录密码二次确认（供设置直写与新草稿/发布链路共用）：
+/// - Argon2 校验在事务外执行，不占事务连接；
+/// - 复用登录失败限频口径（60s 窗口 / 10 次上限，超限 429 + Retry-After）；
+/// - 失败写独立事务 `settings.confirm.denied` 审计（绝不记口令明文）。
+pub async fn confirm_current_password_shared(
+    uow: &dyn UnitOfWork,
+    platform: &PlatformFacade,
+    identity: &IdentityFacade,
+    session: &SessionView,
+    password: Option<&str>,
+    request_id: Option<&str>,
+) -> Result<(), AppError> {
+    let subject = format!("settings.confirm:{}", session.session.identity_code);
+    if let Some(state) = platform
+        .peek_rate_limit(&subject, "settings.confirm", LOGIN_WINDOW_SECONDS)
+        .await?
+    {
+        if is_locked_out(state.hits) {
+            let retry_after_seconds = lock_seconds(state.hits, state.retry_after_seconds);
+            write_confirm_denied_audit(
+                uow,
+                platform,
+                session,
+                ConfirmDenyReason::Locked,
+                Some(retry_after_seconds),
+                request_id,
+            )
+            .await;
+            return Err(AppError::RateLimited {
+                retry_after_seconds,
+            });
+        }
+    }
+
+    // 与登录口径对齐：口令不做 trim（首尾空白属于口令本身）。
+    let Some(password) = password.filter(|value| !value.is_empty()) else {
+        write_confirm_denied_audit(
+            uow,
+            platform,
+            session,
+            ConfirmDenyReason::Required,
+            None,
+            request_id,
+        )
+        .await;
+        return Err(AppError::Validation(vec![FieldError::new(
+            "current_password",
+            "required",
+        )]));
+    };
+
+    // 只读事务取口令摘要，随后立即回滚释放连接；Argon2 校验在事务外执行。
+    let hash = {
+        let mut tx = uow.begin().await?;
+        let result = identity
+            .find_staff_password_hash(&mut *tx, session.session.identity_id)
+            .await;
+        if let Err(err) = tx.rollback().await {
+            warn!(error = %err, "读取口令摘要后回滚失败");
+        }
+        result?
+    };
+    let valid = hash
+        .as_deref()
+        .is_some_and(|hash| verify_password(password, hash));
+    if !valid {
+        let outcome = platform
+            .hit_rate_limit(
+                &subject,
+                "settings.confirm",
+                LOGIN_WINDOW_SECONDS,
+                LOGIN_FAILURE_LIMIT,
+            )
+            .await?;
+        if is_locked_out(outcome.hits) {
+            let retry_after_seconds = lock_seconds(outcome.hits, outcome.retry_after_seconds);
+            write_confirm_denied_audit(
+                uow,
+                platform,
+                session,
+                ConfirmDenyReason::Locked,
+                Some(retry_after_seconds),
+                request_id,
+            )
+            .await;
+            return Err(AppError::RateLimited {
+                retry_after_seconds,
+            });
+        }
+        write_confirm_denied_audit(
+            uow,
+            platform,
+            session,
+            ConfirmDenyReason::Incorrect,
+            None,
+            request_id,
+        )
+        .await;
+        return Err(AppError::Validation(vec![FieldError::new(
+            "current_password",
+            "incorrect",
+        )]));
+    }
+    platform
+        .clear_rate_limit(&subject, "settings.confirm")
+        .await?;
+    Ok(())
+}
+
+async fn write_confirm_denied_audit(
+    uow: &dyn UnitOfWork,
+    platform: &PlatformFacade,
+    session: &SessionView,
+    reason_code: ConfirmDenyReason,
+    retry_after_seconds: Option<u64>,
+    request_id: Option<&str>,
+) {
+    let dto = ConfigAuditDTO::SettingsConfirmDenied {
+        reason_code,
+        retry_after_seconds,
+    };
+    let payload = match dto.to_audit_json("failed") {
+        Ok(value) => value,
+        Err(err) => {
+            warn!(error = err, "构造 settings.confirm.denied 审计载荷失败");
+            return;
+        }
+    };
+
+    let mut tx = match uow.begin().await {
+        Ok(tx) => tx,
+        Err(err) => {
+            warn!(error = %err, "写口令确认拒绝审计时开启事务失败");
+            return;
+        }
+    };
+    let mut entry = AuditEntry::ok("settings.confirm.denied", "shop_settings", Some(1));
+    fill_actor(&mut entry, session, request_id);
+    entry.result = AuditResult::Failed;
+    entry.after_data = Some(payload);
+    if let Err(err) = platform.append_audit(&mut *tx, &entry).await {
+        warn!(error = %err, "写口令确认拒绝审计失败");
+        if let Err(rollback_err) = tx.rollback().await {
+            warn!(error = %rollback_err, "口令确认拒绝审计回滚也失败");
+        }
+        return;
+    }
+    if let Err(err) = tx.commit().await {
+        warn!(error = %err, "提交口令确认拒绝审计失败");
+    }
 }
 
 async fn finish<T>(

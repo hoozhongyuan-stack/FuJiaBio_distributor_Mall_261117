@@ -425,8 +425,16 @@ fn payment_facade_has_no_generic_transition_entry() {
     );
 }
 
-/// 凭据字段名关键词（AGENTS.md R9 结构体级规则）。
-const CREDENTIAL_FIELD_MARKERS: [&str; 3] = ["token", "password", "secret"];
+/// 凭据字段名关键词（AGENTS.md R9 结构体级规则，含 HMAC 键环）。
+const CREDENTIAL_FIELD_MARKERS: [&str; 7] = [
+    "token",
+    "password",
+    "secret",
+    "private_key",
+    "api_v3_key",
+    "apiv3",
+    "hmac",
+];
 
 /// 一个结构体的最小形状：名字、凭据相关字段、是否 `derive(Debug)`、声明行号。
 struct StructShape {
@@ -612,5 +620,57 @@ fn credential_structures_never_derive_debug() {
     assert!(
         scanned >= 8,
         "含凭据字段的结构只扫到 {scanned} 个，扫描逻辑可能失效"
+    );
+
+    // AC-DEBUG-01：基线手写脱敏 Debug 与本包 PaymentLease/ConfigSnapshot 手写 Debug 不回归。
+    for (rel, name) in [
+        ("crates/app/src/config.rs", "PaymentConfig"),
+        ("crates/adapters/src/payment/wechat.rs", "WechatpayConfig"),
+        ("crates/core/src/settings_config.rs", "PaymentLease"),
+        ("crates/core/src/settings_config.rs", "ConfigSnapshot"),
+    ] {
+        let path = root.join(rel);
+        let source = std::fs::read_to_string(&path).expect("读取 Debug 结构源码");
+        let offset = debug_impl_offset(&source, name)
+            .unwrap_or_else(|| panic!("{rel} 必须手写 Debug for {name}"));
+        let rest = &source[offset..];
+        let body = &rest[..rest.find("\n}").unwrap_or(rest.len())];
+        assert!(
+            body.contains("<redacted>"),
+            "{name} 手写 Debug 必须包含 <redacted> 脱敏输出"
+        );
+        for field in [
+            "apiv3_key",
+            "private_key",
+            "app_secret",
+            "mch_private_key_pem",
+        ] {
+            assert!(
+                !body.contains(&format!("self.{field}")),
+                "{name} 手写 Debug 不得直接打印 self.{field}"
+            );
+        }
+    }
+}
+
+#[test]
+fn settings_config_workflow_debug_redacts_hmac_keys_and_hmac_root_guarded() {
+    assert!(
+        CREDENTIAL_FIELD_MARKERS.contains(&"hmac"),
+        "凭据词根必须包含 hmac"
+    );
+    let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let src = std::fs::read_to_string(manifest.join("src/settings_config.rs")).expect("读源码");
+    let offset = debug_impl_offset(&src, "SettingsConfigWorkflow")
+        .expect("SettingsConfigWorkflow 必须手写 Debug");
+    let rest = &src[offset..];
+    let body = &rest[..rest.find("\n}").unwrap_or(rest.len())];
+    assert!(
+        !body.contains("self.hmac_keys"),
+        "SettingsConfigWorkflow Debug 不得直接输出 self.hmac_keys"
+    );
+    assert!(
+        body.contains(".field(\"hmac_keys\", &\"<redacted>\")"),
+        "SettingsConfigWorkflow Debug 必须将 hmac_keys 输出为 <redacted>"
     );
 }

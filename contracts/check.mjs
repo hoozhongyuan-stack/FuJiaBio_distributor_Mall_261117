@@ -1923,12 +1923,21 @@ for (const path of M5_05_PATHS) {
     '/admin/settings/shop',
     '/admin/settings/miniprogram',
     '/admin/settings/map',
+    '/admin/settings/state',
+    '/admin/settings/drafts/{group}',
+    '/admin/settings/publish',
+    '/admin/settings/drafts/{group}/discard',
+    '/admin/settings/drafts/{group}/rollback',
+    '/admin/settings/shop/revert-env',
+    '/admin/settings/reload',
+    '/admin/settings/capabilities',
   ]
   for (const path of SETTINGS_PATHS) {
     check(raw.includes(`\n  ${path}:\n`), `缺少 B3 设置/凭据端点 ${path}（R10 契约先行）`)
   }
   for (const marker of [
     'settings.manage',
+    'settings.credentials.manage',
     'settings.updated',
     'settings.confirm.denied',
     'secret.updated',
@@ -2015,105 +2024,386 @@ for (const path of M5_05_PATHS) {
     )
   }
 
+  // v4.0 E0/R1.4/R4：旧直写收口 410、shop/trade 非密保留、配置中心草稿/发布读模型。
+  const sortedStrings = (arr) =>
+    (Array.isArray(arr) ? arr : []).map((item) => String(item)).sort()
+  const sameSet = (actual, expected) =>
+    JSON.stringify(sortedStrings(actual)) === JSON.stringify(sortedStrings(expected))
+  const collectRefs = (node, out = []) => {
+    if (Array.isArray(node)) {
+      for (const item of node) collectRefs(item, out)
+    } else if (node && typeof node === 'object') {
+      if (typeof node.$ref === 'string') out.push(node.$ref)
+      for (const value of Object.values(node)) collectRefs(value, out)
+    }
+    return out
+  }
+  const hasParam = (op, name) =>
+    (op?.parameters ?? []).some(
+      (param) =>
+        param?.name === name ||
+        (typeof param?.$ref === 'string' &&
+          param.$ref.endsWith(`/${name === 'Idempotency-Key' ? 'IdempotencyKey' : name}`)),
+    )
+  const hasRequiredIdem = (op) =>
+    (op?.parameters ?? []).some(
+      (param) =>
+        (param?.name === 'Idempotency-Key' && param.required === true) ||
+        param?.$ref === '#/components/parameters/IdempotencyKey',
+    )
+  const refsError = (response) =>
+    response?.content?.['application/json']?.schema?.$ref === '#/components/schemas/Error'
+
   const shopGet = doc?.paths?.['/admin/settings/shop']?.get
   const shopPut = doc?.paths?.['/admin/settings/shop']?.put
+  const miniGet = doc?.paths?.['/admin/settings/miniprogram']?.get
+  const miniPut = doc?.paths?.['/admin/settings/miniprogram']?.put
+  const mapGet = doc?.paths?.['/admin/settings/map']?.get
+  const mapPut = doc?.paths?.['/admin/settings/map']?.put
   check(Boolean(shopGet) && Boolean(shopPut), 'B3 /admin/settings/shop 必须支持 GET/PUT')
+  check(Boolean(miniGet) && Boolean(mapGet), 'B3 /admin/settings/miniprogram 与 /map 必须保留只读 GET')
+  check(
+    miniGet?.responses?.['200']?.content?.['application/json']?.schema?.$ref ===
+      '#/components/schemas/MiniprogramSettings' &&
+      mapGet?.responses?.['200']?.content?.['application/json']?.schema?.$ref ===
+        '#/components/schemas/MapSettings',
+    'B3 旧 GET /miniprogram 与 /map 的 200 $ref 结构必须保持原样',
+  )
   if (shopGet) {
-    const params = new Set(
-      (shopGet.parameters ?? []).map((item) => item?.name).filter(Boolean),
+    const groupParam = (shopGet.parameters ?? []).find(
+      (item) => item?.name === 'group' && item?.in === 'query',
     )
-    check(params.has('group'), 'B3 GET /admin/settings/shop 缺少 group 查询参数')
+    check(Boolean(groupParam), 'B3 GET /admin/settings/shop 缺少 group 查询参数')
+    check(
+      sameSet(groupParam?.schema?.enum, ['shop', 'trade', 'payment']),
+      'B3 GET /admin/settings/shop group 枚举必须保持 shop/trade/payment',
+    )
   }
-  const settingsPuts = [
-    ['/admin/settings/shop', shopPut],
-    ['/admin/settings/miniprogram', doc?.paths?.['/admin/settings/miniprogram']?.put],
-    ['/admin/settings/map', doc?.paths?.['/admin/settings/map']?.put],
-  ]
-  for (const [path, op] of settingsPuts) {
-    check(Boolean(op), `B3 PUT ${path} 缺失`)
+
+  for (const [path, op] of [
+    ['/admin/settings/miniprogram', miniPut],
+    ['/admin/settings/map', mapPut],
+  ]) {
+    check(Boolean(op), `B3 收口 PUT ${path} 缺失`)
     if (!op) continue
-    const idem = (op.parameters ?? []).some(
-      (param) =>
-        param?.name === 'Idempotency-Key' ||
-        (typeof param?.$ref === 'string' && param.$ref.endsWith('/IdempotencyKey')),
-    )
-    check(idem, `B3 PUT ${path} 未声明 Idempotency-Key 必填`)
-    const bodySchema = op.requestBody?.content?.['application/json']?.schema
+    check(!op.responses?.['200'], `B3 收口 PUT ${path} 不得再声明 200`)
     check(
-      Boolean(bodySchema?.properties?.confirm),
-      `B3 PUT ${path} 入参缺少显式二次确认字段 confirm`,
+      Boolean(op.responses?.['410']) && refsError(op.responses?.['410']),
+      `B3 收口 PUT ${path} 必须声明 410 且引用 Error`,
     )
     check(
-      Boolean(op.responses?.['409']),
-      `B3 PUT ${path} 未声明同键异参 409`,
+      Boolean(op.responses?.['503']) && refsError(op.responses?.['503']),
+      `B3 收口 PUT ${path} 必须声明写栅栏 503 且引用 Error`,
     )
-    check(
-      Boolean(op.responses?.['403']),
-      `B3 PUT ${path} 未声明 403`,
-    )
-    check(
-      Boolean(op.responses?.['422']),
-      `B3 PUT ${path} 未声明 422`,
-    )
+    check(!hasRequiredIdem(op), `B3 收口 PUT ${path} 不得声明必填 Idempotency-Key`)
   }
+
+  check(
+    Boolean(shopPut?.responses?.['200']) &&
+      Boolean(shopPut?.responses?.['410']) &&
+      refsError(shopPut?.responses?.['410']) &&
+      Boolean(shopPut?.responses?.['422']) &&
+      Boolean(shopPut?.responses?.['403']) &&
+      Boolean(shopPut?.responses?.['503']) &&
+      refsError(shopPut?.responses?.['503']),
+    'B3 PUT /admin/settings/shop 必须声明 200/403/410/422/503（410 与 503 引用 Error）',
+  )
+  check(hasParam(shopPut, 'Idempotency-Key'), 'B3 PUT /admin/settings/shop 须保留 Idempotency-Key header 声明')
   const shopPutBody = shopPut?.requestBody?.content?.['application/json']?.schema
+  for (const field of ['group', 'values', 'confirm', 'current_password', 'clear']) {
+    check(Boolean(shopPutBody?.properties?.[field]), `B3 PUT /admin/settings/shop 入参缺少字段 ${field}`)
+  }
   check(
-    Boolean(shopPutBody?.properties?.current_password),
-    'B3 PUT /admin/settings/shop 缺少支付段二次确认字段 current_password',
+    doc?.components?.schemas?.ShopSettingsPaymentInput?.properties?.wechatpay_api_v3_key?.maxLength === 1024,
+    'B3 ShopSettingsPaymentInput.wechatpay_api_v3_key maxLength 必须为 1024',
   )
-  check(
-    Boolean(shopPutBody?.properties?.clear),
-    'B3 PUT /admin/settings/shop 缺少凭据清除字段 clear',
-  )
-  const miniPutBody =
-    doc?.paths?.['/admin/settings/miniprogram']?.put?.requestBody?.content?.['application/json']
-      ?.schema
-  check(
-    Boolean(miniPutBody?.properties?.clear),
-    'B3 PUT /admin/settings/miniprogram 缺少凭据清除字段 clear',
-  )
-  const mapPutBody =
-    doc?.paths?.['/admin/settings/map']?.put?.requestBody?.content?.['application/json']?.schema
-  check(
-    Boolean(mapPutBody?.properties?.clear),
-    'B3 PUT /admin/settings/map 缺少凭据清除字段 clear',
-  )
-  // 凭据写入字段的 maxLength 必须与用例层/库内长度约束对齐（1024）。
-  const secretMaxLengths = [
-    ['ShopSettingsPaymentInput.wechatpay_api_v3_key',
-      doc?.components?.schemas?.ShopSettingsPaymentInput?.properties?.wechatpay_api_v3_key?.maxLength],
-    ['PUT miniprogram app_secret',
-      miniPutBody?.properties?.app_secret?.maxLength],
-    ['PUT miniprogram app_id',
-      miniPutBody?.properties?.app_id?.maxLength],
-    ['PUT map amap_key',
-      mapPutBody?.properties?.amap_key?.maxLength],
-    ['PUT map amap_security_code',
-      mapPutBody?.properties?.amap_security_code?.maxLength],
+
+  const NEW_SETTINGS_ENDPOINTS = [
+    { path: '/admin/settings/state', method: 'get', okSchema: 'SettingsStateView', write: false },
+    { path: '/admin/settings/drafts/{group}', method: 'put', okSchema: 'DraftView', write: true },
+    { path: '/admin/settings/publish', method: 'post', okSchema: 'PublishResult', write: true },
+    { path: '/admin/settings/drafts/{group}/discard', method: 'post', okSchema: 'DiscardResult', write: true },
+    { path: '/admin/settings/drafts/{group}/rollback', method: 'post', okSchema: 'DraftView', write: true },
+    { path: '/admin/settings/shop/revert-env', method: 'post', okSchema: 'RevertEnvResult', write: true },
+    { path: '/admin/settings/reload', method: 'post', okSchema: 'ReloadResult', write: true },
+    { path: '/admin/settings/capabilities', method: 'get', okSchema: 'CapabilityView', write: false },
   ]
-  for (const [label, maxLength] of secretMaxLengths) {
+  const newOperationIds = []
+  for (const { path, method, okSchema, write } of NEW_SETTINGS_ENDPOINTS) {
+    const label = `${method.toUpperCase()} ${path}`
+    const op = doc?.paths?.[path]?.[method]
+    check(Boolean(op), `配置中心新端点缺失：${label}`)
+    if (!op) continue
     check(
-      typeof maxLength === 'number' && maxLength > 0,
-      `B3 ${label} 缺少 maxLength（须与库内/用例长度约束对齐）`,
+      typeof op.operationId === 'string' && /^[a-z][A-Za-z0-9]*$/.test(op.operationId),
+      `${label} 必须有 camelCase operationId`,
+    )
+    if (typeof op.operationId === 'string') newOperationIds.push(op.operationId)
+    check(
+      JSON.stringify(op.security) === JSON.stringify([{ pcSession: [] }]),
+      `${label} security 必须为 [{ pcSession: [] }]`,
+    )
+    const okSchemaNode = op.responses?.['200']?.content?.['application/json']?.schema
+    check(
+      Boolean(okSchemaNode) && collectRefs(okSchemaNode).includes(`#/components/schemas/${okSchema}`),
+      `${label} 200 必须引用 ${okSchema}`,
+    )
+    if (write) {
+      const idemParam = (op.parameters ?? []).find(
+        (param) => param?.name === 'Idempotency-Key' && param?.in === 'header',
+      )
+      check(
+        idemParam?.required === true &&
+          idemParam?.schema?.pattern === '^[A-Za-z0-9_-]{8,128}$',
+        `${label} 必须声明 required 的 Idempotency-Key header（pattern ^[A-Za-z0-9_-]{8,128}$）`,
+      )
+      for (const status of ['401', '403', '409', '422', '429', '503']) {
+        check(
+          Boolean(op.responses?.[status]) && refsError(op.responses?.[status]),
+          `${label} 必须声明 ${status} 且引用 Error`,
+        )
+      }
+    } else {
+      for (const status of ['401', '403']) {
+        check(
+          Boolean(op.responses?.[status]) && refsError(op.responses?.[status]),
+          `${label} 必须声明 ${status} 且引用 Error`,
+        )
+      }
+    }
+    if (path.includes('{group}')) {
+      const groupParam = (op.parameters ?? []).find(
+        (param) => param?.name === 'group' && param?.in === 'path',
+      )
+      check(
+        groupParam?.required === true &&
+          sameSet(groupParam?.schema?.enum, ['payment', 'miniprogram', 'sun_code', 'map']),
+        `${label} path 参数 group 必须为四组闭集且 required`,
+      )
+    }
+  }
+  check(
+    newOperationIds.length === 8 && new Set(newOperationIds).size === newOperationIds.length,
+    '配置中心新端点 operationId 必须 8 个且互不重复',
+  )
+  const rollbackOkSchema =
+    doc?.paths?.['/admin/settings/drafts/{group}/rollback']?.post?.responses?.['200']?.content
+      ?.['application/json']?.schema
+  check(
+    Boolean(rollbackOkSchema?.properties?.missing_secret_fields) ||
+      JSON.stringify(rollbackOkSchema ?? {}).includes('"missing_secret_fields"'),
+    'E2-R 200 响应必须包含 missing_secret_fields',
+  )
+
+  const schemas = doc?.components?.schemas ?? {}
+  const draftEnvelope = schemas.DraftEnvelope
+  check(draftEnvelope?.additionalProperties === false, 'DraftEnvelope 必须 additionalProperties: false')
+  check(
+    sameSet(Object.keys(draftEnvelope?.properties ?? {}), [
+      'expected_draft_revision',
+      'expected_version',
+      'confirm',
+      'current_password',
+      'values',
+      'secrets',
+      'clears',
+      'attestations',
+      'change_summary',
+    ]),
+    'DraftEnvelope properties 必须精确为 v4.0 九键',
+  )
+  for (const forbidden of ['previous', 'previous_clear', 'ttl_seconds', 'merchant_switch']) {
+    check(
+      !Object.prototype.hasOwnProperty.call(draftEnvelope?.properties ?? {}, forbidden),
+      `DraftEnvelope 不得包含已删除字段 ${forbidden}`,
+    )
+  }
+  for (const field of ['expected_draft_revision', 'confirm']) {
+    check(draftEnvelope?.required?.includes(field), `DraftEnvelope.required 缺少 ${field}`)
+  }
+
+  const publishRequest = schemas.PublishRequest
+  check(publishRequest?.additionalProperties === false, 'PublishRequest 必须 additionalProperties: false')
+  for (const field of ['expected_version', 'confirm']) {
+    check(publishRequest?.required?.includes(field), `PublishRequest.required 缺少 ${field}`)
+  }
+  check(
+    !publishRequest?.required?.includes('draft_revisions'),
+    'PublishRequest.draft_revisions 应为可选（R3.1.5）',
+  )
+  check(
+    publishRequest?.properties?.draft_revisions?.additionalProperties?.type === 'integer' &&
+      publishRequest?.properties?.draft_revisions?.additionalProperties?.format === 'int64' &&
+      publishRequest?.properties?.groups?.minItems === 1 &&
+      publishRequest?.properties?.groups?.maxItems === 2 &&
+      publishRequest?.properties?.groups?.uniqueItems === true,
+    'PublishRequest.groups/draft_revisions 约束不符合 v4.0',
+  )
+
+  for (const field of [
+    'group',
+    'draft_revision',
+    'draft_dirty',
+    'values',
+    'secrets_state',
+    'clears_pending',
+    'updated_at',
+  ]) {
+    check(schemas.DraftView?.required?.includes(field), `DraftView.required 缺少 ${field}`)
+  }
+
+  const discardRequest = schemas.DiscardRequest
+  check(
+    discardRequest?.additionalProperties === false &&
+      sameSet(Object.keys(discardRequest?.properties ?? {}), [
+        'expected_draft_revision',
+        'expected_version',
+        'confirm',
+        'current_password',
+      ]) &&
+      sameSet(discardRequest?.required, [
+        'expected_draft_revision',
+        'expected_version',
+        'confirm',
+      ]),
+    'DiscardRequest 必须为严格四键闭集且 required 三键正确',
+  )
+
+  const rollbackRequest = schemas.RollbackCreateRequest
+  check(
+    rollbackRequest?.additionalProperties === false &&
+      sameSet(Object.keys(rollbackRequest?.properties ?? {}), [
+        'target_revision_no',
+        'target_config_version',
+        'reason',
+        'expected_draft_revision',
+        'expected_version',
+        'confirm',
+        'current_password',
+      ]) &&
+      sameSet(rollbackRequest?.required, ['reason', 'expected_draft_revision', 'confirm']),
+    'RollbackCreateRequest 必须为严格七键闭集且 required 正确',
+  )
+
+  const revertEnvRequest = schemas.RevertEnvRequest
+  const revertEnvKeys = ['expected_version', 'reason_code', 'confirm', 'current_password']
+  check(
+    revertEnvRequest?.additionalProperties === false &&
+      sameSet(Object.keys(revertEnvRequest?.properties ?? {}), revertEnvKeys) &&
+      sameSet(revertEnvRequest?.required, revertEnvKeys),
+    'RevertEnvRequest 必须为 additionalProperties:false 且 required/properties 恰四键',
+  )
+  for (const forbidden of ['group', 'idempotency_key', 'reason', 'values']) {
+    check(
+      !Object.prototype.hasOwnProperty.call(revertEnvRequest?.properties ?? {}, forbidden),
+      `RevertEnvRequest 不得包含字段 ${forbidden}`,
     )
   }
   check(
-    doc?.components?.schemas?.ShopSettingsPaymentInput?.properties?.wechatpay_api_v3_key?.maxLength === 1024
-      && miniPutBody?.properties?.app_secret?.maxLength === 1024
-      && mapPutBody?.properties?.amap_key?.maxLength === 1024
-      && mapPutBody?.properties?.amap_security_code?.maxLength === 1024,
-    'B3 凭据写入字段 maxLength 必须为 1024（与用例层校验一致）',
+    sameSet(revertEnvRequest?.properties?.reason_code?.enum, ['rollback_image', 'drill', 'emergency']),
+    'RevertEnvRequest.reason_code 必须为 rollback_image/drill/emergency 闭集',
   )
-  // B3-2/B3-3 契约补全：PUT /admin/settings/shop 必须声明 429（支付段当前密码限频），
-  // 且不得声明 503（普通事务无 lock_timeout/statement_timeout，池超时按 500 呈现）。
+  const revertEnvResult = schemas.RevertEnvResult
   check(
-    Boolean(shopPut?.responses?.['429']),
-    'B3 PUT /admin/settings/shop 未声明 429（支付段当前密码二次确认限频）',
+    sameSet(revertEnvResult?.required, [
+      'config_version',
+      'payment_source_mode',
+      'online_pay_enabled',
+      'active_revision',
+    ]) &&
+      sameSet(revertEnvResult?.properties?.payment_source_mode?.enum, ['env']) &&
+      Array.isArray(revertEnvResult?.properties?.online_pay_enabled?.enum) &&
+      revertEnvResult.properties.online_pay_enabled.enum.length === 1 &&
+      revertEnvResult.properties.online_pay_enabled.enum[0] === false,
+    'RevertEnvResult 四必填字段及 env/false 常量约束不符',
   )
   check(
-    !shopPut?.responses?.['503'],
-    'B3 PUT /admin/settings/shop 不得声明 503（普通事务无锁/语句超时，池超时按 500 呈现）',
+    sameSet(schemas.ReloadResult?.required, ['config_version', 'reloaded']) &&
+      schemas.ReloadResult?.properties?.reloaded?.type === 'boolean',
+    'ReloadResult 必须含 config_version/reloaded 必填',
   )
+  check(
+    schemas.SettingsStateView?.additionalProperties !== false &&
+      [
+        'config_version',
+        'payment_source_mode',
+        'fence_mode',
+        'groups',
+        'shop',
+        'trade',
+        'miniprogram',
+        'map',
+        'payment',
+      ].every((key) => schemas.SettingsStateView?.required?.includes(key)) &&
+      schemas.CapabilityView?.additionalProperties !== false &&
+      ['config_version', 'source_mode', 'capabilities', 'callback_urls', 'sun_code_ttl_seconds'].every(
+        (key) => schemas.CapabilityView?.required?.includes(key),
+      ) &&
+      ['wechat_login_v4a_ready', 'sun_code_ready', 'payment_ready'].every((key) =>
+        Boolean(schemas.CapabilityView?.properties?.capabilities?.properties?.[key]),
+      ),
+    'SettingsStateView / CapabilityView 顶层字段与约束不符 v4.0',
+  )
+
+  const errorSchema = doc?.components?.schemas?.Error
+  check(
+    JSON.stringify(errorSchema?.required) === JSON.stringify(['code', 'message', 'request_id']),
+    'Error.required 必须原样保持 [code, message, request_id]',
+  )
+  for (const field of ['current_version', 'current_draft_revision']) {
+    check(
+      errorSchema?.properties?.[field]?.type === 'integer' &&
+        errorSchema?.properties?.[field]?.format === 'int64',
+      `Error.${field} 必须为可选 integer/int64`,
+    )
+  }
+  const errorCodes = Array.isArray(errorSchema?.properties?.code?.enum)
+    ? errorSchema.properties.code.enum
+    : []
+  const V4_NEW_ERROR_CODES = [
+    'AUTH_MINI_CODE_INVALID',
+    'PAYMENT_CALLBACK_SIGNATURE_INVALID',
+    'CUSTOMER_NOT_APPROVED',
+    'CUSTOMER_PAY_DISABLED',
+    'AUTH_MINI_PHONE_LOGIN_DISABLED',
+    'INVITE_NOT_FOUND',
+    'INVITE_SCENE_INVALID',
+    'SETTINGS_LEGACY_WRITE_REMOVED',
+    'REQUEST_FIELD_UNKNOWN',
+    'CUSTOMER_PROFILE_INCOMPLETE',
+    'PAYMENT_OPENID_NOT_BOUND',
+    'PAYMENT_CONFIG_INCOMPLETE',
+    'PAYMENT_CAPABILITY_NOT_READY',
+    'CALLBACK_URL_NOT_CANONICAL',
+    'ATTESTATION_INVALID',
+    'PLATFORM_KEY_INVALID',
+    'PLATFORM_KEY_CONFLICT',
+    'RETIRE_WINDOW_CONFIRM_REQUIRED',
+    'RETIRE_WINDOW_OUT_OF_RANGE',
+    'SSRF_BLOCKED',
+    'PAYMENT_CALLBACK_PAYLOAD_INVALID',
+    'PAYMENT_CALLBACK_IDENTITY_MISMATCH',
+    'CONFIG_VERSION_CONFLICT',
+    'DRAFT_REVISION_CONFLICT',
+    'PAYMENT_MERCHANT_IDENTITY_LOCKED',
+    'PAYMENT_IDENTITY_BINDING_CONFLICT',
+    'SUN_CODE_UNAVAILABLE',
+    'SETTINGS_WRITE_FENCE_ACTIVE',
+  ]
+  for (const code of V4_NEW_ERROR_CODES) {
+    check(errorCodes.includes(code), `Error.code.enum 缺少 v4.0 新错误码 ${code}`)
+  }
+  check(new Set(errorCodes).size === errorCodes.length, 'Error.code.enum 不得有重复项')
+  for (const deprecated of [
+    'PASSWORD_INCORRECT',
+    'PAYMENT_MERCHANT_SWITCH_BLOCKED',
+    'UNKNOWN_ATTESTATION',
+    'ATTESTATION_REQUIRED',
+    'ACCOUNT_DISABLED',
+    'PAYMENT_LOCK_BUSY',
+  ]) {
+    check(!errorCodes.includes(deprecated), `Error.code.enum 不得包含已废弃错误码 ${deprecated}`)
+  }
   // `*_masked` 字段必须说明 configured=true 且 masked=null 的含义（旧钥缺失降级）。
   const maskedFields = [
     ['ShopSettingsPayment', 'wechatpay_api_v3_key_masked'],

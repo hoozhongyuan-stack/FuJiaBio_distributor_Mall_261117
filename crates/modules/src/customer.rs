@@ -466,30 +466,54 @@ pub struct OpeningBalanceInput {
 pub trait CustomerRepository: Send + Sync + std::fmt::Debug {
     fn shop_payment_methods<'a>(
         &'a self,
-        tx: &'a mut dyn TransactionHandle,
-    ) -> BoxFuture<'a, Result<PaymentMethodSet, AppError>>;
+        _tx: &'a mut dyn TransactionHandle,
+    ) -> BoxFuture<'a, Result<PaymentMethodSet, AppError>> {
+        Box::pin(async {
+            Err(AppError::Internal(
+                "shop payment switches must be read from ConfigSnapshot".to_owned(),
+            ))
+        })
+    }
 
-    /// 整单起送额（分）；0 表示不限（`shop_settings.min_order_cent`）。
+    /// 整单起送额（分）；0 表示不限（`ConfigSnapshot.trade.min_order_cent`）。
     fn shop_min_order_cent<'a>(
         &'a self,
-        tx: &'a mut dyn TransactionHandle,
-    ) -> BoxFuture<'a, Result<i64, AppError>>;
+        _tx: &'a mut dyn TransactionHandle,
+    ) -> BoxFuture<'a, Result<i64, AppError>> {
+        Box::pin(async {
+            Err(AppError::Internal(
+                "shop min order must be read from ConfigSnapshot".to_owned(),
+            ))
+        })
+    }
 
-    /// 在线支付超时分钟数（`shop_settings.pay_timeout_minutes`，默认 30）。
+    /// 在线支付超时分钟数（`ConfigSnapshot.trade.pay_timeout_minutes`，默认 30）。
     ///
     /// 下单时按当时的配置算出 `orders.pay_deadline_at`（§7.2 / S6）。
     fn shop_pay_timeout_minutes<'a>(
         &'a self,
-        tx: &'a mut dyn TransactionHandle,
-    ) -> BoxFuture<'a, Result<i64, AppError>>;
+        _tx: &'a mut dyn TransactionHandle,
+    ) -> BoxFuture<'a, Result<i64, AppError>> {
+        Box::pin(async {
+            Err(AppError::Internal(
+                "shop pay timeout must be read from ConfigSnapshot".to_owned(),
+            ))
+        })
+    }
 
-    /// 售后自助天数（`shop_settings.after_sale_days`，默认 7）。
+    /// 售后自助天数（`ConfigSnapshot.trade.after_sale_days`，默认 7）。
     ///
     /// 签收通知的「售后截止日」= `signed_at + after_sale_days`（M3-12 节点 6）。
     fn shop_after_sale_days<'a>(
         &'a self,
-        tx: &'a mut dyn TransactionHandle,
-    ) -> BoxFuture<'a, Result<i64, AppError>>;
+        _tx: &'a mut dyn TransactionHandle,
+    ) -> BoxFuture<'a, Result<i64, AppError>> {
+        Box::pin(async {
+            Err(AppError::Internal(
+                "shop after sale days must be read from ConfigSnapshot".to_owned(),
+            ))
+        })
+    }
 
     fn find_by_identity<'a>(
         &'a self,
@@ -768,18 +792,54 @@ pub trait CustomerRepository: Send + Sync + std::fmt::Debug {
 #[derive(Debug, Clone)]
 pub struct CustomerFacade {
     repo: Arc<dyn CustomerRepository>,
+    snapshot_sync: Arc<std::sync::RwLock<Option<Arc<dyn b2b_core::settings_config::SnapshotSync>>>>,
 }
 
 impl CustomerFacade {
     #[must_use]
     pub fn new(repo: Arc<dyn CustomerRepository>) -> Self {
-        Self { repo }
+        Self {
+            repo,
+            snapshot_sync: Arc::new(std::sync::RwLock::new(None)),
+        }
+    }
+
+    /// 注入配置快照源：注入后 4 个店铺配置读取改走快照，未注入时回退仓储默认实现。
+    #[must_use]
+    pub fn with_snapshot_sync(
+        self,
+        sync: Arc<dyn b2b_core::settings_config::SnapshotSync>,
+    ) -> Self {
+        self.set_snapshot_sync(sync);
+        self
+    }
+
+    /// 设置/更新快照源（供装配层在注入密钥环后统一重绑工作流）。
+    pub fn set_snapshot_sync(&self, sync: Arc<dyn b2b_core::settings_config::SnapshotSync>) {
+        *self
+            .snapshot_sync
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(sync);
+    }
+
+    fn snapshot_sync_source(&self) -> Option<Arc<dyn b2b_core::settings_config::SnapshotSync>> {
+        self.snapshot_sync
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
     }
 
     pub async fn shop_payment_methods(
         &self,
         tx: &mut dyn TransactionHandle,
     ) -> Result<PaymentMethodSet, AppError> {
+        if let Some(sync) = self.snapshot_sync_source() {
+            let snap = sync.sync_throttled_with_tx(tx).await?;
+            return Ok(PaymentMethodSet {
+                cod: snap.trade.cod_enabled,
+                online: snap.payment.online_pay_enabled,
+            });
+        }
         self.repo.shop_payment_methods(tx).await
     }
 
@@ -787,6 +847,10 @@ impl CustomerFacade {
         &self,
         tx: &mut dyn TransactionHandle,
     ) -> Result<i64, AppError> {
+        if let Some(sync) = self.snapshot_sync_source() {
+            let snap = sync.sync_throttled_with_tx(tx).await?;
+            return Ok(snap.trade.min_order_cent);
+        }
         self.repo.shop_min_order_cent(tx).await
     }
 
@@ -794,6 +858,10 @@ impl CustomerFacade {
         &self,
         tx: &mut dyn TransactionHandle,
     ) -> Result<i64, AppError> {
+        if let Some(sync) = self.snapshot_sync_source() {
+            let snap = sync.sync_throttled_with_tx(tx).await?;
+            return Ok(i64::from(snap.trade.pay_timeout_minutes));
+        }
         self.repo.shop_pay_timeout_minutes(tx).await
     }
 
@@ -801,6 +869,10 @@ impl CustomerFacade {
         &self,
         tx: &mut dyn TransactionHandle,
     ) -> Result<i64, AppError> {
+        if let Some(sync) = self.snapshot_sync_source() {
+            let snap = sync.sync_throttled_with_tx(tx).await?;
+            return Ok(i64::from(snap.trade.after_sale_days));
+        }
         self.repo.shop_after_sale_days(tx).await
     }
 

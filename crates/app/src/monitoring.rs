@@ -746,6 +746,91 @@ fn push_metric(out: &mut String, name: &str, help: &str, metric_type: &str, samp
     }
 }
 
+/// 配置中心新增指标（R3.9-7/8）：严格只使用冻结标签白名单（`mode` 或 `route,reason`）。
+pub fn render_config_center_metrics(
+    write_fence_mode: &str,
+    config_version: i64,
+    snapshot_built_at: chrono::DateTime<chrono::Utc>,
+    breaker_on: bool,
+    secrets_missing_count: i64,
+    active_key_version: Option<i16>,
+    now: chrono::DateTime<chrono::Utc>,
+) -> String {
+    let mut out = String::with_capacity(2048);
+    let mut fence_samples = Vec::with_capacity(3);
+    for mode in ["off", "rolling", "rollback"] {
+        let value = u8::from(mode == write_fence_mode);
+        fence_samples.push(format!("settings_write_fence{{mode=\"{mode}\"}} {value}"));
+    }
+    push_metric(
+        &mut out,
+        "settings_write_fence",
+        "配置写栅栏当前模式（对应 mode 为 1，其余为 0）",
+        "gauge",
+        &fence_samples,
+    );
+
+    let mut legacy_rows = b2b_workflows::settings_config::legacy_denied_metrics_snapshot();
+    legacy_rows.sort_by(|a, b| (&a.0, &a.1).cmp(&(&b.0, &b.1)));
+    let legacy_samples: Vec<String> = legacy_rows
+        .into_iter()
+        .map(|(route, reason, count)| {
+            format!(
+                "settings_legacy_denied_total{{route=\"{}\",reason=\"{}\"}} {count}",
+                escape_label(&route),
+                escape_label(&reason)
+            )
+        })
+        .collect();
+    push_metric(
+        &mut out,
+        "settings_legacy_denied_total",
+        "旧配置直写入口 410 拒绝计数（标签仅路由模板与闭集 reason）",
+        "counter",
+        &legacy_samples,
+    );
+
+    push_scalar(
+        &mut out,
+        "settings_secrets_missing_key_versions",
+        "app_secrets 未被当前密钥环覆盖的版本缺失计数（标签为空，不暴露具体版本）",
+        "gauge",
+        secrets_missing_count.max(0),
+    );
+    if let Some(active_version) = active_key_version {
+        push_scalar(
+            &mut out,
+            "settings_secrets_active_key_version",
+            "当前凭据主密钥环 active key_version（非秘密）",
+            "gauge",
+            active_version,
+        );
+    }
+    push_scalar(
+        &mut out,
+        "config_snapshot_version",
+        "当前进程内配置快照版本",
+        "gauge",
+        config_version,
+    );
+    let lag_seconds = (now - snapshot_built_at).num_seconds().max(0);
+    push_scalar(
+        &mut out,
+        "config_snapshot_lag_seconds",
+        "当前进程内配置快照距本次构建的秒数（副本收敛观测）",
+        "gauge",
+        lag_seconds,
+    );
+    push_scalar(
+        &mut out,
+        "payment_gateway_disabled",
+        "支付出站熔断开关（1=on 已熔断，0=off 默认）",
+        "gauge",
+        u8::from(breaker_on),
+    );
+    out
+}
+
 fn escape_label(value: &str) -> String {
     value
         .replace('\\', "\\\\")

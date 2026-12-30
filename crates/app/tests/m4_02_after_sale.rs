@@ -2136,7 +2136,7 @@ async fn count_after_sale_denied(pool: &PgPool, actor_identity: &str, permission
         "SELECT count(*) FROM audit_logs
           WHERE action = 'access.denied'
             AND actor_identity = $1
-            AND after_data->>'permission' = $2",
+            AND after_data->>'permission_code' = $2",
     )
     .bind(actor_identity)
     .bind(permission)

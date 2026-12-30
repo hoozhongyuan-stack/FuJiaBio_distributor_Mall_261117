@@ -17,6 +17,8 @@
 //! 3) 无 settings.manage 403 且写 access.denied；引导账号经权限组 PUT 向仅含 Staff 的目标组
 //!    授予 settings.manage 后可访问（验证已纳入 BOOTSTRAP_GRANTABLE_PERMISSIONS）。
 
+#![allow(dead_code)]
+
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -33,11 +35,13 @@ use sqlx::PgPool;
 use tower::ServiceExt;
 
 const PASSWORD: &str = "B3-settings-pass";
-const SECRET_NAMES: [&str; 4] = [
+const SECRET_NAMES: [&str; 6] = [
     "miniprogram_app_secret",
     "amap_key",
     "amap_security_code",
     "wechatpay_api_v3_key",
+    "wechatpay_api_v3_key_previous",
+    "wechatpay_mch_private_key",
 ];
 
 static SETTINGS_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -681,2403 +685,1179 @@ async fn assert_rejected_audit(
     after_data
 }
 
+// ---------------------------------------------------------------------------
+// 配置中心 M1（R2.6.2）重写后的 7 个真库集成测试
+// ---------------------------------------------------------------------------
+
+mod m1_test_common;
+use axum::http::HeaderMap;
+use b2b_core::settings_config::WriteFenceMode;
+use b2b_modules::settings_config::EnvLeaseDefaults;
+use m1_test_common as m1c;
+
+fn origin_from_env() -> String {
+    m1c::public_base().trim_end_matches('/').to_owned()
+}
+
+fn shop_values7(logo_key: &str, shop_name: &str) -> Value {
+    json!({
+        "shop_name": shop_name,
+        "service_phone": "4008001234",
+        "service_note": "工作日在线",
+        "logo_key": logo_key,
+        "address": "上海市浦东新区测试路 1 号",
+        "business_hours": "09:00-18:00",
+        "notice": "M1 非密设置",
+    })
+}
+
+fn trade_values5(pay_timeout: i32, auto_confirm: i32) -> Value {
+    json!({
+        "min_order_cent": 0,
+        "pay_timeout_minutes": pay_timeout,
+        "after_sale_days": 7,
+        "auto_confirm_days": auto_confirm,
+        "cod_reminder_days": 3,
+    })
+}
+
+async fn shop_row_json(pool: &PgPool) -> Value {
+    let s: String =
+        sqlx::query_scalar("SELECT row_to_json(t)::text FROM shop_settings t WHERE id = 1")
+            .fetch_one(pool)
+            .await
+            .expect("读 shop_settings 快照");
+    serde_json::from_str(&s).expect("解析 shop 快照")
+}
+
+async fn restore_shop_keep_version(pool: &PgPool, snap: &Value) {
+    sqlx::query(
+        "UPDATE shop_settings t SET \
+           shop_name = s.shop_name, service_phone = s.service_phone, service_note = s.service_note, \
+           logo_key = s.logo_key, address = s.address, business_hours = s.business_hours, notice = s.notice, \
+           min_order_cent = s.min_order_cent, cod_enabled = s.cod_enabled, online_pay_enabled = s.online_pay_enabled, \
+           pay_timeout_minutes = s.pay_timeout_minutes, after_sale_days = s.after_sale_days, \
+           auto_confirm_days = s.auto_confirm_days, cod_reminder_days = s.cod_reminder_days, \
+           wechat_mch_id = s.wechat_mch_id, wechat_pay_app_id = s.wechat_pay_app_id, \
+           wechat_mch_serial_no = s.wechat_mch_serial_no, notify_url = s.notify_url, \
+           refund_notify_url = s.refund_notify_url, miniprogram_app_id = s.miniprogram_app_id, \
+           payment_source_mode = s.payment_source_mode, payment_identity_locked = s.payment_identity_locked, \
+           locked_mch_id = s.locked_mch_id, locked_effective_appid = s.locked_effective_appid, \
+           locked_config_version = s.locked_config_version, locked_at = s.locked_at, locked_by = s.locked_by, \
+           apiv3_previous_expires_at = s.apiv3_previous_expires_at \
+         FROM (SELECT * FROM json_populate_record(NULL::shop_settings, $1::json)) s WHERE t.id = 1 AND s.id = 1",
+    )
+    .bind(snap.to_string())
+    .execute(pool)
+    .await
+    .expect("恢复 shop 非 version 列");
+}
+
+fn find_check<'a>(body: &'a Value, name: &str) -> &'a Value {
+    body["checks"]
+        .as_array()
+        .expect("checks 数组")
+        .iter()
+        .find(|c| c["name"] == name)
+        .unwrap_or_else(|| panic!("缺少 readiness 检查 {name}：{body}"))
+}
+
 #[tokio::test]
-#[ignore]
+#[ignore = "需要真实数据库"]
 async fn settings_shop_trade_payment_rw_audit_and_close_timeout_isolation() {
-    let _guard = SETTINGS_TEST_LOCK.lock().await;
-    let url = database_url();
-    let suffix = run_suffix();
-    let tag = suffix.as_str();
-    let pool = PgPool::connect(&url).await.expect("连接测试库");
-    cleanup(tag).await;
-    let original_settings = snapshot_settings(&pool).await;
-    let original_secrets = snapshot_secrets(&pool).await;
-    let (router, state) = build_state(&url, test_cipher()).await;
+    let _guard = m1c::DB_TEST_LOCK.lock().await;
+    let p = m1c::admin_pool().await;
+    let orig_shop = shop_row_json(&p).await;
+    let orig_secrets = snapshot_secrets(&p).await;
+    m1c::reset_m1_state(&p).await;
 
-    let (admin_user_id, _admin_identity, admin_login) =
-        add_staff(&pool, tag, "admin", &["settings.manage"]).await;
-    let admin_token = staff_login(&router, &admin_login).await;
+    let (router, _state, _) = m1c::build_m1_router(
+        &database_url(),
+        test_cipher(),
+        WriteFenceMode::Off,
+        false,
+        EnvLeaseDefaults::default(),
+        false,
+        None,
+    )
+    .await;
+    let tag = m1c::run_tag();
+    let staff_a = m1c::seed_staff(
+        &p,
+        &tag,
+        "adm",
+        &["settings.manage", "settings.credentials.manage"],
+        PASSWORD,
+    )
+    .await;
+    let token_a = m1c::login_staff(&router, &staff_a.login_name, PASSWORD).await;
+    let staff_b = m1c::seed_staff(&p, &tag, "credonly", &[m1c::M1_CODE], PASSWORD).await;
+    let token_b = m1c::login_staff(&router, &staff_b.login_name, PASSWORD).await;
+    let staff_audit = m1c::seed_staff(&p, &tag, "aud", &["audit.view"], PASSWORD).await;
+    let token_audit = m1c::login_staff(&router, &staff_audit.login_name, PASSWORD).await;
 
-    let (order_id, original_deadline) = seed_pending_order(&pool, tag).await;
-    let (image_file_id, _image_key) = seed_public_file(&pool, tag, "logo.png", "image/png").await;
-    let (pdf_file_id, _pdf_key) = seed_public_file(&pool, tag, "doc.pdf", "application/pdf").await;
-    let logo_key = format!("/api/v1/files/{image_file_id}");
+    let result: Result<(), String> = async {
+        let (file_id, _) = seed_public_file(&p, &tag, "logo.png", "image/png").await;
+        let logo_key = format!("/api/v1/files/{file_id}");
+        let shop_v = shop_values7(&logo_key, "M1B3测试店");
 
-    // 缺失/空白 Idempotency-Key → 422（路由级）。
-    for (label, key) in [("缺失", None), ("空白", Some("   "))] {
-        let (status, body) = call(
+        // 仅持 settings.credentials.manage 不可写 E0-3 非密 shop。
+        let (s, b) = put_key(
+            &router,
+            "/api/v1/admin/settings/shop",
+            &token_b,
+            &m1c::idem_key("shop-noperm"),
+            json!({"group": "shop", "values": shop_v, "confirm": true, "clear": []}),
+        )
+        .await;
+        assert_eq!(s, StatusCode::FORBIDDEN, "{b}");
+        m1c::assert_err_shape(&b, "FORBIDDEN");
+
+        // 1) shop / trade 非密直写保留，且关单时长改动不改既有 pending 订单 deadline。
+        let (order_id, dl_before) = seed_pending_order(&p, &tag).await;
+        let (s, b) = put_key(
+            &router,
+            "/api/v1/admin/settings/shop",
+            &token_a,
+            &m1c::idem_key("shop-ok"),
+            json!({"group": "shop", "values": shop_v, "confirm": true, "clear": []}),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "shop 非密写应 200：{b}");
+        let shop_after: String = sqlx::query_scalar("SELECT shop_name FROM shop_settings WHERE id = 1")
+            .fetch_one(&p)
+            .await
+            .unwrap();
+        assert_eq!(shop_after, "M1B3测试店");
+
+        let (s, b) = put_key(
+            &router,
+            "/api/v1/admin/settings/shop",
+            &token_a,
+            &m1c::idem_key("trade-ok"),
+            json!({"group": "trade", "values": trade_values5(15, 9), "confirm": true, "clear": []}),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "trade 非密写应 200：{b}");
+        let timeout_now: i32 = sqlx::query_scalar("SELECT pay_timeout_minutes FROM shop_settings WHERE id = 1")
+            .fetch_one(&p)
+            .await
+            .unwrap();
+        assert_eq!(timeout_now, 15);
+        let dl_after: DateTime<Utc> = sqlx::query_scalar("SELECT pay_deadline_at FROM orders WHERE id = $1")
+            .bind(order_id)
+            .fetch_one(&p)
+            .await
+            .unwrap();
+        assert_eq!(dl_after, dl_before, "改关单时长不得重算既有订单 deadline");
+
+        // 2) 支付直写三种真实 body + query 攻击 → 410，且两键 details、库值不变。
+        let origin = origin_from_env();
+        let pay_url = format!("{origin}/api/v1/callbacks/wechatpay/order");
+        let pay_before = shop_row_json(&p).await;
+        let attacks: Vec<(&str, Value, &str)> = vec![
+            (
+                "/api/v1/admin/settings/shop",
+                json!({"group": "payment", "values": {"notify_url": pay_url}, "confirm": true, "clear": []}),
+                "body_group_payment",
+            ),
+            (
+                "/api/v1/admin/settings/shop",
+                json!({"group": "shop", "values": {"wechat_mch_id": "1900001234", "shop_name": "x"}, "confirm": true, "clear": []}),
+                "nested_payment_key",
+            ),
+            (
+                "/api/v1/admin/settings/shop",
+                json!({"group": "shop", "values": shop_v, "confirm": true, "clear": ["wechatpay_api_v3_key"]}),
+                "secret_clear_name",
+            ),
+            (
+                "/api/v1/admin/settings/shop?group=payment",
+                json!({"group": "payment", "values": {"notify_url": pay_url}, "confirm": true, "clear": []}),
+                "query_group_present",
+            ),
+        ];
+        for (uri, body, expected_reason) in attacks {
+            let (s, b) = put_key(
+                &router,
+                uri,
+                &token_a,
+                &m1c::idem_key("legacy"),
+                body.clone(),
+            )
+            .await;
+            assert_eq!(s, StatusCode::GONE, "支付直写攻击应 410：{body} -> {b}");
+            m1c::assert_err_shape(&b, "SETTINGS_LEGACY_WRITE_REMOVED");
+            let details = b["details"].as_array().expect("410 必有非空 details");
+            assert!(!details.is_empty(), "410 details 非空：{b}");
+            m1c::assert_legacy_shop_details(&b["details"]);
+            assert!(
+                details.iter().all(|d| d["reason"] == "payment_fields_require_draft_publish_flow"),
+                "details reason 应为 payment_fields_require_draft_publish_flow（{expected_reason}）：{b}"
+            );
+        }
+        // 多触发源优先级：body group="payment" + query group=shop 不一致 → group_mismatch 优先（R3.6.2）。
+        let (s, b) = put_key(
+            &router,
+            "/api/v1/admin/settings/shop?group=shop",
+            &token_a,
+            &m1c::idem_key("legacy-prio"),
+            json!({"group": "payment", "values": {"wechat_mch_id": "1900001234"}, "confirm": true, "clear": ["api_v3_key"]}),
+        )
+        .await;
+        assert_eq!(s, StatusCode::GONE);
+        assert_eq!(b["details"][0]["reason"], "payment_fields_require_draft_publish_flow");
+
+        // 匿名支付特征请求也先 410（先于 401）。
+        let (s, b) = call(
             &router,
             Method::PUT,
             "/api/v1/admin/settings/shop",
-            Some(&admin_token),
-            key,
-            Some(json!({
-                "group": "shop",
-                "values": {
-                    "shop_name": "无幂等键",
-                    "service_phone": "",
-                    "service_note": "",
-                    "logo_key": "",
-                    "address": "",
-                    "business_hours": "",
-                    "notice": ""
-                },
-                "confirm": true
-            })),
+            None,
+            Some(&m1c::idem_key("anon410")),
+            Some(json!({"group": "payment", "values": {"notify_url": pay_url}, "confirm": true, "clear": []})),
         )
         .await;
-        assert_eq!(
-            status,
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "{label} Idempotency-Key 应 422：{body}"
-        );
-        assert!(
-            body["details"]
-                .as_array()
-                .expect("details")
-                .iter()
-                .any(|item| item["field"] == "Idempotency-Key"),
-            "422 应指向 Idempotency-Key（{label}）：{body}"
-        );
-    }
+        assert_eq!(s, StatusCode::GONE, "匿名命中支付特征同样 410：{b}");
 
-    // logo_key 非法值 422：非白名单 scheme / 路径穿越 / 不存在文件 / 非 image 文件。
-    for (label, bad_logo) in [
-        ("scheme", "https://evil.example/logo.png".to_owned()),
-        ("traversal", "../secret.png".to_owned()),
-        ("missing", "/api/v1/files/999999999".to_owned()),
-        ("non_image", format!("/api/v1/files/{pdf_file_id}")),
-    ] {
-        let (status, body) = put_key(
-            &router,
-            "/api/v1/admin/settings/shop",
-            &admin_token,
-            &format!("shop-badlogo-{label}-{tag}"),
-            json!({
-                "group": "shop",
-                "values": {
-                    "shop_name": "非法 Logo",
-                    "service_phone": "",
-                    "service_note": "",
-                    "logo_key": bad_logo,
-                    "address": "",
-                    "business_hours": "",
-                    "notice": ""
-                },
-                "confirm": true
-            }),
-        )
-        .await;
-        assert_eq!(
-            status,
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "非法 logo_key（{label}）应 422：{body}"
-        );
-        assert!(
-            body["details"]
-                .as_array()
-                .expect("details")
-                .iter()
-                .any(|item| item["field"] == "logo_key"),
-            "422 应指向 logo_key（{label}）：{body}"
-        );
-    }
-
-    // 1) 店铺信息：写入 → 读回 → 直查库 → 审计。
-    let (status, initial) = get(
-        &router,
-        "/api/v1/admin/settings/shop?group=shop",
-        &admin_token,
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "读店铺设置失败：{initial}");
-    assert_eq!(initial["group"], "shop");
-    assert_eq!(
-        initial["values"]["shop_name"],
-        original_settings["shop_name"]
-    );
-
-    let shop_values = json!({
-        "shop_name": format!("B3设置店{tag}"),
-        "service_phone": "021-25000025",
-        "service_note": "设置测试备注",
-        "logo_key": logo_key.clone(),
-        "address": "上海市测试路 25 号",
-        "business_hours": "08:00-20:00",
-        "notice": "测试公告"
-    });
-    let shop_key = format!("shop-{tag}");
-    let shop_body = json!({
-        "group": "shop",
-        "values": shop_values,
-        "confirm": true
-    });
-    let (status, saved) = put_key(
-        &router,
-        "/api/v1/admin/settings/shop",
-        &admin_token,
-        &shop_key,
-        shop_body.clone(),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "写店铺设置失败：{saved}");
-    assert_eq!(saved["values"]["shop_name"], format!("B3设置店{tag}"));
-
-    let (status, reread) = get(
-        &router,
-        "/api/v1/admin/settings/shop?group=shop",
-        &admin_token,
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "读回店铺设置失败：{reread}");
-    assert_eq!(reread["values"], saved["values"]);
-
-    let db_shop: (String, String, String, String) = sqlx::query_as(
-        "SELECT shop_name, service_phone, logo_key, address FROM shop_settings WHERE id = 1",
-    )
-    .fetch_one(&pool)
-    .await
-    .expect("直查店铺设置");
-    assert_eq!(db_shop.0, format!("B3设置店{tag}"));
-    assert_eq!(db_shop.1, "021-25000025");
-    assert_eq!(db_shop.2, logo_key);
-    assert_eq!(db_shop.3, "上海市测试路 25 号");
-
-    let audit_after: Option<Value> = sqlx::query_scalar(
-        "SELECT after_data FROM audit_logs
-          WHERE actor_user_id = $1 AND action = 'settings.updated'
-            AND after_data->>'group' = 'shop'
-            AND after_data->'values'->>'shop_name' = $2
-          ORDER BY id DESC LIMIT 1",
-    )
-    .bind(admin_user_id)
-    .bind(format!("B3设置店{tag}"))
-    .fetch_optional(&pool)
-    .await
-    .expect("查设置审计");
-    let audit_after = audit_after.expect("写入设置必须落审计");
-    assert_eq!(audit_after["confirmation"], "explicit");
-
-    // 幂等：同键同参重放不重复写审计；同键异参 409。
-    let audit_before_replay = audit_count_for_actor(&pool, admin_user_id, "settings.updated").await;
-    let (status, replayed) = put_key(
-        &router,
-        "/api/v1/admin/settings/shop",
-        &admin_token,
-        &shop_key,
-        shop_body,
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "幂等重放应 200：{replayed}");
-    assert_eq!(
-        replayed["values"]["shop_name"],
-        saved["values"]["shop_name"]
-    );
-    assert_eq!(
-        audit_count_for_actor(&pool, admin_user_id, "settings.updated").await,
-        audit_before_replay,
-        "同键同参重放不得重复写审计"
-    );
-    let mut conflict_body = json!({
-        "group": "shop",
-        "values": {
-            "shop_name": format!("B3冲突店{tag}"),
-            "service_phone": "021-25000025",
-            "service_note": "",
-            "logo_key": "",
-            "address": "",
-            "business_hours": "",
-            "notice": ""
-        },
-        "confirm": true
-    });
-    let (status, conflict) = put_key(
-        &router,
-        "/api/v1/admin/settings/shop",
-        &admin_token,
-        &shop_key,
-        conflict_body.take(),
-    )
-    .await;
-    assert_eq!(status, StatusCode::CONFLICT, "同键异参应 409：{conflict}");
-    assert_eq!(conflict["code"], "IDEMPOTENCY_KEY_REUSED");
-
-    // 未显式确认 422；直查库确认 shop_settings / app_secrets 均未被改动。
-    let settings_before_noconfirm = snapshot_settings(&pool).await;
-    let secrets_before_noconfirm = snapshot_secrets(&pool).await;
-    let (status, body) = put_key(
-        &router,
-        "/api/v1/admin/settings/shop",
-        &admin_token,
-        &format!("shop-noconfirm-{tag}"),
-        json!({
-            "group": "shop",
-            "values": shop_values,
-            "confirm": false
-        }),
-    )
-    .await;
-    assert_eq!(
-        status,
-        StatusCode::UNPROCESSABLE_ENTITY,
-        "缺确认应 422：{body}"
-    );
-    assert!(
-        body["details"]
-            .as_array()
-            .expect("details")
-            .iter()
-            .any(|item| item["field"] == "confirm"),
-        "422 应指向 confirm 字段：{body}"
-    );
-    let rejected = assert_rejected_audit(
-        &pool,
-        admin_user_id,
-        "settings.updated",
-        "confirmation_required",
-        "shop",
-    )
-    .await;
-    assert_eq!(rejected["confirmation"], "explicit");
-    assert!(
-        !rejected.to_string().contains(&format!("B3设置店{tag}")),
-        "confirm 失败拒绝审计不得写入设置值：{rejected}"
-    );
-    assert_eq!(
-        snapshot_settings(&pool).await,
-        settings_before_noconfirm,
-        "confirm=false 不得改动 shop_settings"
-    );
-    assert_eq!(
-        snapshot_secrets(&pool).await,
-        secrets_before_noconfirm,
-        "confirm=false 不得改动 app_secrets"
-    );
-
-    // 2) 交易设置：非法值 422；改关单时长不影响既有 pending_payment 订单。
-    let settings_before_invalid_trade = snapshot_settings(&pool).await;
-    let secrets_before_invalid_trade = snapshot_secrets(&pool).await;
-    let (status, body) = put_key(
-        &router,
-        "/api/v1/admin/settings/shop",
-        &admin_token,
-        &format!("trade-bad-{tag}"),
-        json!({
-            "group": "trade",
-            "values": {
-                "min_order_cent": -1,
-                "pay_timeout_minutes": 0,
-                "after_sale_days": 7,
-                "auto_confirm_days": 366,
-                "cod_reminder_days": 7
-            },
-            "confirm": true
-        }),
-    )
-    .await;
-    assert_eq!(
-        status,
-        StatusCode::UNPROCESSABLE_ENTITY,
-        "非法交易设置应 422：{body}"
-    );
-    let bad_fields: Vec<&str> = body["details"]
-        .as_array()
-        .expect("details")
-        .iter()
-        .filter_map(|item| item["field"].as_str())
-        .collect();
-    for field in ["min_order_cent", "pay_timeout_minutes", "auto_confirm_days"] {
-        assert!(bad_fields.contains(&field), "422 缺少字段 {field}：{body}");
-    }
-    let (status, body) = get(
-        &router,
-        "/api/v1/admin/settings/shop?group=trade",
-        &admin_token,
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "读交易设置失败：{body}");
-    assert_eq!(
-        body["values"]["pay_timeout_minutes"], original_settings["pay_timeout_minutes"],
-        "422 不得改库"
-    );
-    assert_eq!(
-        snapshot_settings(&pool).await,
-        settings_before_invalid_trade,
-        "非法交易值 422 不得改动 shop_settings"
-    );
-    assert_eq!(
-        snapshot_secrets(&pool).await,
-        secrets_before_invalid_trade,
-        "非法交易值 422 不得改动 app_secrets"
-    );
-
-    let (status, saved_trade) = put_key(
-        &router,
-        "/api/v1/admin/settings/shop",
-        &admin_token,
-        &format!("trade-{tag}"),
-        json!({
-            "group": "trade",
-            "values": {
-                "min_order_cent": 5000,
-                "pay_timeout_minutes": 15,
-                "after_sale_days": 10,
-                "auto_confirm_days": 5,
-                "cod_reminder_days": 8
-            },
-            "confirm": true
-        }),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "写交易设置失败：{saved_trade}");
-    assert_eq!(saved_trade["values"]["pay_timeout_minutes"], 15);
-    assert_eq!(saved_trade["values"]["auto_confirm_days"], 5);
-
-    let (status, reread_trade) = get(
-        &router,
-        "/api/v1/admin/settings/shop?group=trade",
-        &admin_token,
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "读回交易设置失败：{reread_trade}");
-    assert_eq!(reread_trade["values"], saved_trade["values"]);
-
-    let (order_status, after_deadline): (String, Option<DateTime<Utc>>) =
-        sqlx::query_as("SELECT status, pay_deadline_at FROM orders WHERE id = $1")
-            .bind(order_id)
-            .fetch_one(&pool)
-            .await
-            .expect("直查进行中订单");
-    assert_eq!(order_status, "pending_payment");
-    assert_eq!(
-        after_deadline,
-        Some(original_deadline),
-        "改关单时长不得修改既有 pending_payment 订单的 pay_deadline_at（下单快照）"
-    );
-    let (trade_after, trade_before): (Value, Value) = sqlx::query_as(
-        "SELECT after_data, before_data FROM audit_logs
-          WHERE actor_user_id = $1 AND action = 'settings.updated'
-            AND after_data->>'group' = 'trade'
-            AND after_data->'values'->>'pay_timeout_minutes' = '15'
-          ORDER BY id DESC LIMIT 1",
-    )
-    .bind(admin_user_id)
-    .fetch_one(&pool)
-    .await
-    .expect("查交易设置审计");
-    assert_eq!(trade_after["values"]["min_order_cent"], 5000);
-    assert_eq!(
-        trade_before["values"]["pay_timeout_minutes"],
-        original_settings["pay_timeout_minutes"]
-    );
-
-    // S6 关单扫描口径：改关单时长后，既有 pending_payment 订单仍未到期，关单扫描 closed=0 且状态不变。
-    let close_report = state
-        .close_orders_workflow()
-        .run_once(100, Some("b3-0025-close-scan"))
-        .await
-        .expect("关单扫描");
-    assert_eq!(
-        close_report.closed, 0,
-        "改关单时长后既有 pending_payment 订单不得被关单扫描关闭：{close_report:?}"
-    );
-    let (status_after_scan, deadline_after_scan): (String, Option<DateTime<Utc>>) =
-        sqlx::query_as("SELECT status, pay_deadline_at FROM orders WHERE id = $1")
-            .bind(order_id)
-            .fetch_one(&pool)
-            .await
-            .expect("关单扫描后直查进行中订单");
-    assert_eq!(
-        status_after_scan, "pending_payment",
-        "关单扫描后既有订单仍应为 pending_payment"
-    );
-    assert_eq!(deadline_after_scan, Some(original_deadline));
-
-    // 新单按新关单时长（15 分钟）生成 pay_deadline_at。
-    let (address_id, sku_unit_id, warehouse_id, customer_phone) =
-        seed_orderable_fixture(&pool, tag).await;
-    let (status, mini) = call(
-        &router,
-        Method::POST,
-        "/api/v1/auth/mini/login",
-        None,
-        None,
-        Some(json!({"phone": customer_phone})),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "客户小程序登录失败：{mini}");
-    let customer_token = mini["token"].as_str().expect("客户 token").to_owned();
-    let (status, quote) = call(
-        &router,
-        Method::POST,
-        "/api/v1/quotes",
-        Some(&customer_token),
-        None,
-        Some(json!({
-            "warehouse_id": warehouse_id,
-            "address_id": address_id,
-            "items": [{"sku_unit_id": sku_unit_id, "qty": 1}]
-        })),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "新单报价失败：{quote}");
-    let new_quote_id = quote["quote_id"].as_i64().expect("quote_id");
-    let new_quote_version = quote["quote_version"]
-        .as_str()
-        .expect("quote_version")
-        .to_owned();
-    let (status, new_order) = call(
-        &router,
-        Method::POST,
-        "/api/v1/orders",
-        Some(&customer_token),
-        Some(&format!("order-{tag}")),
-        Some(json!({
-            "quote_id": new_quote_id,
-            "payment_method": "online",
-            "quote_version": new_quote_version
-        })),
-    )
-    .await;
-    assert_eq!(status, StatusCode::CREATED, "新单提交失败：{new_order}");
-    assert_eq!(new_order["status"], "pending_payment");
-    let (new_status, new_timeout_seconds): (String, f64) = sqlx::query_as(
-        "SELECT status, EXTRACT(EPOCH FROM (pay_deadline_at - placed_at))::double precision
-           FROM orders WHERE quote_id = $1",
-    )
-    .bind(new_quote_id)
-    .fetch_one(&pool)
-    .await
-    .expect("查新单支付截止");
-    assert_eq!(new_status, "pending_payment");
-    assert!(
-        (14.0 * 60.0..=16.0 * 60.0).contains(&new_timeout_seconds),
-        "新单 deadline 应按新关单时长 15 分钟生成，实际 {new_timeout_seconds} 秒"
-    );
-
-    // 3) 支付设置：二次确认需当前登录密码；写入密钥后只回掩码；审计无明文。
-    let payment_values = json!({
-        "cod_enabled": true,
-        "online_pay_enabled": true,
-        "wechat_mch_id": "1900000025",
-        "notify_url": "https://mall.example.com/api/v1/callbacks/wechatpay/order"
-    });
-    let (status, body) = put_key(
-        &router,
-        "/api/v1/admin/settings/shop",
-        &admin_token,
-        &format!("pay-nopass-{tag}"),
-        json!({"group": "payment", "values": payment_values, "confirm": true}),
-    )
-    .await;
-    assert_eq!(
-        status,
-        StatusCode::UNPROCESSABLE_ENTITY,
-        "缺当前密码应 422：{body}"
-    );
-    assert!(
-        body["details"]
-            .as_array()
-            .expect("details")
-            .iter()
-            .any(|item| item["field"] == "current_password"),
-        "422 应指向 current_password：{body}"
-    );
-    let rejected = assert_rejected_audit(
-        &pool,
-        admin_user_id,
-        "settings.confirm.denied",
-        "password_required",
-        "payment",
-    )
-    .await;
-    assert!(
-        !rejected.to_string().contains(PASSWORD),
-        "拒绝审计不得包含口令：{rejected}"
-    );
-    let (status, body) = put_key(
-        &router,
-        "/api/v1/admin/settings/shop",
-        &admin_token,
-        &format!("pay-badpass-{tag}"),
-        json!({
-            "group": "payment",
-            "values": payment_values,
-            "confirm": true,
-            "current_password": "wrong-password"
-        }),
-    )
-    .await;
-    assert_eq!(
-        status,
-        StatusCode::UNPROCESSABLE_ENTITY,
-        "错误当前密码应 422：{body}"
-    );
-    assert!(
-        body["details"]
-            .as_array()
-            .expect("details")
-            .iter()
-            .any(|item| item["field"] == "current_password"),
-        "422 应指向 current_password：{body}"
-    );
-    let rejected = assert_rejected_audit(
-        &pool,
-        admin_user_id,
-        "settings.confirm.denied",
-        "password_mismatch",
-        "payment",
-    )
-    .await;
-    assert!(
-        !rejected.to_string().contains("wrong-password"),
-        "拒绝审计不得包含提交的密码：{rejected}"
-    );
-
-    // 输入校验收紧：notify_url 仅 https/合法公网地址；mch_id 字符集；文本拒 U+0000 → 422。
-    let settings_before_bad_inputs = snapshot_settings(&pool).await;
-    let secrets_before_bad_inputs = snapshot_secrets(&pool).await;
-    for (label, bad_url) in [
-        ("http", "http://mall.example.com/cb"),
-        ("loopback", "https://127.0.0.1/cb"),
-        ("private", "https://192.168.1.10/cb"),
-        ("link_local", "https://169.254.169.254/latest"),
-        ("ipv6_loopback", "https://[::1]/cb"),
-        ("localhost", "https://localhost/cb"),
-        ("nul", "https://mall.example.com/\u{0000}"),
-    ] {
-        let (status, body) = put_key(
-            &router,
-            "/api/v1/admin/settings/shop",
-            &admin_token,
-            &format!("pay-badurl-{label}-{tag}"),
-            json!({
-                "group": "payment",
-                "values": {"notify_url": bad_url},
-                "confirm": true,
-                "current_password": PASSWORD
-            }),
-        )
-        .await;
-        assert_eq!(
-            status,
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "非法 notify_url（{label}）应 422：{body}"
-        );
-        assert!(
-            body["details"]
-                .as_array()
-                .expect("details")
-                .iter()
-                .any(|item| item["field"] == "notify_url"),
-            "422 应指向 notify_url（{label}）：{body}"
-        );
-    }
-    for (label, bad_mch) in [("space", "1900 0025"), ("symbol", "1900000025!")] {
-        let (status, body) = put_key(
-            &router,
-            "/api/v1/admin/settings/shop",
-            &admin_token,
-            &format!("pay-badmch-{label}-{tag}"),
-            json!({
-                "group": "payment",
-                "values": {"wechat_mch_id": bad_mch},
-                "confirm": true,
-                "current_password": PASSWORD
-            }),
-        )
-        .await;
-        assert_eq!(
-            status,
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "非法 mch_id（{label}）应 422：{body}"
-        );
-        assert!(
-            body["details"]
-                .as_array()
-                .expect("details")
-                .iter()
-                .any(|item| item["field"] == "wechat_mch_id"),
-            "422 应指向 wechat_mch_id（{label}）：{body}"
-        );
-    }
-    let (status, body) = put_key(
-        &router,
-        "/api/v1/admin/settings/shop",
-        &admin_token,
-        &format!("shop-nul-{tag}"),
-        json!({
-            "group": "shop",
-            "values": {
-                "shop_name": "NUL",
-                "service_phone": "",
-                "service_note": "",
-                "logo_key": "",
-                "address": "",
-                "business_hours": "",
-                "notice": "bad\u{0000}text"
-            },
-            "confirm": true
-        }),
-    )
-    .await;
-    assert_eq!(
-        status,
-        StatusCode::UNPROCESSABLE_ENTITY,
-        "含 U+0000 文本应 422：{body}"
-    );
-    assert!(
-        body["details"]
-            .as_array()
-            .expect("details")
-            .iter()
-            .any(|item| item["field"] == "notice"),
-        "422 应指向 notice：{body}"
-    );
-    assert_eq!(
-        snapshot_settings(&pool).await,
-        settings_before_bad_inputs,
-        "非法 notify_url/mch_id/NUL 422 不得改动 shop_settings"
-    );
-    assert_eq!(
-        snapshot_secrets(&pool).await,
-        secrets_before_bad_inputs,
-        "非法输入 422 不得改动 app_secrets"
-    );
-
-    let pay_secret = format!("pay-api-v3-{tag}-ABCD");
-    let pay_mask = format!("****{}", &pay_secret[pay_secret.len() - 4..]);
-    let (status, saved_payment) = put_key(
-        &router,
-        "/api/v1/admin/settings/shop",
-        &admin_token,
-        &format!("pay-{tag}"),
-        json!({
-            "group": "payment",
-            "values": {
-                "cod_enabled": true,
-                "online_pay_enabled": true,
-                "wechat_mch_id": "1900000025",
-                "notify_url": "https://mall.example.com/api/v1/callbacks/wechatpay/order",
-                "wechatpay_api_v3_key": pay_secret
-            },
-            "confirm": true,
-            "current_password": PASSWORD
-        }),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "写支付设置失败：{saved_payment}");
-    assert_eq!(saved_payment["values"]["wechat_mch_id"], "1900000025");
-    assert_eq!(
-        saved_payment["values"]["wechatpay_api_v3_key_configured"],
-        true
-    );
-    assert_eq!(
-        saved_payment["values"]["wechatpay_api_v3_key_masked"],
-        pay_mask
-    );
-    assert!(
-        !saved_payment.to_string().contains(&pay_secret),
-        "支付设置响应不得回显明文密钥"
-    );
-
-    let (status, reread_payment) = get(
-        &router,
-        "/api/v1/admin/settings/shop?group=payment",
-        &admin_token,
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "读回支付设置失败：{reread_payment}");
-    assert_eq!(
-        reread_payment["values"]["wechatpay_api_v3_key_masked"],
-        pay_mask
-    );
-    assert!(!reread_payment.to_string().contains(&pay_secret));
-
-    let (cipher_text, nonce, key_version, updated_by): (Vec<u8>, Vec<u8>, i16, Option<i64>) =
-        sqlx::query_as(
-            "SELECT cipher_text, nonce, key_version, updated_by FROM app_secrets WHERE name = $1",
-        )
-        .bind("wechatpay_api_v3_key")
-        .fetch_one(&pool)
-        .await
-        .expect("直查支付密钥密文");
-    assert_eq!(key_version, 1);
-    assert_eq!(nonce.len(), 12);
-    assert_eq!(updated_by, Some(admin_user_id));
-    assert!(
-        !cipher_text
-            .windows(pay_secret.len())
-            .any(|window| window == pay_secret.as_bytes()),
-        "app_secrets 中不得出现支付密钥明文"
-    );
-    assert_eq!(
-        state
-            .settings_admin_workflow()
-            .reveal_secret_internal("wechatpay_api_v3_key")
-            .await
-            .expect("内部解密路径可用"),
-        pay_secret
-    );
-
-    let (payment_after, payment_before): (Value, Value) = sqlx::query_as(
-        "SELECT after_data, before_data FROM audit_logs
-          WHERE actor_user_id = $1 AND action = 'settings.updated'
-            AND after_data->>'group' = 'payment'
-            AND after_data->'values'->>'wechatpay_api_v3_key_configured' = 'true'
-          ORDER BY id DESC LIMIT 1",
-    )
-    .bind(admin_user_id)
-    .fetch_one(&pool)
-    .await
-    .expect("查支付设置审计");
-    assert_eq!(
-        payment_after["values"]["wechatpay_api_v3_key_configured"],
-        true
-    );
-    assert_eq!(
-        payment_after["values"]["wechatpay_api_v3_key_masked"],
-        pay_mask
-    );
-    assert_eq!(payment_after["values"]["wechat_mch_id"], "****0025");
-    assert_eq!(payment_after["values"]["notify_url"], "mall.example.com");
-    assert_eq!(
-        payment_before["values"]["wechatpay_api_v3_key_configured"],
-        false
-    );
-    let secret_audit: Option<Value> = sqlx::query_scalar(
-        "SELECT after_data FROM audit_logs
-          WHERE actor_user_id = $1 AND action = 'secret.updated'
-            AND after_data->>'field' = 'wechatpay_api_v3_key'
-          ORDER BY id DESC LIMIT 1",
-    )
-    .bind(admin_user_id)
-    .fetch_optional(&pool)
-    .await
-    .expect("查凭据审计");
-    let secret_audit = secret_audit.expect("写支付密钥必须写 secret.updated");
-    assert_eq!(secret_audit["operation"], "set");
-    assert_eq!(secret_audit["masked"], pay_mask);
-    assert!(!secret_audit.to_string().contains(&pay_secret));
-
-    // 非密钥字段可选补丁：只改 cod_enabled，其余字段保持。
-    let (status, patched_payment) = put_key(
-        &router,
-        "/api/v1/admin/settings/shop",
-        &admin_token,
-        &format!("pay-patch-{tag}"),
-        json!({
-            "group": "payment",
-            "values": {"cod_enabled": false},
-            "confirm": true,
-            "current_password": PASSWORD
-        }),
-    )
-    .await;
-    assert_eq!(
-        status,
-        StatusCode::OK,
-        "支付非密钥补丁失败：{patched_payment}"
-    );
-    assert_eq!(patched_payment["values"]["cod_enabled"], false);
-    assert_eq!(patched_payment["values"]["online_pay_enabled"], true);
-    assert_eq!(patched_payment["values"]["wechat_mch_id"], "1900000025");
-    assert_eq!(
-        patched_payment["values"]["notify_url"],
-        "https://mall.example.com/api/v1/callbacks/wechatpay/order"
-    );
-    assert_eq!(
-        patched_payment["values"]["wechatpay_api_v3_key_configured"],
-        true
-    );
-
-    // 清除支付密钥：clear 非空且没有新密钥时不动非密钥列（即使 values 带了不同值）。
-    let (status, cleared_payment) = put_key(
-        &router,
-        "/api/v1/admin/settings/shop",
-        &admin_token,
-        &format!("pay-clear-{tag}"),
-        json!({
-            "group": "payment",
-            "values": {
-                "cod_enabled": true,
-                "online_pay_enabled": false,
-                "wechat_mch_id": "1900000099",
-                "notify_url": "https://other.example/x"
-            },
-            "clear": ["wechatpay_api_v3_key"],
-            "confirm": true,
-            "current_password": PASSWORD
-        }),
-    )
-    .await;
-    assert_eq!(
-        status,
-        StatusCode::OK,
-        "清除支付密钥失败：{cleared_payment}"
-    );
-    assert_eq!(
-        cleared_payment["values"]["wechatpay_api_v3_key_configured"],
-        false
-    );
-    assert_eq!(
-        cleared_payment["values"]["wechatpay_api_v3_key_masked"],
-        Value::Null
-    );
-    assert_eq!(cleared_payment["values"]["cod_enabled"], false);
-    assert_eq!(cleared_payment["values"]["online_pay_enabled"], true);
-    assert_eq!(cleared_payment["values"]["wechat_mch_id"], "1900000025");
-    assert_eq!(
-        cleared_payment["values"]["notify_url"],
-        "https://mall.example.com/api/v1/callbacks/wechatpay/order"
-    );
-    let db_payment: (bool, bool, String, String) = sqlx::query_as(
-        "SELECT cod_enabled, online_pay_enabled, wechat_mch_id, notify_url
-           FROM shop_settings WHERE id = 1",
-    )
-    .fetch_one(&pool)
-    .await
-    .expect("直查清除后的支付非密钥列");
-    assert!(!db_payment.0);
-    assert!(db_payment.1);
-    assert_eq!(db_payment.2, "1900000025");
-    assert_eq!(
-        db_payment.3,
-        "https://mall.example.com/api/v1/callbacks/wechatpay/order"
-    );
-    let remaining: i64 =
-        sqlx::query_scalar("SELECT count(*)::bigint FROM app_secrets WHERE name = $1")
-            .bind("wechatpay_api_v3_key")
-            .fetch_one(&pool)
-            .await
-            .expect("查清除后的凭据");
-    assert_eq!(remaining, 0, "清除后 app_secrets 行应删除");
-
-    // 审计全量检查：无明文密钥、无登录口令、无完整 notify_url 路径与完整 mch_id。
-    let leaked: i64 = sqlx::query_scalar(
-        "SELECT count(*)::bigint FROM audit_logs
-          WHERE actor_user_id = $1
-            AND (COALESCE(before_data::text, '') LIKE $2
-                 OR COALESCE(after_data::text, '') LIKE $2
-                 OR COALESCE(before_data::text, '') LIKE $3
-                 OR COALESCE(after_data::text, '') LIKE $3
-                 OR COALESCE(before_data::text, '') LIKE $4
-                 OR COALESCE(after_data::text, '') LIKE $4
-                 OR COALESCE(before_data::text, '') LIKE $5
-                 OR COALESCE(after_data::text, '') LIKE $5)",
-    )
-    .bind(admin_user_id)
-    .bind(format!("%{pay_secret}%"))
-    .bind(format!("%{PASSWORD}%"))
-    .bind("%/callbacks/wechatpay/order%")
-    .bind("%1900000025%")
-    .fetch_one(&pool)
-    .await
-    .expect("查审计明文泄漏");
-    assert_eq!(
-        leaked, 0,
-        "审计不得出现明文密钥、登录口令、完整 notify_url 或完整 mch_id"
-    );
-
-    restore_secrets(&pool, &original_secrets).await;
-    restore_settings(&pool, &original_settings).await;
-    cleanup(tag).await;
-}
-
-#[tokio::test]
-#[ignore]
-async fn miniprogram_and_map_secrets_encrypted_masked_and_decryptable() {
-    let _guard = SETTINGS_TEST_LOCK.lock().await;
-    let url = database_url();
-    let suffix = run_suffix();
-    let tag = suffix.as_str();
-    let pool = PgPool::connect(&url).await.expect("连接测试库");
-    cleanup(tag).await;
-    let original_settings = snapshot_settings(&pool).await;
-    let original_secrets = snapshot_secrets(&pool).await;
-    let (router, state) = build_state(&url, test_cipher()).await;
-
-    let (admin_user_id, _admin_identity, admin_login) =
-        add_staff(&pool, tag, "admin", &["settings.manage"]).await;
-    let admin_token = staff_login(&router, &admin_login).await;
-
-    // 1) 小程序：写入 AppID + AppSecret；只回掩码；库里只有密文；审计无明文。
-    let app_id = format!("wx{tag}");
-    let app_secret = format!("mini-secret-{tag}-WXYZ");
-    let app_mask = format!("****{}", &app_secret[app_secret.len() - 4..]);
-    let (status, saved) = put_key(
-        &router,
-        "/api/v1/admin/settings/miniprogram",
-        &admin_token,
-        &format!("mini-{tag}"),
-        json!({
-            "app_id": app_id,
-            "app_secret": app_secret,
-            "confirm": true
-        }),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "写小程序设置失败：{saved}");
-    assert_eq!(saved["app_id"], app_id);
-    assert_eq!(saved["app_secret_configured"], true);
-    assert_eq!(saved["app_secret_masked"], app_mask);
-    assert!(
-        !saved.to_string().contains(&app_secret),
-        "小程序设置响应不得回显明文 AppSecret"
-    );
-
-    let (status, reread) = get(&router, "/api/v1/admin/settings/miniprogram", &admin_token).await;
-    assert_eq!(status, StatusCode::OK, "读小程序设置失败：{reread}");
-    assert_eq!(reread["app_id"], app_id);
-    assert_eq!(reread["app_secret_masked"], app_mask);
-    assert!(!reread.to_string().contains(&app_secret));
-
-    let (cipher_text, nonce, key_version, updated_by): (Vec<u8>, Vec<u8>, i16, Option<i64>) =
-        sqlx::query_as(
-            "SELECT cipher_text, nonce, key_version, updated_by FROM app_secrets WHERE name = $1",
-        )
-        .bind("miniprogram_app_secret")
-        .fetch_one(&pool)
-        .await
-        .expect("直查小程序密文");
-    assert_eq!(key_version, 1);
-    assert_eq!(nonce.len(), 12);
-    assert_eq!(updated_by, Some(admin_user_id));
-    assert!(
-        !cipher_text
-            .windows(app_secret.len())
-            .any(|window| window == app_secret.as_bytes()),
-        "app_secrets 中不得出现 AppSecret 明文"
-    );
-    assert_eq!(
-        state
-            .settings_admin_workflow()
-            .reveal_secret_internal("miniprogram_app_secret")
-            .await
-            .expect("内部解密路径可用"),
-        app_secret
-    );
-
-    // 错误主密钥解密失败。
-    let wrong_cipher = SecretCipher::from_single_key(1, [9u8; 32]).expect("错误密钥");
-    assert!(
-        wrong_cipher
-            .decrypt("miniprogram_app_secret", &cipher_text, &nonce, key_version)
-            .is_err(),
-        "错误主密钥必须解密失败"
-    );
-
-    let mini_audit: Value = sqlx::query_scalar(
-        "SELECT after_data FROM audit_logs
-          WHERE actor_user_id = $1 AND action = 'secret.updated'
-            AND after_data->>'field' = 'miniprogram_app_secret'
-          ORDER BY id DESC LIMIT 1",
-    )
-    .bind(admin_user_id)
-    .fetch_one(&pool)
-    .await
-    .expect("查小程序凭据审计");
-    assert_eq!(mini_audit["masked"], app_mask);
-    assert!(!mini_audit.to_string().contains(&app_secret));
-    let app_id_audit: i64 = sqlx::query_scalar(
-        "SELECT count(*)::bigint FROM audit_logs
-          WHERE actor_user_id = $1 AND action = 'settings.updated'
-            AND after_data->>'group' = 'miniprogram'
-            AND after_data->'values'->>'app_id' = $2",
-    )
-    .bind(admin_user_id)
-    .bind(&app_id)
-    .fetch_one(&pool)
-    .await
-    .expect("查 AppID 审计");
-    assert_eq!(app_id_audit, 1, "AppID 变更应写 settings.updated");
-
-    // 替换 AppSecret：密文变化、掩码变化、审计 operation=replaced。
-    let app_secret2 = format!("mini-secret-{tag}-MNOP");
-    let app_mask2 = format!("****{}", &app_secret2[app_secret2.len() - 4..]);
-    let (status, replaced) = put_key(
-        &router,
-        "/api/v1/admin/settings/miniprogram",
-        &admin_token,
-        &format!("mini-replace-{tag}"),
-        json!({"app_secret": app_secret2, "confirm": true}),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "替换小程序密钥失败：{replaced}");
-    assert_eq!(replaced["app_secret_masked"], app_mask2);
-    let (cipher2, nonce2): (Vec<u8>, Vec<u8>) =
-        sqlx::query_as("SELECT cipher_text, nonce FROM app_secrets WHERE name = $1")
-            .bind("miniprogram_app_secret")
-            .fetch_one(&pool)
-            .await
-            .expect("直查替换后密文");
-    assert_ne!(cipher2, cipher_text, "替换必须重加密并换 nonce");
-    assert_ne!(nonce2, nonce);
-    let replace_audit: Value = sqlx::query_scalar(
-        "SELECT after_data FROM audit_logs
-          WHERE actor_user_id = $1 AND action = 'secret.updated'
-            AND after_data->>'field' = 'miniprogram_app_secret'
-          ORDER BY id DESC LIMIT 1",
-    )
-    .bind(admin_user_id)
-    .fetch_one(&pool)
-    .await
-    .expect("查替换审计");
-    assert_eq!(replace_audit["operation"], "replaced");
-    assert_eq!(replace_audit["masked"], app_mask2);
-
-    // 校验：app_id 非法字符/NUL 422。
-    for (label, bad_app_id) in [("space", "wx bad!"), ("nul", "wx\u{0000}id")] {
-        let (status, body) = put_key(
-            &router,
-            "/api/v1/admin/settings/miniprogram",
-            &admin_token,
-            &format!("mini-badapp-{label}-{tag}"),
-            json!({"app_id": bad_app_id, "confirm": true}),
-        )
-        .await;
-        assert_eq!(
-            status,
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "非法 app_id（{label}）应 422：{body}"
-        );
-        assert!(
-            body["details"]
-                .as_array()
-                .expect("details")
-                .iter()
-                .any(|item| item["field"] == "app_id"),
-            "422 应指向 app_id（{label}）：{body}"
-        );
-    }
-
-    // 校验：未确认 422、空密钥 422、同时写入与清除 422。
-    let (status, body) = put_key(
-        &router,
-        "/api/v1/admin/settings/miniprogram",
-        &admin_token,
-        &format!("mini-bad-{tag}"),
-        json!({"app_secret": "x", "confirm": false}),
-    )
-    .await;
-    assert_eq!(
-        status,
-        StatusCode::UNPROCESSABLE_ENTITY,
-        "缺确认应 422：{body}"
-    );
-    let rejected = assert_rejected_audit(
-        &pool,
-        admin_user_id,
-        "settings.updated",
-        "confirmation_required",
-        "miniprogram",
-    )
-    .await;
-    assert!(
-        !rejected.to_string().contains("app_secret"),
-        "拒绝审计不得包含凭据字段值：{rejected}"
-    );
-    let (status, body) = put_key(
-        &router,
-        "/api/v1/admin/settings/miniprogram",
-        &admin_token,
-        &format!("mini-empty-{tag}"),
-        json!({"app_secret": "  ", "confirm": true}),
-    )
-    .await;
-    assert_eq!(
-        status,
-        StatusCode::UNPROCESSABLE_ENTITY,
-        "空密钥应 422：{body}"
-    );
-    let (status, body) = put_key(
-        &router,
-        "/api/v1/admin/settings/miniprogram",
-        &admin_token,
-        &format!("mini-both-{tag}"),
-        json!({"app_secret": "value", "clear": ["app_secret"], "confirm": true}),
-    )
-    .await;
-    assert_eq!(
-        status,
-        StatusCode::UNPROCESSABLE_ENTITY,
-        "同时写清应 422：{body}"
-    );
-
-    // 清除 AppSecret。
-    let (status, cleared) = put_key(
-        &router,
-        "/api/v1/admin/settings/miniprogram",
-        &admin_token,
-        &format!("mini-clear-{tag}"),
-        json!({"clear": ["app_secret"], "confirm": true}),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "清除小程序密钥失败：{cleared}");
-    assert_eq!(cleared["app_secret_configured"], false);
-    assert_eq!(cleared["app_secret_masked"], Value::Null);
-    let remaining: i64 =
-        sqlx::query_scalar("SELECT count(*)::bigint FROM app_secrets WHERE name = $1")
-            .bind("miniprogram_app_secret")
-            .fetch_one(&pool)
-            .await
-            .expect("查小程序凭据行");
-    assert_eq!(remaining, 0, "清除后小程序密钥行应删除");
-
-    // 2) 地图凭据：写入两个、只回掩码、替换/清除、审计无明文。
-    let (status, body) = put_key(
-        &router,
-        "/api/v1/admin/settings/map",
-        &admin_token,
-        &format!("map-noconfirm-{tag}"),
-        json!({"amap_key": "should-not-store", "confirm": false}),
-    )
-    .await;
-    assert_eq!(
-        status,
-        StatusCode::UNPROCESSABLE_ENTITY,
-        "地图凭据缺确认应 422：{body}"
-    );
-    let rejected = assert_rejected_audit(
-        &pool,
-        admin_user_id,
-        "secret.updated",
-        "confirmation_required",
-        "map",
-    )
-    .await;
-    assert!(
-        !rejected.to_string().contains("should-not-store"),
-        "拒绝审计不得包含凭据值：{rejected}"
-    );
-    let amap_key = format!("amap-key-{tag}-QWER");
-    let amap_code = format!("amap-code-{tag}-TYUI");
-    let amap_mask = format!("****{}", &amap_key[amap_key.len() - 4..]);
-    let code_mask = format!("****{}", &amap_code[amap_code.len() - 4..]);
-    let (status, map_saved) = put_key(
-        &router,
-        "/api/v1/admin/settings/map",
-        &admin_token,
-        &format!("map-{tag}"),
-        json!({
-            "amap_key": amap_key,
-            "amap_security_code": amap_code,
-            "confirm": true
-        }),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "写地图凭据失败：{map_saved}");
-    assert_eq!(map_saved["amap_key_configured"], true);
-    assert_eq!(map_saved["amap_key_masked"], amap_mask);
-    assert_eq!(map_saved["amap_security_code_configured"], true);
-    assert_eq!(map_saved["amap_security_code_masked"], code_mask);
-    assert!(!map_saved.to_string().contains(&amap_key));
-    assert!(!map_saved.to_string().contains(&amap_code));
-
-    let (status, map_read) = get(&router, "/api/v1/admin/settings/map", &admin_token).await;
-    assert_eq!(status, StatusCode::OK, "读地图凭据失败：{map_read}");
-    assert_eq!(map_read["amap_key_masked"], amap_mask);
-    assert_eq!(map_read["amap_security_code_masked"], code_mask);
-    assert!(!map_read.to_string().contains(&amap_key));
-    assert!(!map_read.to_string().contains(&amap_code));
-
-    let rows: Vec<(String, Vec<u8>, Vec<u8>, i16)> = sqlx::query_as(
-        "SELECT name, cipher_text, nonce, key_version FROM app_secrets
-          WHERE name IN ('amap_key', 'amap_security_code') ORDER BY name",
-    )
-    .fetch_all(&pool)
-    .await
-    .expect("直查地图密文");
-    assert_eq!(rows.len(), 2);
-    for (name, cipher, nonce, key_version) in &rows {
-        assert_eq!(nonce.len(), 12, "{name} nonce 必须 12 字节");
-        assert_eq!(*key_version, 1);
-        let plain = if name == "amap_key" {
-            &amap_key
-        } else {
-            &amap_code
-        };
-        assert!(
-            !cipher
-                .windows(plain.len())
-                .any(|window| window == plain.as_bytes()),
-            "{name} 不得存明文"
-        );
-    }
-    assert_eq!(
-        state
-            .settings_admin_workflow()
-            .reveal_secret_internal("amap_key")
-            .await
-            .expect("内部解密 amap_key"),
-        amap_key
-    );
-    assert_eq!(
-        state
-            .settings_admin_workflow()
-            .reveal_secret_internal("amap_security_code")
-            .await
-            .expect("内部解密 amap_security_code"),
-        amap_code
-    );
-
-    let amap_audit: Value = sqlx::query_scalar(
-        "SELECT after_data FROM audit_logs
-          WHERE actor_user_id = $1 AND action = 'secret.updated'
-            AND after_data->>'field' = 'amap_key'
-          ORDER BY id DESC LIMIT 1",
-    )
-    .bind(admin_user_id)
-    .fetch_one(&pool)
-    .await
-    .expect("查地图凭据审计");
-    assert_eq!(amap_audit["masked"], amap_mask);
-    assert!(!amap_audit.to_string().contains(&amap_key));
-
-    // 替换 amap_key + 清除 amap_security_code。
-    let amap_key2 = format!("amap-key-{tag}-ASDF");
-    let amap_mask2 = format!("****{}", &amap_key2[amap_key2.len() - 4..]);
-    let (status, map_updated) = put_key(
-        &router,
-        "/api/v1/admin/settings/map",
-        &admin_token,
-        &format!("map-upd-{tag}"),
-        json!({
-            "amap_key": amap_key2,
-            "clear": ["amap_security_code"],
-            "confirm": true
-        }),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "更新地图凭据失败：{map_updated}");
-    assert_eq!(map_updated["amap_key_masked"], amap_mask2);
-    assert_eq!(map_updated["amap_security_code_configured"], false);
-    assert_eq!(map_updated["amap_security_code_masked"], Value::Null);
-    let code_audit: Value = sqlx::query_scalar(
-        "SELECT after_data FROM audit_logs
-          WHERE actor_user_id = $1 AND action = 'secret.updated'
-            AND after_data->>'field' = 'amap_security_code'
-          ORDER BY id DESC LIMIT 1",
-    )
-    .bind(admin_user_id)
-    .fetch_one(&pool)
-    .await
-    .expect("查清除地图凭据审计");
-    assert_eq!(code_audit["operation"], "cleared");
-    assert_eq!(code_audit["configured"], false);
-
-    // 并发反向 clear 零 40P01 死锁：统一锁 + name 字典序。
-    let amap_code3 = format!("amap-code3-{tag}-YYYY");
-    let (status, reseeded) = put_key(
-        &router,
-        "/api/v1/admin/settings/map",
-        &admin_token,
-        &format!("map-reseed-{tag}"),
-        json!({
-            "amap_key": amap_key2,
-            "amap_security_code": amap_code3,
-            "confirm": true
-        }),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "重新写入地图凭据失败：{reseeded}");
-    let clear_key_a = format!("map-conc-a-{tag}");
-    let clear_key_b = format!("map-conc-b-{tag}");
-    let clear_a = put_key(
-        &router,
-        "/api/v1/admin/settings/map",
-        &admin_token,
-        &clear_key_a,
-        json!({
-            "clear": ["amap_key", "amap_security_code"],
-            "confirm": true
-        }),
-    );
-    let clear_b = put_key(
-        &router,
-        "/api/v1/admin/settings/map",
-        &admin_token,
-        &clear_key_b,
-        json!({
-            "clear": ["amap_security_code", "amap_key"],
-            "confirm": true
-        }),
-    );
-    let ((status_a, body_a), (status_b, body_b)) = tokio::join!(clear_a, clear_b);
-    assert_eq!(status_a, StatusCode::OK, "并发 clear A 应 200：{body_a}");
-    assert_eq!(status_b, StatusCode::OK, "并发 clear B 应 200：{body_b}");
-    let map_rows: i64 = sqlx::query_scalar(
-        "SELECT count(*)::bigint FROM app_secrets
-          WHERE name IN ('amap_key', 'amap_security_code')",
-    )
-    .fetch_one(&pool)
-    .await
-    .expect("查并发清除后的地图凭据");
-    assert_eq!(map_rows, 0, "并发反向 clear 后两行都应清除");
-
-    // 全部审计不得出现任何明文凭据。
-    let leaked: i64 = sqlx::query_scalar(
-        "SELECT count(*)::bigint FROM audit_logs
-          WHERE actor_user_id = $1
-            AND (COALESCE(before_data::text, '') LIKE $2
-                 OR COALESCE(after_data::text, '') LIKE $2
-                 OR COALESCE(before_data::text, '') LIKE $3
-                 OR COALESCE(after_data::text, '') LIKE $3
-                 OR COALESCE(before_data::text, '') LIKE $4
-                 OR COALESCE(after_data::text, '') LIKE $4
-                 OR COALESCE(before_data::text, '') LIKE $5
-                 OR COALESCE(after_data::text, '') LIKE $5)",
-    )
-    .bind(admin_user_id)
-    .bind(format!("%{app_secret}%"))
-    .bind(format!("%{app_secret2}%"))
-    .bind(format!("%{amap_key}%"))
-    .bind(format!("%{amap_code3}%"))
-    .fetch_one(&pool)
-    .await
-    .expect("查审计明文泄漏");
-    assert_eq!(leaked, 0, "审计不得出现明文凭据");
-
-    restore_secrets(&pool, &original_secrets).await;
-    restore_settings(&pool, &original_settings).await;
-    cleanup(tag).await;
-}
-
-#[tokio::test]
-#[ignore]
-async fn old_key_missing_degrades_reads_writes_and_clear_without_500() {
-    let _guard = SETTINGS_TEST_LOCK.lock().await;
-    let url = database_url();
-    let suffix = run_suffix();
-    let tag = suffix.as_str();
-    let pool = PgPool::connect(&url).await.expect("连接测试库");
-    cleanup(tag).await;
-    let original_settings = snapshot_settings(&pool).await;
-    let original_secrets = snapshot_secrets(&pool).await;
-
-    // 库里保留 v1 旧密钥加密的行；当前应用只注入 v2 主密钥（旧钥已移除）。
-    let old_cipher = SecretCipher::from_single_key(1, [9u8; 32]).expect("旧主密钥");
-    let pay_secret = format!("legacy-pay-{tag}-OLDP");
-    let mini_secret = format!("legacy-mini-{tag}-OLDK");
-    let amap_secret = format!("legacy-amap-{tag}-OLDQ");
-    seed_old_version_secret(&pool, &old_cipher, "wechatpay_api_v3_key", &pay_secret).await;
-    seed_old_version_secret(&pool, &old_cipher, "miniprogram_app_secret", &mini_secret).await;
-    seed_old_version_secret(&pool, &old_cipher, "amap_key", &amap_secret).await;
-
-    let rotated_only = SecretCipher::from_single_key(2, [7u8; 32]).expect("新主密钥");
-    let (router, state) = build_state(&url, rotated_only).await;
-    let (admin_user_id, _admin_identity, admin_login) =
-        add_staff(&pool, tag, "admin", &["settings.manage"]).await;
-    let admin_token = staff_login(&router, &admin_login).await;
-
-    // readiness 密钥环完备性（B3-3 返工回退）：app_secrets 每行都是当前生效凭据，
-    // 任何现存行 key_version 不在密钥环内即判 down（503），并记录带 active/missing 的告警日志。
-    let (log_buffer, log_guard) = capture_logs();
-    let (ready_status, secrets_down, ready_body) = readiness_has_secrets_down(&router).await;
-    drop(log_guard);
-    assert_eq!(
-        ready_status,
-        StatusCode::SERVICE_UNAVAILABLE,
-        "存在密钥环外 key_version 时 readiness 应 503：{ready_body}"
-    );
-    assert!(secrets_down, "readiness 应包含 secrets=down：{ready_body}");
-    let logs = String::from_utf8_lossy(&log_buffer.lock().expect("日志缓冲锁")).to_string();
-    assert!(
-        logs.contains("missing_key_versions")
-            && logs.contains("[1]")
-            && logs.contains("active_key_version")
-            && logs.contains("2"),
-        "密钥环外版本应记录含 active_key_version 与 missing_key_versions 的告警日志：{logs}"
-    );
-
-    // 内部解密路径会失败（旧钥缺失），但后台读接口必须降级 200 且不泄漏明文。
-    assert!(
-        state
-            .settings_admin_workflow()
-            .reveal_secret_internal("wechatpay_api_v3_key")
-            .await
-            .is_err(),
-        "旧钥缺失时内部解密应失败"
-    );
-
-    // 支付段读：200，configured=true, masked=null。
-    let (status, payment) = get(
-        &router,
-        "/api/v1/admin/settings/shop?group=payment",
-        &admin_token,
-    )
-    .await;
-    assert_eq!(
-        status,
-        StatusCode::OK,
-        "旧钥缺失时读支付设置不应 500：{payment}"
-    );
-    assert_eq!(payment["values"]["wechatpay_api_v3_key_configured"], true);
-    assert_eq!(
-        payment["values"]["wechatpay_api_v3_key_masked"],
-        Value::Null
-    );
-    assert!(
-        !payment.to_string().contains(&pay_secret),
-        "响应不得泄漏明文"
-    );
-
-    // 支付段写非凭据字段：200（不因旧行无法解密而阻断），旧密文行保留。
-    let payment_values = json!({
-        "cod_enabled": true,
-        "online_pay_enabled": true,
-        "wechat_mch_id": "1900000026",
-        "notify_url": "https://mall.example.com/api/v1/callbacks/wechatpay/order"
-    });
-    let (status, payment_saved) = put_key(
-        &router,
-        "/api/v1/admin/settings/shop",
-        &admin_token,
-        &format!("pay-legacy-write-{tag}"),
-        json!({
-            "group": "payment",
-            "values": payment_values,
-            "confirm": true,
-            "current_password": PASSWORD
-        }),
-    )
-    .await;
-    assert_eq!(
-        status,
-        StatusCode::OK,
-        "旧钥缺失时写支付非凭据字段不应 500：{payment_saved}"
-    );
-    assert_eq!(payment_saved["values"]["wechat_mch_id"], "1900000026");
-    assert_eq!(
-        payment_saved["values"]["wechatpay_api_v3_key_configured"],
-        true
-    );
-    assert_eq!(
-        payment_saved["values"]["wechatpay_api_v3_key_masked"],
-        Value::Null
-    );
-    assert!(!payment_saved.to_string().contains(&pay_secret));
-    let db_mch: String = sqlx::query_scalar("SELECT wechat_mch_id FROM shop_settings WHERE id = 1")
-        .fetch_one(&pool)
-        .await
-        .expect("直查支付设置");
-    assert_eq!(db_mch, "1900000026");
-    let still_there: i64 =
-        sqlx::query_scalar("SELECT count(*)::bigint FROM app_secrets WHERE name = $1")
-            .bind("wechatpay_api_v3_key")
-            .fetch_one(&pool)
-            .await
-            .expect("查旧版本支付密钥行");
-    assert_eq!(still_there, 1, "写非凭据字段不得删除旧版本密钥行");
-
-    // 覆盖写入新密钥自愈坏行：200，旧 v1 行被 v2 密文替换。
-    let pay_secret_new = format!("legacy-pay-new-{tag}-NEW2");
-    let pay_mask_new = format!("****{}", &pay_secret_new[pay_secret_new.len() - 4..]);
-    let (status, payment_overwritten) = put_key(
-        &router,
-        "/api/v1/admin/settings/shop",
-        &admin_token,
-        &format!("pay-legacy-overwrite-{tag}"),
-        json!({
-            "group": "payment",
-            "values": {"wechatpay_api_v3_key": pay_secret_new},
-            "confirm": true,
-            "current_password": PASSWORD
-        }),
-    )
-    .await;
-    assert_eq!(
-        status,
-        StatusCode::OK,
-        "旧钥缺失时覆盖写入新密钥不应 500：{payment_overwritten}"
-    );
-    assert_eq!(
-        payment_overwritten["values"]["wechatpay_api_v3_key_configured"],
-        true
-    );
-    assert_eq!(
-        payment_overwritten["values"]["wechatpay_api_v3_key_masked"],
-        pay_mask_new
-    );
-    assert_eq!(
-        payment_overwritten["values"]["wechat_mch_id"], "1900000026",
-        "覆盖写入密钥不应覆盖非密钥列"
-    );
-    let overwritten_kv: i16 =
-        sqlx::query_scalar("SELECT key_version FROM app_secrets WHERE name = $1")
-            .bind("wechatpay_api_v3_key")
-            .fetch_one(&pool)
-            .await
-            .expect("查覆盖后支付密钥版本");
-    assert_eq!(overwritten_kv, 2, "覆盖写入应使用 active v2 自愈坏行");
-
-    // 支付段清除：200，clear 不依赖解密，旧行删除；clear 不改非密钥列。
-    let (status, payment_cleared) = put_key(
-        &router,
-        "/api/v1/admin/settings/shop",
-        &admin_token,
-        &format!("pay-legacy-clear-{tag}"),
-        json!({
-            "group": "payment",
-            "values": {"wechat_mch_id": "1900000099"},
-            "clear": ["wechatpay_api_v3_key"],
-            "confirm": true,
-            "current_password": PASSWORD
-        }),
-    )
-    .await;
-    assert_eq!(
-        status,
-        StatusCode::OK,
-        "旧钥缺失时清除支付密钥不应 500：{payment_cleared}"
-    );
-    assert_eq!(
-        payment_cleared["values"]["wechatpay_api_v3_key_configured"],
-        false
-    );
-    assert_eq!(
-        payment_cleared["values"]["wechatpay_api_v3_key_masked"],
-        Value::Null
-    );
-    assert_eq!(
-        payment_cleared["values"]["wechat_mch_id"], "1900000026",
-        "clear 不得覆盖非密钥列"
-    );
-    let db_mch_after_clear: String =
-        sqlx::query_scalar("SELECT wechat_mch_id FROM shop_settings WHERE id = 1")
-            .fetch_one(&pool)
-            .await
-            .expect("直查 clear 后支付设置");
-    assert_eq!(db_mch_after_clear, "1900000026");
-    let remaining: i64 =
-        sqlx::query_scalar("SELECT count(*)::bigint FROM app_secrets WHERE name = $1")
-            .bind("wechatpay_api_v3_key")
-            .fetch_one(&pool)
-            .await
-            .expect("查清除后的旧版本支付密钥");
-    assert_eq!(remaining, 0, "clear 必须真正删除旧版本密钥行");
-
-    // 小程序：GET 降级 200；只改 app_id 也 200；随后 clear 200。
-    let (status, mini) = get(&router, "/api/v1/admin/settings/miniprogram", &admin_token).await;
-    assert_eq!(
-        status,
-        StatusCode::OK,
-        "旧钥缺失时读小程序设置不应 500：{mini}"
-    );
-    assert_eq!(mini["app_secret_configured"], true);
-    assert_eq!(mini["app_secret_masked"], Value::Null);
-    assert!(!mini.to_string().contains(&mini_secret));
-
-    let new_app_id = format!("wxnew{tag}");
-    let (status, mini_saved) = put_key(
-        &router,
-        "/api/v1/admin/settings/miniprogram",
-        &admin_token,
-        &format!("mini-legacy-appid-{tag}"),
-        json!({"app_id": new_app_id, "confirm": true}),
-    )
-    .await;
-    assert_eq!(
-        status,
-        StatusCode::OK,
-        "旧钥缺失时只改小程序 app_id 不应 500：{mini_saved}"
-    );
-    assert_eq!(mini_saved["app_id"], new_app_id);
-    assert_eq!(mini_saved["app_secret_configured"], true);
-    assert_eq!(mini_saved["app_secret_masked"], Value::Null);
-    assert!(!mini_saved.to_string().contains(&mini_secret));
-    let mini_still: i64 =
-        sqlx::query_scalar("SELECT count(*)::bigint FROM app_secrets WHERE name = $1")
-            .bind("miniprogram_app_secret")
-            .fetch_one(&pool)
-            .await
-            .expect("查旧版本小程序密钥行");
-    assert_eq!(mini_still, 1, "只改 app_id 不得删除旧版本小程序密钥行");
-
-    let mini_secret_new = format!("legacy-mini-new-{tag}-NEW2");
-    let mini_mask_new = format!("****{}", &mini_secret_new[mini_secret_new.len() - 4..]);
-    let (status, mini_overwritten) = put_key(
-        &router,
-        "/api/v1/admin/settings/miniprogram",
-        &admin_token,
-        &format!("mini-legacy-overwrite-{tag}"),
-        json!({"app_secret": mini_secret_new, "confirm": true}),
-    )
-    .await;
-    assert_eq!(
-        status,
-        StatusCode::OK,
-        "旧钥缺失时覆盖小程序密钥不应 500：{mini_overwritten}"
-    );
-    assert_eq!(mini_overwritten["app_secret_configured"], true);
-    assert_eq!(mini_overwritten["app_secret_masked"], mini_mask_new);
-    let mini_overwritten_kv: i16 =
-        sqlx::query_scalar("SELECT key_version FROM app_secrets WHERE name = $1")
-            .bind("miniprogram_app_secret")
-            .fetch_one(&pool)
-            .await
-            .expect("查覆盖后小程序密钥版本");
-    assert_eq!(mini_overwritten_kv, 2, "覆盖写入应使用 active v2 自愈坏行");
-
-    let (status, mini_cleared) = put_key(
-        &router,
-        "/api/v1/admin/settings/miniprogram",
-        &admin_token,
-        &format!("mini-legacy-clear-{tag}"),
-        json!({"clear": ["app_secret"], "confirm": true}),
-    )
-    .await;
-    assert_eq!(
-        status,
-        StatusCode::OK,
-        "旧钥缺失时清除小程序密钥不应 500：{mini_cleared}"
-    );
-    assert_eq!(mini_cleared["app_secret_configured"], false);
-    assert_eq!(mini_cleared["app_secret_masked"], Value::Null);
-
-    // 地图：GET 降级 200；未触碰字段坏行不拖垮另一字段写入；clear 200。
-    let (status, map) = get(&router, "/api/v1/admin/settings/map", &admin_token).await;
-    assert_eq!(
-        status,
-        StatusCode::OK,
-        "旧钥缺失时读地图凭据不应 500：{map}"
-    );
-    assert_eq!(map["amap_key_configured"], true);
-    assert_eq!(map["amap_key_masked"], Value::Null);
-    assert!(!map.to_string().contains(&amap_secret));
-    let map_code_new = format!("legacy-code-new-{tag}-GOOD");
-    let map_code_mask = format!("****{}", &map_code_new[map_code_new.len() - 4..]);
-    let (status, map_partial) = put_key(
-        &router,
-        "/api/v1/admin/settings/map",
-        &admin_token,
-        &format!("map-legacy-partial-{tag}"),
-        json!({"amap_security_code": map_code_new, "confirm": true}),
-    )
-    .await;
-    assert_eq!(
-        status,
-        StatusCode::OK,
-        "未触碰字段为坏行时写入另一字段不应 500：{map_partial}"
-    );
-    assert_eq!(map_partial["amap_key_configured"], true);
-    assert_eq!(map_partial["amap_key_masked"], Value::Null);
-    assert_eq!(map_partial["amap_security_code_configured"], true);
-    assert_eq!(map_partial["amap_security_code_masked"], map_code_mask);
-    assert!(!map_partial.to_string().contains(&map_code_new));
-    let map_security_db: (Vec<u8>, i16) = sqlx::query_as(
-        "SELECT cipher_text, key_version FROM app_secrets WHERE name = 'amap_security_code'",
-    )
-    .fetch_one(&pool)
-    .await
-    .expect("直查新写地图安全码");
-    assert_eq!(map_security_db.1, 2, "新写入应使用 active v2 主密钥");
-    let (status, map_key_cleared) = put_key(
-        &router,
-        "/api/v1/admin/settings/map",
-        &admin_token,
-        &format!("map-legacy-clear-key-{tag}"),
-        json!({"clear": ["amap_key"], "confirm": true}),
-    )
-    .await;
-    assert_eq!(
-        status,
-        StatusCode::OK,
-        "旧钥缺失时清除地图 key 不应 500：{map_key_cleared}"
-    );
-    assert_eq!(map_key_cleared["amap_key_configured"], false);
-    assert_eq!(map_key_cleared["amap_key_masked"], Value::Null);
-    assert_eq!(map_key_cleared["amap_security_code_configured"], true);
-    assert_eq!(map_key_cleared["amap_security_code_masked"], map_code_mask);
-    let (status, map_cleared) = put_key(
-        &router,
-        "/api/v1/admin/settings/map",
-        &admin_token,
-        &format!("map-legacy-clear-{tag}"),
-        json!({"clear": ["amap_security_code"], "confirm": true}),
-    )
-    .await;
-    assert_eq!(
-        status,
-        StatusCode::OK,
-        "清除地图安全码不应 500：{map_cleared}"
-    );
-    assert_eq!(map_cleared["amap_key_configured"], false);
-    assert_eq!(map_cleared["amap_security_code_configured"], false);
-
-    // 旧版本行全部清除后 readiness 恢复 200（secrets 检查 up）。
-    let (ready_status, secrets_down, ready_body) = readiness_has_secrets_down(&router).await;
-    assert_eq!(
-        ready_status,
-        StatusCode::OK,
-        "清除全部旧版本行后 readiness 应恢复 200：{ready_body}"
-    );
-    assert!(
-        !secrets_down,
-        "readiness secrets 检查应恢复 up：{ready_body}"
-    );
-
-    // 审计与响应均不含旧明文。
-    let leaked: i64 = sqlx::query_scalar(
-        "SELECT count(*)::bigint FROM audit_logs
-          WHERE actor_user_id = $1
-            AND (COALESCE(before_data::text, '') LIKE $2
-                 OR COALESCE(after_data::text, '') LIKE $2
-                 OR COALESCE(before_data::text, '') LIKE $3
-                 OR COALESCE(after_data::text, '') LIKE $3
-                 OR COALESCE(before_data::text, '') LIKE $4
-                 OR COALESCE(after_data::text, '') LIKE $4)",
-    )
-    .bind(admin_user_id)
-    .bind(format!("%{pay_secret}%"))
-    .bind(format!("%{mini_secret}%"))
-    .bind(format!("%{amap_secret}%"))
-    .fetch_one(&pool)
-    .await
-    .expect("查旧明文泄漏");
-    assert_eq!(leaked, 0, "降级路径不得把旧明文写入审计");
-
-    restore_secrets(&pool, &original_secrets).await;
-    restore_settings(&pool, &original_settings).await;
-    cleanup(tag).await;
-}
-
-#[tokio::test]
-#[ignore]
-async fn password_attempt_rate_limit_returns_429_and_audits_denied() {
-    let _guard = SETTINGS_TEST_LOCK.lock().await;
-    let url = database_url();
-    let suffix = run_suffix();
-    let tag = suffix.as_str();
-    let pool = PgPool::connect(&url).await.expect("连接测试库");
-    cleanup(tag).await;
-    let (router, _state) = build_state(&url, test_cipher()).await;
-    let (admin_user_id, _admin_identity, admin_login) =
-        add_staff(&pool, tag, "admin", &["settings.manage"]).await;
-    let admin_token = staff_login(&router, &admin_login).await;
-    let settings_before_rl = snapshot_settings(&pool).await;
-    let secrets_before_rl = snapshot_secrets(&pool).await;
-
-    // 固定窗口限频在整分钟边界会翻篇；循环累计到触发 429，避免用例恰跨窗口边界误报。
-    let mut mismatch_attempts = 0i64;
-    let mut locked_body: Option<Value> = None;
-    for attempt in 0..25 {
-        let (status, body) = put_key(
-            &router,
-            "/api/v1/admin/settings/shop",
-            &admin_token,
-            &format!("pay-rl-{attempt}-{tag}"),
-            json!({
-                "group": "payment",
-                "values": {"cod_enabled": true},
-                "confirm": true,
-                "current_password": "wrong-password"
-            }),
-        )
-        .await;
-        if status == StatusCode::TOO_MANY_REQUESTS {
-            assert!(
-                attempt >= 10,
-                "未超过失败上限不应 429（仅失败 {attempt} 次）：{body}"
-            );
-            mismatch_attempts = attempt as i64;
-            locked_body = Some(body);
-            break;
+        // E0-1/E0-2 PUT 410、GET 200 掩码视图（两码任一可读）。
+        for (path, body) in [
+            ("/api/v1/admin/settings/miniprogram", json!({"app_secret": "x".repeat(32), "confirm": true})),
+            ("/api/v1/admin/settings/map", json!({"amap_key": "k", "confirm": true})),
+        ] {
+            let (s, b) = put_key(&router, path, &token_a, &m1c::idem_key("e0old"), body).await;
+            assert_eq!(s, StatusCode::GONE, "{path} 应 410：{b}");
+            assert_eq!(b["code"], "SETTINGS_LEGACY_WRITE_REMOVED");
         }
-        assert_eq!(
-            status,
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "第 {} 次错误密码应 422：{body}",
-            attempt + 1
+        let (s, b) = get(&router, "/api/v1/admin/settings/miniprogram", &token_b).await;
+        assert_eq!(s, StatusCode::OK, "仅 credentials 码也可 GET 掩码视图：{b}");
+        let (s, _) = get(&router, "/api/v1/admin/settings/map", &token_a).await;
+        assert_eq!(s, StatusCode::OK);
+
+        // 支付列零部分写入；Staff 410 审计落库。
+        let pay_after = shop_row_json(&p).await;
+        for k in ["wechat_mch_id", "wechat_pay_app_id", "notify_url", "online_pay_enabled", "payment_source_mode"] {
+            assert_eq!(pay_after[k], pay_before[k], "410 后 {k} 不得变化");
+        }
+        let legacy_json_str: String = sqlx::query_scalar(
+            "SELECT coalesce(json_agg(a.after_data)::text, '[]') FROM (SELECT after_data FROM audit_logs WHERE actor_user_id = $1 AND action = 'settings.legacy_write.denied') a",
+        )
+        .bind(staff_a.user_id)
+        .fetch_one(&p)
+        .await
+        .unwrap();
+        let legacy_arr: Vec<Value> = serde_json::from_str(&legacy_json_str).unwrap_or_default();
+        assert!(legacy_arr.len() >= 6, "Staff 410 审计应落库：{legacy_arr:?}");
+        assert!(legacy_arr.iter().all(|v| v.get("rejected_fields").is_some()));
+        assert!(legacy_arr.iter().any(|v| !v["reason_code"].is_string()), "E0-1/E0-2 reason_code 可空");
+        for rc in ["body_group_payment", "nested_payment_key", "secret_clear_name", "query_group_present"] {
+            assert!(
+                legacy_arr.iter().any(|v| v["reason_code"] == rc),
+                "审计 reason_code 应包含 {rc}：{legacy_arr:?}"
+            );
+        }
+        assert!(
+            legacy_arr.iter().any(|v| v["group"] == "payment" && v["reason_code"] == "group_mismatch"),
+            "多触发源优先级 group_mismatch 最高：{legacy_arr:?}"
         );
-    }
-    let body = locked_body.expect("连续错误密码应触发 429");
-    assert_eq!(body["code"], "RATE_LIMITED");
-    assert!(
-        body["retry_after_seconds"]
-            .as_u64()
-            .is_some_and(|value| value > 0),
-        "429 应带 retry_after_seconds：{body}"
-    );
-    assert_eq!(
-        snapshot_settings(&pool).await,
-        settings_before_rl,
-        "限频 429 不得改动 shop_settings"
-    );
-    assert_eq!(
-        snapshot_secrets(&pool).await,
-        secrets_before_rl,
-        "限频 429 不得改动 app_secrets"
-    );
+        assert!(legacy_arr.iter().any(|v| v["reason_code"] == "group_mismatch"), "应覆盖 group_mismatch 主码");
 
-    let mismatch_audits: i64 = sqlx::query_scalar(
-        "SELECT count(*)::bigint FROM audit_logs
-          WHERE actor_user_id = $1 AND action = 'settings.confirm.denied'
-            AND after_data->>'reason' = 'password_mismatch'",
-    )
-    .bind(admin_user_id)
-    .fetch_one(&pool)
-    .await
-    .expect("查密码错误拒绝审计");
-    assert_eq!(mismatch_audits, mismatch_attempts);
-    let rate_limited_audits: i64 = sqlx::query_scalar(
-        "SELECT count(*)::bigint FROM audit_logs
-          WHERE actor_user_id = $1 AND action = 'settings.confirm.denied'
-            AND after_data->>'reason' = 'rate_limited'",
-    )
-    .bind(admin_user_id)
-    .fetch_one(&pool)
-    .await
-    .expect("查限频拒绝审计");
-    assert_eq!(rate_limited_audits, 1);
-    let leaked: i64 = sqlx::query_scalar(
-        "SELECT count(*)::bigint FROM audit_logs
-          WHERE actor_user_id = $1
-            AND (COALESCE(before_data::text, '') LIKE '%wrong-password%'
-                 OR COALESCE(after_data::text, '') LIKE '%wrong-password%')",
-    )
-    .bind(admin_user_id)
-    .fetch_one(&pool)
-    .await
-    .expect("查拒绝审计口令泄漏");
-    assert_eq!(leaked, 0, "拒绝审计绝不得记录口令");
-
-    cleanup(tag).await;
-}
-
-#[tokio::test]
-#[ignore]
-async fn settings_manage_forbidden_and_bootstrap_grant() {
-    let _guard = SETTINGS_TEST_LOCK.lock().await;
-    let url = database_url();
-    let suffix = run_suffix();
-    let tag = suffix.as_str();
-    let pool = PgPool::connect(&url).await.expect("连接测试库");
-    cleanup(tag).await;
-    let (router, _state) = build_state(&url, test_cipher()).await;
-
-    // 无 settings.manage：读写均 403 且写 access.denied。
-    let (no_perm_user_id, _no_perm_identity, no_perm_login) =
-        add_staff(&pool, tag, "noperm", &["order.view"]).await;
-    let no_perm_token = staff_login(&router, &no_perm_login).await;
-
-    let (status, body) = get(
-        &router,
-        "/api/v1/admin/settings/shop?group=shop",
-        &no_perm_token,
-    )
-    .await;
-    assert_eq!(status, StatusCode::FORBIDDEN, "无权限读设置应 403：{body}");
-    assert_eq!(body["code"], "FORBIDDEN");
-    let (status, body) = put_key(
-        &router,
-        "/api/v1/admin/settings/shop",
-        &no_perm_token,
-        &format!("denied-{tag}"),
-        json!({
-            "group": "shop",
-            "values": {
-                "shop_name": "越权",
-                "service_phone": "",
-                "service_note": "",
-                "logo_key": "",
-                "address": "",
-                "business_hours": "",
-                "notice": ""
-            },
-            "confirm": true
-        }),
-    )
-    .await;
-    assert_eq!(status, StatusCode::FORBIDDEN, "无权限写设置应 403：{body}");
-    let (status, body) = get(
-        &router,
-        "/api/v1/admin/settings/miniprogram",
-        &no_perm_token,
-    )
-    .await;
-    assert_eq!(
-        status,
-        StatusCode::FORBIDDEN,
-        "无权限读小程序设置应 403：{body}"
-    );
-    let (status, body) = put_key(
-        &router,
-        "/api/v1/admin/settings/map",
-        &no_perm_token,
-        &format!("denied-map-{tag}"),
-        json!({"amap_key": "x", "confirm": true}),
-    )
-    .await;
-    assert_eq!(
-        status,
-        StatusCode::FORBIDDEN,
-        "无权限写地图凭据应 403：{body}"
-    );
-
-    let denied_list: i64 = sqlx::query_scalar(
-        "SELECT count(*)::bigint FROM audit_logs
-          WHERE action = 'access.denied'
-            AND actor_user_id = $1
-            AND after_data->>'permission' = 'settings.manage'
-            AND after_data->>'entry' = 'list'",
-    )
-    .bind(no_perm_user_id)
-    .fetch_one(&pool)
-    .await
-    .expect("查列表越权审计");
-    assert_eq!(
-        denied_list, 2,
-        "两次 GET 设置越权（shop / miniprogram）应各写 entry=list 的 access.denied"
-    );
-    let denied_detail: i64 = sqlx::query_scalar(
-        "SELECT count(*)::bigint FROM audit_logs
-          WHERE action = 'access.denied'
-            AND actor_user_id = $1
-            AND after_data->>'permission' = 'settings.manage'
-            AND after_data->>'entry' = 'detail'",
-    )
-    .bind(no_perm_user_id)
-    .fetch_one(&pool)
-    .await
-    .expect("查写越权审计");
-    assert_eq!(
-        denied_detail, 2,
-        "两次 PUT 越权应各写 entry=detail 的 access.denied"
-    );
-
-    // 引导账号（admin.identity + admin.permission）向非本组、仅含 Staff 的目标组授予 settings.manage。
-    let (_boot_user_id, _boot_identity, boot_login) =
-        add_staff(&pool, tag, "boot", &["admin.identity", "admin.permission"]).await;
-    let boot_token = staff_login(&router, &boot_login).await;
-    let (target_user_id, _target_identity, target_login) =
-        add_staff(&pool, tag, "target", &[]).await;
-    let target_group_id: i64 =
-        sqlx::query_scalar("SELECT sc.group_id FROM staff_credentials sc WHERE sc.login_name = $1")
-            .bind(&target_login)
-            .fetch_one(&pool)
-            .await
-            .expect("查目标组");
-    let target_token_before = staff_login(&router, &target_login).await;
-    let (status, body) = call(
-        &router,
-        Method::PUT,
-        &format!("/api/v1/admin/permission-groups/{target_group_id}/permissions"),
-        Some(&boot_token),
-        None,
-        Some(json!({"permissions": ["settings.manage"]})),
-    )
-    .await;
-    assert_eq!(
-        status,
-        StatusCode::OK,
-        "引导授予 settings.manage 失败：{body}"
-    );
-    let perms: Vec<String> =
-        sqlx::query_scalar("SELECT permissions FROM permission_groups WHERE id = $1")
-            .bind(target_group_id)
-            .fetch_one(&pool)
-            .await
-            .expect("查目标组授权");
-    assert_eq!(perms, vec!["settings.manage".to_owned()]);
-
-    // 权限变更 bump auth_version：旧 token 失效，重新登录后可访问设置。
-    let (status, _) = get(
-        &router,
-        "/api/v1/admin/settings/shop?group=shop",
-        &target_token_before,
-    )
-    .await;
-    assert_eq!(status, StatusCode::UNAUTHORIZED, "授权变更后旧会话应失效");
-    let target_token = staff_login(&router, &target_login).await;
-    let (status, body) = get(
-        &router,
-        "/api/v1/admin/settings/shop?group=shop",
-        &target_token,
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "引导授予后目标组应可读设置：{body}");
-    let _ = target_user_id;
-
-    // 普通持有者（仅 admin.permission + settings.manage，无 admin.identity）不得转授 settings.manage。
-    let (_holder_user_id, _holder_identity, holder_login) = add_staff(
-        &pool,
-        tag,
-        "holder",
-        &["admin.permission", "settings.manage"],
-    )
-    .await;
-    let holder_token = staff_login(&router, &holder_login).await;
-    let (_target2_user, _target2_identity, target2_login) =
-        add_staff(&pool, tag, "target2", &[]).await;
-    let target2_group_id: i64 =
-        sqlx::query_scalar("SELECT group_id FROM staff_credentials WHERE login_name = $1")
-            .bind(&target2_login)
-            .fetch_one(&pool)
-            .await
-            .expect("查 target2 组");
-    let (status, body) = call(
-        &router,
-        Method::PUT,
-        &format!("/api/v1/admin/permission-groups/{target2_group_id}/permissions"),
-        Some(&holder_token),
-        None,
-        Some(json!({"permissions": ["settings.manage"]})),
-    )
-    .await;
-    assert_eq!(
-        status,
-        StatusCode::FORBIDDEN,
-        "普通持有者转授 settings.manage 应 403：{body}"
-    );
-    let target2_perms: Vec<String> =
-        sqlx::query_scalar("SELECT permissions FROM permission_groups WHERE id = $1")
-            .bind(target2_group_id)
-            .fetch_one(&pool)
-            .await
-            .expect("查 target2 组授权");
-    assert!(
-        !target2_perms.iter().any(|code| code == "settings.manage"),
-        "普通持有者转授被拒后不得落库：{target2_perms:?}"
-    );
-    let holder_denied_audit: i64 = sqlx::query_scalar(
-        "SELECT count(*)::bigint FROM audit_logs
-          WHERE action = 'permission.change.denied'
-            AND object_type = 'permission_group'
-            AND object_id = $1
-            AND result = 'failed'
-            AND after_data->>'reason' LIKE '%超出操作者当前有效授权%'",
-    )
-    .bind(target2_group_id)
-    .fetch_one(&pool)
-    .await
-    .expect("查普通持有者转授拒绝审计");
-    assert_eq!(
-        holder_denied_audit, 1,
-        "普通持有者转授被拒应写 permission.change.denied"
-    );
-
-    // 含非 Staff 身份（salesperson）的目标组不得被引导授予 settings.manage。
-    let (_ns_user_id, ns_identity_id, ns_login) = add_staff(&pool, tag, "ns", &[]).await;
-    let ns_group_id: i64 =
-        sqlx::query_scalar("SELECT group_id FROM staff_credentials WHERE login_name = $1")
-            .bind(&ns_login)
-            .fetch_one(&pool)
-            .await
-            .expect("查 ns 组");
-    sqlx::query("UPDATE identities SET kind = 'salesperson' WHERE id = $1")
-        .bind(ns_identity_id)
-        .execute(&pool)
-        .await
-        .expect("把 ns 身份改为非 Staff");
-    let (status, body) = call(
-        &router,
-        Method::PUT,
-        &format!("/api/v1/admin/permission-groups/{ns_group_id}/permissions"),
-        Some(&boot_token),
-        None,
-        Some(json!({"permissions": ["settings.manage"]})),
-    )
-    .await;
-    assert_eq!(
-        status,
-        StatusCode::FORBIDDEN,
-        "含非 Staff 身份的组不得授予 settings.manage：{body}"
-    );
-    let ns_perms: Vec<String> =
-        sqlx::query_scalar("SELECT permissions FROM permission_groups WHERE id = $1")
-            .bind(ns_group_id)
-            .fetch_one(&pool)
-            .await
-            .expect("查 ns 组授权");
-    assert!(
-        !ns_perms.iter().any(|code| code == "settings.manage"),
-        "非 Staff 组被拒后不得落库 settings.manage：{ns_perms:?}"
-    );
-    let ns_denied_audit: i64 = sqlx::query_scalar(
-        "SELECT count(*)::bigint FROM audit_logs
-          WHERE action = 'permission.change.denied'
-            AND object_type = 'permission_group'
-            AND object_id = $1
-            AND result = 'failed'
-            AND after_data->>'reason' LIKE '%仅允许授予 Staff 管理组%'",
-    )
-    .bind(ns_group_id)
-    .fetch_one(&pool)
-    .await
-    .expect("查非 Staff 组拒绝审计");
-    assert_eq!(
-        ns_denied_audit, 1,
-        "非 Staff 组拒绝应写 permission.change.denied"
-    );
-
-    // 身份边界：即使组意外持有 settings.manage，salesperson 身份也必须 403 且写 access.denied。
-    let (sp_user_id, sp_identity_id, _sp_login) =
-        add_staff(&pool, tag, "sp", &["settings.manage"]).await;
-    let sp_phone = format!("137{tag}");
-    sqlx::query("UPDATE users SET phone = $1 WHERE id = $2")
-        .bind(&sp_phone)
-        .bind(sp_user_id)
-        .execute(&pool)
-        .await
-        .expect("给 salesperson 账号补手机号");
-    sqlx::query("UPDATE identities SET kind = 'salesperson' WHERE id = $1")
-        .bind(sp_identity_id)
-        .execute(&pool)
-        .await
-        .expect("改 salesperson 身份");
-    let (status, mini) = call(
-        &router,
-        Method::POST,
-        "/api/v1/auth/mini/login",
-        None,
-        None,
-        Some(json!({"phone": sp_phone})),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "salesperson 小程序登录失败：{mini}");
-    let sp_token = mini["token"]
-        .as_str()
-        .expect("salesperson token")
-        .to_owned();
-    let (status, body) = get(&router, "/api/v1/admin/settings/shop?group=shop", &sp_token).await;
-    assert_eq!(
-        status,
-        StatusCode::FORBIDDEN,
-        "salesperson 身份即使组有 settings.manage 也应 403：{body}"
-    );
-    let sp_denied_audit: i64 = sqlx::query_scalar(
-        "SELECT count(*)::bigint FROM audit_logs
-          WHERE action = 'access.denied'
-            AND actor_user_id = $1
-            AND after_data->>'permission' = 'settings.manage'",
-    )
-    .bind(sp_user_id)
-    .fetch_one(&pool)
-    .await
-    .expect("查 salesperson 越权审计");
-    assert_eq!(
-        sp_denied_audit, 1,
-        "salesperson 被拒应写 access.denied 留痕"
-    );
-
-    // Customer 身份被拒同样写 access.denied（独立事务留痕）。
-    let customer_phone = format!("136{tag}");
-    let (status, mini) = call(
-        &router,
-        Method::POST,
-        "/api/v1/auth/mini/login",
-        None,
-        None,
-        Some(json!({"phone": customer_phone})),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "customer 小程序登录失败：{mini}");
-    let customer_token = mini["token"].as_str().expect("customer token").to_owned();
-    let customer_user_id: i64 = sqlx::query_scalar("SELECT id FROM users WHERE phone = $1")
-        .bind(&customer_phone)
-        .fetch_one(&pool)
-        .await
-        .expect("查 customer 用户");
-    let (status, body) = get(
-        &router,
-        "/api/v1/admin/settings/shop?group=shop",
-        &customer_token,
-    )
-    .await;
-    assert_eq!(status, StatusCode::FORBIDDEN, "customer 身份应 403：{body}");
-    let customer_denied_audit: i64 = sqlx::query_scalar(
-        "SELECT count(*)::bigint FROM audit_logs
-          WHERE action = 'access.denied'
-            AND actor_user_id = $1
-            AND after_data->>'permission' = 'settings.manage'",
-    )
-    .bind(customer_user_id)
-    .fetch_one(&pool)
-    .await
-    .expect("查 customer 越权审计");
-    assert_eq!(
-        customer_denied_audit, 1,
-        "customer 被拒应写 access.denied 留痕"
-    );
-
-    cleanup(tag).await;
-}
-
-#[tokio::test]
-#[ignore]
-async fn password_confirm_does_not_trim_leading_or_trailing_spaces() {
-    let _guard = SETTINGS_TEST_LOCK.lock().await;
-    let url = database_url();
-    let suffix = run_suffix();
-    let tag = suffix.as_str();
-    let pool = PgPool::connect(&url).await.expect("连接测试库");
-    cleanup(tag).await;
-    let original_settings = snapshot_settings(&pool).await;
-    let original_secrets = snapshot_secrets(&pool).await;
-    let (router, _state) = build_state(&url, test_cipher()).await;
-
-    let spaced = "  B3 space pass  ";
-    let trimmed = "B3 space pass";
-    let (admin_user_id, _admin_identity, admin_login) =
-        add_staff_with_password(&pool, tag, "space", &["settings.manage"], spaced).await;
-
-    // 登录口径：口令不 trim —— 原样（含首尾空格）可登录，去空格后登录失败。
-    let (status, body) = call(
-        &router,
-        Method::POST,
-        "/api/v1/auth/staff/login",
-        None,
-        None,
-        Some(json!({"login_name": admin_login, "password": spaced})),
-    )
-    .await;
-    assert_eq!(
-        status,
-        StatusCode::OK,
-        "含首尾空格口令原样登录应成功：{body}"
-    );
-    let admin_token = body["token"].as_str().expect("token").to_owned();
-    assert_eq!(
-        staff_login_with_password(&router, &admin_login, trimmed).await,
-        StatusCode::UNAUTHORIZED,
-        "去空格口令不得登录成功"
-    );
-
-    // 支付段二次确认：原样口令通过。
-    let (status, body) = put_key(
-        &router,
-        "/api/v1/admin/settings/shop",
-        &admin_token,
-        &format!("space-pass-ok-{tag}"),
-        json!({
-            "group": "payment",
-            "values": {"cod_enabled": true},
-            "confirm": true,
-            "current_password": spaced
-        }),
-    )
-    .await;
-    assert_eq!(
-        status,
-        StatusCode::OK,
-        "含首尾空格口令原样二次确认应通过：{body}"
-    );
-    let settings_after_ok = snapshot_settings(&pool).await;
-    let secrets_after_ok = snapshot_secrets(&pool).await;
-
-    // 去空格口令必须失败（若实现 trim 则会误通过），且库内未被改动。
-    for (label, submitted) in [("trimmed", trimmed), ("extra-space", "  B3 space pass   ")] {
-        let (status, body) = put_key(
+        // 3) 经 E2-D + E2-P 发布支付 notify_url，审计与 E8 详情允许完整 canonical URL 且无秘密。
+        let (_, draft_rev, _) = m1c::state_group(&p, "payment").await;
+        let (s, b) = m1c::e2d_pass(
             &router,
-            "/api/v1/admin/settings/shop",
-            &admin_token,
-            &format!("space-pass-bad-{tag}-{label}"),
+            &token_a,
+            "payment",
+            draft_rev,
             json!({
-                "group": "payment",
-                "values": {"cod_enabled": false},
-                "confirm": true,
-                "current_password": submitted
+                "notify_url": format!("{origin}/api/v1/callbacks/wechatpay/order"),
+                "refund_notify_url": format!("{origin}/api/v1/callbacks/wechatpay/refund"),
+            }),
+            m1c::payment_secrets(),
+            json!([]),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "E2-D payment 应 200：{b}");
+        let new_dr = b["draft_revision"].as_i64().expect("draft_revision");
+        assert_eq!(new_dr, draft_rev + 1);
+        let ver = m1c::shop_version(&p).await;
+        let (s, b) = m1c::e2p(
+            &router,
+            &token_a,
+            &["payment"],
+            json!({"payment": new_dr}),
+            ver,
+            json!({}),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "E2-P payment 应 200：{b}");
+
+        let full_url = format!("{origin}/api/v1/callbacks/wechatpay/order");
+        let pub_row: Option<(i64, Value)> = sqlx::query_as(
+            "SELECT id, after_data FROM audit_logs WHERE action = 'settings.draft.published' ORDER BY id DESC LIMIT 1",
+        )
+        .fetch_optional(&p)
+        .await
+        .expect("查发布审计");
+        let (audit_id, after) = pub_row.expect("有发布审计");
+        let after_s = after.to_string();
+        assert!(after_s.contains(&full_url), "审计允许完整 canonical URL：{after_s}");
+        assert!(!after_s.contains(m1c::APIV3_KEY), "审计不得含 api_v3 明文");
+        assert!(!after_s.contains("BEGIN PRIVATE KEY"), "审计不得含私钥 PEM");
+        let s_text: String = sqlx::query_scalar(
+            "SELECT coalesce(string_agg(encode(a.cipher_text, 'base64'), ''), '') FROM app_secrets a",
+        )
+        .fetch_one(&p)
+        .await
+        .unwrap_or_default();
+        if !s_text.is_empty() {
+            assert!(!after_s.contains(&s_text), "审计不得含密文 base64");
+        }
+
+        let (s, eb) = get(&router, &format!("/api/v1/admin/audit-logs/{audit_id}"), &token_audit).await;
+        assert_eq!(s, StatusCode::OK, "E8 详情可读：{eb}");
+        let eb_s = eb.to_string();
+        assert!(eb_s.contains(&full_url), "E8 详情保留完整 notify_url：{eb_s}");
+        assert!(!eb_s.contains(m1c::APIV3_KEY), "E8 不含秘密明文");
+        Ok(())
+    }
+    .await;
+
+    restore_secrets(&p, &orig_secrets).await;
+    restore_shop_keep_version(&p, &orig_shop).await;
+    m1c::reset_m1_state(&p).await;
+    cleanup(&tag).await;
+    let _ = snapshot_settings(&p).await;
+    if let Err(e) = result {
+        panic!("测试失败：{e}");
+    }
+}
+
+#[tokio::test]
+#[ignore = "需要真实数据库"]
+#[allow(clippy::type_complexity)]
+async fn miniprogram_and_map_secrets_encrypted_masked_and_decryptable() {
+    let _guard = m1c::DB_TEST_LOCK.lock().await;
+    let p = m1c::admin_pool().await;
+    let orig_shop = shop_row_json(&p).await;
+    let orig_secrets = snapshot_secrets(&p).await;
+    m1c::reset_m1_state(&p).await;
+    let (router, _state, _) = m1c::build_m1_router(
+        &database_url(),
+        test_cipher(),
+        WriteFenceMode::Off,
+        false,
+        EnvLeaseDefaults::default(),
+        false,
+        None,
+    )
+    .await;
+    let tag = m1c::run_tag();
+    let staff = m1c::seed_staff(
+        &p,
+        &tag,
+        "sec",
+        &["settings.manage", "settings.credentials.manage"],
+        PASSWORD,
+    )
+    .await;
+    let token = m1c::login_staff(&router, &staff.login_name, PASSWORD).await;
+    let cipher = test_cipher();
+    const APP_SECRET_PLAIN: &str = "0123456789abcdefABCDEF0123456789";
+
+    let result: Result<(), String> = async {
+        // 1) 两段旧 PUT 改 410，GET 掩码视图保留 200。
+        for (path, body) in [
+            ("/api/v1/admin/settings/miniprogram", json!({"app_secret": APP_SECRET_PLAIN, "confirm": true})),
+            ("/api/v1/admin/settings/map", json!({"amap_key": "old-amap-key-123456", "confirm": true})),
+        ] {
+            let (s, b) = put_key(&router, path, &token, &m1c::idem_key("oldput"), body).await;
+            assert_eq!(s, StatusCode::GONE, "旧 PUT 应为 410：{path} -> {b}");
+            assert_eq!(b["code"], "SETTINGS_LEGACY_WRITE_REMOVED");
+        }
+        let (s, b) = get(&router, "/api/v1/admin/settings/miniprogram", &token).await;
+        assert_eq!(s, StatusCode::OK, "{b}");
+        assert!(!b.to_string().contains(APP_SECRET_PLAIN));
+        let (s, b) = get(&router, "/api/v1/admin/settings/map", &token).await;
+        assert_eq!(s, StatusCode::OK, "{b}");
+
+        // confirm:false → 422 VALIDATION_FAILED reason=required field=confirm。
+        let (_, map_dr, _) = m1c::state_group(&p, "map").await;
+        let (s, b) = m1c::e2d(
+            &router,
+            &token,
+            "map",
+            json!({
+                "expected_draft_revision": map_dr,
+                "confirm": false,
+                "current_password": PASSWORD,
+                "values": {},
+                "secrets": {"amap_key": "amap-key-value-1001"},
+                "clears": [],
             }),
         )
         .await;
-        assert_eq!(
-            status,
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "{label}口令应 422：{body}"
+        assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "confirm:false 应 422：{b}");
+        m1c::assert_err_shape(&b, "VALIDATION_FAILED");
+        m1c::assert_two_key_details(&b["details"]);
+        assert!(
+            b["details"].as_array().unwrap().iter().any(|d| d["field"] == "confirm" && d["reason"] == "required"),
+            "{b}"
+        );
+
+        // 2) E2-D 写入 map 两字段（group=map）+ miniprogram app_secret：落 app_secret_drafts 密文与草稿 AAD。
+        let (s, b) = m1c::e2d_pass(
+            &router,
+            &token,
+            "map",
+            map_dr,
+            json!({}),
+            json!({"amap_key": "amap-key-value-1001", "amap_security_code": "amap-sec-code-2002"}),
+            json!([]),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "E2-D map 应 200：{b}");
+        let map_new_dr = b["draft_revision"].as_i64().unwrap();
+
+        let (_, mp_dr, _) = m1c::state_group(&p, "miniprogram").await;
+        let (s, b) = m1c::e2d_pass(
+            &router,
+            &token,
+            "miniprogram",
+            mp_dr,
+            json!({}),
+            json!({"app_secret": APP_SECRET_PLAIN}),
+            json!([]),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "E2-D miniprogram 应 200：{b}");
+        let mp_new_dr = b["draft_revision"].as_i64().unwrap();
+
+        let draft_rows: Vec<(String, String, Vec<u8>, Vec<u8>, i16)> = sqlx::query_as(
+            "SELECT \"group\", field, cipher_text, nonce, key_version FROM app_secret_drafts ORDER BY \"group\", field",
+        )
+        .fetch_all(&p)
+        .await
+        .unwrap();
+        assert_eq!(draft_rows.len(), 3, "应有 3 行草稿秘密：{draft_rows:?}");
+        for (g, field, ct, nonce, kv) in &draft_rows {
+            let aad = std::str::from_utf8(b2b_core::settings_config::draft_aad(g, field).unwrap()).unwrap().to_owned();
+            let pt = cipher.decrypt(&aad, ct, nonce, *kv).expect("草稿 AAD 可解");
+            assert!(!pt.is_empty(), "密文非空");
+            assert!(!ct.is_empty() && nonce.len() == 12 && *kv >= 1, "密文/nonce/kv 非空");
+            assert!(
+                cipher.decrypt(field, ct, nonce, *kv).is_err(),
+                "草稿密文用 active AAD（{field}）必须解不开"
+            );
+        }
+        let amap_row = draft_rows.iter().find(|r| r.0 == "map" && r.1 == "amap_key").unwrap();
+        assert!(
+            cipher.decrypt("amap_key", &amap_row.2, &amap_row.3, amap_row.4).is_err(),
+            "draft:map:amap_key 密文以 active amap_key AAD 解密必失败（解密错误而非 500）"
         );
         assert!(
-            body["details"]
-                .as_array()
-                .expect("details")
-                .iter()
-                .any(|item| item["field"] == "current_password"),
-            "422 应指向 current_password（{label}）：{body}"
+            cipher.decrypt("draft:map:amap_security_code", &amap_row.2, &amap_row.3, amap_row.4).is_err(),
+            "跨草稿字段 AAD 不可互解"
         );
-        assert_eq!(
-            snapshot_settings(&pool).await,
-            settings_after_ok,
-            "{label}口令失败不得改动 shop_settings"
-        );
-        assert_eq!(
-            snapshot_secrets(&pool).await,
-            secrets_after_ok,
-            "{label}口令失败不得改动 app_secrets"
-        );
-    }
-    let mismatch_audits: i64 = sqlx::query_scalar(
-        "SELECT count(*)::bigint FROM audit_logs
-          WHERE actor_user_id = $1 AND action = 'settings.confirm.denied'
-            AND after_data->>'reason' = 'password_mismatch'",
-    )
-    .bind(admin_user_id)
-    .fetch_one(&pool)
-    .await
-    .expect("查口令不匹配拒绝审计");
-    assert_eq!(mismatch_audits, 2, "两次口令不匹配应各写一条脱敏审计");
-    let leaked: i64 = sqlx::query_scalar(
-        "SELECT count(*)::bigint FROM audit_logs
-          WHERE actor_user_id = $1
-            AND (COALESCE(before_data::text, '') LIKE $2
-                 OR COALESCE(after_data::text, '') LIKE $2)",
-    )
-    .bind(admin_user_id)
-    .bind(format!("%{spaced}%"))
-    .fetch_one(&pool)
-    .await
-    .expect("查拒绝审计口令泄漏");
-    assert_eq!(leaked, 0, "拒绝审计不得记录口令（含首尾空格原样）");
 
-    restore_secrets(&pool, &original_secrets).await;
-    restore_settings(&pool, &original_settings).await;
-    cleanup(tag).await;
+        let (_, st) = m1c::get_state(&router, &token).await;
+        assert!(!st.to_string().contains("amap-key-value-1001"), "E1 不回草稿秘密明文");
+        assert!(!st.to_string().contains(APP_SECRET_PLAIN));
+
+        // 3) E2-P 发布 → app_secrets active 行密文/key_version 非空且 active AAD 可解，草稿清除，掩码正确。
+        let ver = m1c::shop_version(&p).await;
+        let (s, b) = m1c::e2p(
+            &router,
+            &token,
+            &["map", "miniprogram"],
+            json!({"map": map_new_dr, "miniprogram": mp_new_dr}),
+            ver,
+            json!({}),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "E2-P map+miniprogram 应 200：{b}");
+        let ver_after = b["config_version"].as_i64().unwrap();
+        assert_eq!(ver_after, ver + 1);
+
+        let remaining: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM app_secret_drafts WHERE \"group\" IN ('map', 'miniprogram')",
+        )
+        .fetch_one(&p)
+        .await
+        .unwrap();
+        assert_eq!(remaining, 0, "发布后草稿秘密行应清除");
+
+        let active_rows: Vec<(String, Vec<u8>, Vec<u8>, i16)> = sqlx::query_as(
+            "SELECT name, cipher_text, nonce, key_version FROM app_secrets WHERE name IN ('amap_key', 'amap_security_code', 'miniprogram_app_secret')",
+        )
+        .fetch_all(&p)
+        .await
+        .unwrap();
+        assert_eq!(active_rows.len(), 3, "active 秘密三行应落库");
+        for (name, ct, nonce, kv) in &active_rows {
+            assert!(!ct.is_empty() && nonce.len() == 12 && *kv >= 1);
+            let pt = cipher.decrypt(name, ct, nonce, *kv).expect("active AAD 应可解");
+            assert!(cipher.decrypt("draft:map:amap_key", ct, nonce, *kv).is_err(), "active 密文不能用草稿 AAD 解");
+            if name == "amap_key" {
+                assert_eq!(pt, "amap-key-value-1001");
+            } else if name == "app_secret" || name == "miniprogram_app_secret" {
+                assert_eq!(pt, APP_SECRET_PLAIN);
+            }
+        }
+
+        let (s, st) = m1c::get_state(&router, &token).await;
+        assert_eq!(s, StatusCode::OK, "{st}");
+        assert_eq!(st["map"]["amap_key_state"]["configured"], true);
+        let mt = st["map"]["amap_key_state"]["masked_tail"].as_str().unwrap_or("");
+        assert!(mt.starts_with("****"), "掩码格式正确：{mt}");
+        assert_eq!(st["miniprogram"]["app_secret_state"]["configured"], true);
+        assert!(!st.to_string().contains("amap-key-value-1001"));
+        assert!(!st.to_string().contains(APP_SECRET_PLAIN));
+
+        let (s, gb) = get(&router, "/api/v1/admin/settings/map", &token).await;
+        assert_eq!(s, StatusCode::OK);
+        assert!(!gb.to_string().contains("amap-key-value-1001"));
+        let (s, gb) = get(&router, "/api/v1/admin/settings/miniprogram", &token).await;
+        assert_eq!(s, StatusCode::OK);
+        assert!(!gb.to_string().contains(APP_SECRET_PLAIN));
+        Ok(())
+    }
+    .await;
+
+    restore_secrets(&p, &orig_secrets).await;
+    restore_shop_keep_version(&p, &orig_shop).await;
+    m1c::reset_m1_state(&p).await;
+    cleanup(&tag).await;
+    if let Err(e) = result {
+        panic!("测试失败：{e}");
+    }
 }
 
 #[tokio::test]
-#[ignore]
-async fn readiness_secrets_check_is_200_when_keyring_covers_all_versions() {
-    let _guard = SETTINGS_TEST_LOCK.lock().await;
-    let url = database_url();
-    let suffix = run_suffix();
-    let tag = suffix.as_str();
-    let pool = PgPool::connect(&url).await.expect("连接测试库");
-    cleanup(tag).await;
-    let original_secrets = snapshot_secrets(&pool).await;
+#[ignore = "需要真实数据库"]
+async fn old_key_missing_degrades_reads_writes_and_clear_without_500() {
+    let _guard = m1c::DB_TEST_LOCK.lock().await;
+    let p = m1c::admin_pool().await;
+    let orig_shop = shop_row_json(&p).await;
+    let orig_secrets = snapshot_secrets(&p).await;
+    m1c::reset_m1_state(&p).await;
 
-    // 先清空 app_secrets（密钥环完整时无行应 200）。
-    for name in SECRET_NAMES {
-        sqlx::query("DELETE FROM app_secrets WHERE name = $1")
-            .bind(name)
-            .execute(&pool)
+    let (router, _state, _) = m1c::build_m1_router(
+        &database_url(),
+        test_cipher(),
+        WriteFenceMode::Off,
+        false,
+        EnvLeaseDefaults::default(),
+        false,
+        None,
+    )
+    .await;
+    let tag = m1c::run_tag();
+    let staff = m1c::seed_staff(&p, &tag, "oldk", &[m1c::M1_CODE], PASSWORD).await;
+    let token = m1c::login_staff(&router, &staff.login_name, PASSWORD).await;
+
+    let result: Result<(), String> = async {
+        // A) key_version=1 在密钥环内但密文损坏/密钥不匹配：GCM 解密失败仅 degraded，ready 仍 200。
+        let wrong_key_cipher = SecretCipher::from_single_key(1, [99u8; 32]).unwrap();
+        seed_old_version_secret(&p, &wrong_key_cipher, "amap_key", "amap-plain-broken-123").await;
+        let ok_enc = test_cipher().encrypt("amap_security_code", "amap-sec-ok-4567").unwrap();
+        sqlx::query(
+            "INSERT INTO app_secrets (name, cipher_text, nonce, key_version) VALUES ('amap_security_code', $1, $2, $3)",
+        )
+        .bind(&ok_enc.cipher_text)
+        .bind(&ok_enc.nonce)
+        .bind(ok_enc.key_version)
+        .execute(&p)
+        .await
+        .unwrap();
+
+        let (rs, _sd0, rbody) = readiness_has_secrets_down(&router).await;
+        assert_eq!(rs, StatusCode::OK, "kv 覆盖时 GCM 解密失败不得导致 ready 503：{rbody}");
+        assert_eq!(rbody["status"], "up");
+        assert!(!readiness_secrets_is_down(&rbody));
+
+        let (s, st) = m1c::get_state(&router, &token).await;
+        assert_eq!(s, StatusCode::OK, "E1 读取不得 500：{st}");
+        assert_eq!(st["map"]["amap_key_state"]["configured"], true);
+        assert_eq!(st["map"]["amap_key_state"]["masked_tail"], Value::Null);
+        assert_eq!(st["map"]["amap_key_state"]["decrypt_error"], true, "解密失败字段须标 decrypt_error：{st}");
+        assert_eq!(st["map"]["amap_security_code_state"]["configured"], true);
+        assert!(st["map"]["amap_security_code_state"]["masked_tail"].as_str().unwrap_or("").starts_with("****"), "其它字段不受影响");
+        assert!(!st.to_string().contains("amap-plain-broken-123"));
+
+        let (s, gb) = get(&router, "/api/v1/admin/settings/map", &token).await;
+        assert_eq!(s, StatusCode::OK, "旧 GET 也不得 500：{gb}");
+
+        // B) key_version=9 不在密钥环：同样读模型 degraded 不 500，ready 按 key_version 覆盖裁决为 503。
+        let kv9_cipher = SecretCipher::from_single_key(9, [99u8; 32]).unwrap();
+        seed_old_version_secret(&p, &kv9_cipher, "miniprogram_app_secret", "mp-secret-kv9-1234").await;
+        let (s, st) = m1c::get_state(&router, &token).await;
+        assert_eq!(s, StatusCode::OK, "{st}");
+        assert_eq!(st["miniprogram"]["app_secret_state"]["decrypt_error"], true, "{st}");
+        assert_eq!(st["miniprogram"]["app_secret_state"]["masked_tail"], Value::Null);
+        let (rs, sd, rb) = readiness_has_secrets_down(&router).await;
+        assert_eq!(rs, StatusCode::SERVICE_UNAVAILABLE, "kv=9 未覆盖应 ready 503：{rb}");
+        assert!(sd && rb["status"] == "down");
+        // 删除未覆盖行后 ready 恢复 200。
+        sqlx::query("DELETE FROM app_secrets WHERE name = 'miniprogram_app_secret'")
+            .execute(&p)
             .await
-            .expect("清空凭据");
+            .unwrap();
+        let (rs, _, rb) = readiness_has_secrets_down(&router).await;
+        assert_eq!(rs, StatusCode::OK, "移除未覆盖版本后恢复 200：{rb}");
+
+        // C) 通过 E2-D clears + E2-P 清除解密失败的 active 秘密，全程无 5xx。
+        let (_, map_dr, _) = m1c::state_group(&p, "map").await;
+        let (s, b) = m1c::e2d_pass(
+            &router,
+            &token,
+            "map",
+            map_dr,
+            json!({}),
+            json!({}),
+            json!(["amap_key_clear"]),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "解密失败的秘密仍可 clear：{b}");
+        let new_dr = b["draft_revision"].as_i64().unwrap();
+        let ver = m1c::shop_version(&p).await;
+        let (s, b) = m1c::e2p(
+            &router,
+            &token,
+            &["map"],
+            json!({"map": new_dr}),
+            ver,
+            json!({}),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "清除秘密发布应 200：{b}");
+        let left: i64 = sqlx::query_scalar("SELECT count(*) FROM app_secrets WHERE name = 'amap_key'")
+            .fetch_one(&p)
+            .await
+            .unwrap();
+        assert_eq!(left, 0, "active amap_key 已清除");
+        let (_, st) = m1c::get_state(&router, &token).await;
+        assert_eq!(st["map"]["amap_key_state"]["configured"], false);
+        assert_ne!(st["map"]["amap_key_state"]["decrypt_error"], true);
+        Ok(())
     }
-    let cipher_v2 = SecretCipher::from_single_key(2, [7u8; 32]).expect("v2 主密钥");
-    let (router, _state) = build_state(&url, cipher_v2.clone()).await;
-    let (status, secrets_down, body) = readiness_has_secrets_down(&router).await;
-    assert_eq!(
-        status,
-        StatusCode::OK,
-        "密钥环完整且无凭据行时 readiness 应 200：{body}"
-    );
-    assert!(!secrets_down, "secrets 检查应 up：{body}");
+    .await;
 
-    // 写入一行 v2 密文（key_version 在密钥环内）→ 仍 200。
-    seed_old_version_secret(&pool, &cipher_v2, "amap_key", "v2-secret-1234").await;
-    let (status, secrets_down, body) = readiness_has_secrets_down(&router).await;
-    assert_eq!(
-        status,
-        StatusCode::OK,
-        "现存行 key_version 均在密钥环内时 readiness 应 200：{body}"
-    );
-    assert!(!secrets_down, "secrets 检查应 up：{body}");
-    let secrets_up = body["checks"].as_array().is_some_and(|checks| {
-        checks
-            .iter()
-            .any(|check| check["name"] == "secrets" && check["status"] == "up")
-    });
-    assert!(secrets_up, "readiness 应包含 secrets=up：{body}");
+    restore_secrets(&p, &orig_secrets).await;
+    restore_shop_keep_version(&p, &orig_shop).await;
+    m1c::reset_m1_state(&p).await;
+    if let Err(e) = result {
+        panic!("测试失败：{e}");
+    }
+}
 
-    restore_secrets(&pool, &original_secrets).await;
-    cleanup(tag).await;
+fn readiness_secrets_is_down(body: &Value) -> bool {
+    body["checks"]
+        .as_array()
+        .map(|arr| {
+            arr.iter()
+                .any(|c| c["name"] == "secrets" && c["status"] == "down")
+        })
+        .unwrap_or(false)
+}
+
+#[tokio::test]
+#[ignore = "需要真实数据库"]
+async fn password_attempt_rate_limit_returns_429_and_audits_denied() {
+    let _guard = m1c::DB_TEST_LOCK.lock().await;
+    let p = m1c::admin_pool().await;
+    let orig_shop = shop_row_json(&p).await;
+    let orig_secrets = snapshot_secrets(&p).await;
+    m1c::reset_m1_state(&p).await;
+    let (router, _state, _) = m1c::build_m1_router(
+        &database_url(),
+        test_cipher(),
+        WriteFenceMode::Off,
+        false,
+        EnvLeaseDefaults::default(),
+        false,
+        None,
+    )
+    .await;
+    let tag = m1c::run_tag();
+    let staff = m1c::seed_staff(&p, &tag, "rl", &[m1c::M1_CODE], PASSWORD).await;
+    let token = m1c::login_staff(&router, &staff.login_name, PASSWORD).await;
+
+    let result: Result<(), String> = async {
+        let (_, dr, _) = m1c::state_group(&p, "map").await;
+        let mut used_keys = Vec::new();
+        for attempt in 1..=11 {
+            let k = m1c::idem_key("pwfail");
+            used_keys.push(k.clone());
+            let (s, headers, b) = m1c::send_raw(
+                &router,
+                Method::PUT,
+                "/api/v1/admin/settings/drafts/map",
+                Some(&token),
+                Some(&k),
+                &[],
+                Some(
+                    json!({
+                        "expected_draft_revision": dr,
+                        "confirm": true,
+                        "current_password": "definitely-wrong-password",
+                        "values": {},
+                    })
+                    .to_string()
+                    .into_bytes(),
+                ),
+            )
+            .await;
+            if attempt <= 10 {
+                assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "第 {attempt} 次错密码应 422：{b}");
+                m1c::assert_err_shape(&b, "VALIDATION_FAILED");
+                m1c::assert_two_key_details(&b["details"]);
+                assert!(b["details"][0]["field"] == "current_password" && b["details"][0]["reason"] == "incorrect", "{b}");
+            } else {
+                assert_eq!(s, StatusCode::TOO_MANY_REQUESTS, "第 11 次应 429：{b}");
+                m1c::assert_err_shape(&b, "RATE_LIMITED");
+                assert!(b["retry_after_seconds"].as_i64().unwrap_or(0) > 0, "429 必带 retry_after_seconds：{b}");
+                assert!(headers.get("retry-after").is_some(), "429 必带 Retry-After 头");
+            }
+        }
+
+        // 幂等键未在密码失败路径占用。
+        let claimed: i64 = sqlx::query_scalar("SELECT count(*) FROM idempotency_keys WHERE key = ANY($1)")
+            .bind(&used_keys)
+            .fetch_one(&p)
+            .await
+            .unwrap();
+        assert_eq!(claimed, 0, "密码失败的请求不得占用 idempotency_keys");
+
+        // 审计 action 全为 settings.confirm.denied、载荷键 reason_code 且无 reason。
+        let rows: Vec<(String, String, Value)> = sqlx::query_as(
+            "SELECT result, action, after_data FROM audit_logs WHERE actor_user_id = $1 AND action = 'settings.confirm.denied' ORDER BY id",
+        )
+        .bind(staff.user_id)
+        .fetch_all(&p)
+        .await
+        .unwrap();
+        assert!(rows.len() >= 11, "应有 >=11 条 settings.confirm.denied 审计，实得 {}：{:?}", rows.len(), rows);
+        for (res, act, ad) in &rows {
+            assert_eq!(act.as_str(), "settings.confirm.denied");
+            assert_eq!(res, "failed");
+            assert!(ad.get("reason_code").is_some(), "审计载荷须用 reason_code：{ad}");
+            assert!(ad.get("reason").is_none(), "审计载荷不得用 reason：{ad}");
+            assert!(!ad.to_string().contains("definitely-wrong-password"));
+        }
+        assert_eq!(rows[0].2["reason_code"], "incorrect");
+        assert_eq!(rows[10].2["reason_code"], "locked");
+
+        // 输对一次密码后窗口重置：另起一个身份避免上面 429 未过期窗口，先错 3 次 → 对 1 次 → 再错 1 次仍 422。
+        let tag2 = m1c::run_tag();
+        let staff2 = m1c::seed_staff(&p, &tag2, "rl2", &[m1c::M1_CODE], PASSWORD).await;
+        let token2 = m1c::login_staff(&router, &staff2.login_name, PASSWORD).await;
+        for i in 1..=3 {
+            let (s, b) = m1c::e2d(
+                &router,
+                &token2,
+                "map",
+                json!({"expected_draft_revision": dr, "confirm": true, "current_password": "bad", "values": {}}),
+            )
+            .await;
+            assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "前 {i} 次错密码 422：{b}");
+        }
+        let (s, b) = m1c::e2d(
+            &router,
+            &token2,
+            "map",
+            json!({"expected_draft_revision": dr, "confirm": true, "current_password": PASSWORD, "values": {}, "secrets": {"amap_key": "after-correct-key-001"}, "clears": []}),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "第 4 次输对密码应成功（清窗口）：{b}");
+        let (s, b) = m1c::e2d(
+            &router,
+            &token2,
+            "map",
+            json!({"expected_draft_revision": b["draft_revision"], "confirm": true, "current_password": "bad-again", "values": {}, "clears": ["amap_key_clear"]}),
+        )
+        .await;
+        assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "成功后计数清零，再错第 1 次仍 422 而非 429：{b}");
+        Ok(())
+    }
+    .await;
+
+    restore_secrets(&p, &orig_secrets).await;
+    restore_shop_keep_version(&p, &orig_shop).await;
+    m1c::reset_m1_state(&p).await;
+    if let Err(e) = result {
+        panic!("测试失败：{e}");
+    }
+}
+
+#[tokio::test]
+#[ignore = "需要真实数据库"]
+async fn settings_manage_forbidden_and_bootstrap_grant() {
+    let _guard = m1c::DB_TEST_LOCK.lock().await;
+    let p = m1c::admin_pool().await;
+    m1c::reset_m1_state(&p).await;
+    let (router, _state, _) = m1c::build_m1_router(
+        &database_url(),
+        test_cipher(),
+        WriteFenceMode::Off,
+        false,
+        EnvLeaseDefaults::default(),
+        false,
+        None,
+    )
+    .await;
+    let tag = m1c::run_tag();
+
+    let result: Result<(), String> = async {
+        // 1) 无 settings.manage / settings.credentials.manage → 403 + access.denied。
+        let plain = m1c::seed_staff(&p, &tag, "plain", &["audit.view"], PASSWORD).await;
+        let plain_token = m1c::login_staff(&router, &plain.login_name, PASSWORD).await;
+        let (s, b) = get(&router, "/api/v1/admin/settings/shop?group=shop", &plain_token).await;
+        assert_eq!(s, StatusCode::FORBIDDEN, "无 settings.manage GET 403：{b}");
+        assert_eq!(b["code"], "FORBIDDEN");
+        let (_, b) = m1c::e2d_pass(&router, &plain_token, "map", 1, json!({}), json!({}), json!([])).await;
+        assert_eq!(b["code"], "FORBIDDEN", "无 credentials 码 E2-D 403：{b}");
+        let denied_cnt: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM audit_logs WHERE actor_user_id = $1 AND action = 'access.denied'",
+        )
+        .bind(plain.user_id)
+        .fetch_one(&p)
+        .await
+        .unwrap();
+        assert!(denied_cnt >= 2, "权限拒绝须写 access.denied：{denied_cnt}");
+
+        // 2) 引导管理员（有 admin.permission、无 settings.credentials.manage）授予该码 → 403 + permission.change failed grant_delegation_denied。
+        let boot = m1c::seed_staff(&p, &tag, "boot", &["admin.identity", "admin.permission"], PASSWORD).await;
+        let boot_token = m1c::login_staff(&router, &boot.login_name, PASSWORD).await;
+        let target_pure = m1c::seed_staff(&p, &tag, "pure", &[], PASSWORD).await;
+        let (s, b) = m1c::call(
+            &router,
+            Method::PUT,
+            &format!("/api/v1/admin/permission-groups/{}/permissions", target_pure.group_id),
+            Some(&boot_token),
+            None,
+            Some(json!({"permissions": [m1c::M1_CODE]})),
+        )
+        .await;
+        assert_eq!(s, StatusCode::FORBIDDEN, "引导管理员不得授予 settings.credentials.manage：{b}");
+        assert_eq!(b["code"], "FORBIDDEN");
+        let grant_deny: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM audit_logs WHERE actor_user_id = $1 AND action = 'permission.change' AND result = 'failed' AND after_data->>'change' = 'grant_delegation_denied'",
+        )
+        .bind(boot.user_id)
+        .fetch_one(&p)
+        .await
+        .unwrap();
+        assert_eq!(grant_deny, 1, "须有且仅有 1 条 permission.change failed grant_delegation_denied");
+        let granted_now: bool = sqlx::query_scalar("SELECT permissions @> ARRAY[$1]::text[] FROM permission_groups WHERE id = $2")
+            .bind(m1c::M1_CODE)
+            .bind(target_pure.group_id)
+            .fetch_one(&p)
+            .await
+            .unwrap();
+        assert!(!granted_now, "被拒授予不得改目标组权限");
+
+        // 3) 非 Staff 身份持码：访问配置接口 → 403 FORBIDDEN + access.denied。
+        let cust = m1c::seed_customer(&p, &tag, "approved", true).await;
+        let g_ns: i64 = sqlx::query_scalar(
+            "INSERT INTO permission_groups (name, all_warehouses, warehouse_ids, salesperson_scope, customer_scope, permissions, can_view_cost) \
+             VALUES ($1, true, '{}', 'all', 'all', ARRAY[$2]::text[], false) RETURNING id",
+        )
+        .bind(format!("m1-grp-{tag}-ns"))
+        .bind(m1c::M1_CODE)
+        .fetch_one(&p)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO staff_credentials (identity_id, login_name, password_hash, group_id) VALUES ($1, $2, $3, $4)",
+        )
+        .bind(cust.identity_id)
+        .bind(format!("m1_{tag}_custlink"))
+        .bind(hash_password(PASSWORD).unwrap())
+        .bind(g_ns)
+        .execute(&p)
+        .await
+        .unwrap();
+        // 重新 mint 会话确保按最新组权限加载。
+        let ns_token = m1c::mint_session(&p, cust.user_id, cust.identity_id, "mini").await;
+        let (s, b) = m1c::get_state(&router, &ns_token).await;
+        assert_eq!(s, StatusCode::FORBIDDEN, "非 Staff 持码访问 E1 仍 403：{b}");
+        assert_eq!(b["code"], "FORBIDDEN");
+        let ns_denied: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM audit_logs WHERE actor_user_id = $1 AND action = 'access.denied'",
+        )
+        .bind(cust.user_id)
+        .fetch_one(&p)
+        .await
+        .unwrap();
+        assert!(ns_denied >= 1, "非 Staff 持码拒绝须写 access.denied");
+
+        // 4) 向含非 Staff 成员的组委派该码 → 403 + permission.change failed grant_delegation_denied。
+        let operator = m1c::seed_staff(&p, &tag, "op", &[m1c::M1_CODE], PASSWORD).await;
+        let op_token = m1c::login_staff(&router, &operator.login_name, PASSWORD).await;
+        // g_ns 含非 Staff（cust.identity_id）持 staff_credentials，向 g_ns 委派（当前已含码，先移除码再委派使其成为新增授权）。
+        sqlx::query("UPDATE permission_groups SET permissions = '{}'::text[] WHERE id = $1")
+            .bind(g_ns)
+            .execute(&p)
+            .await
+            .unwrap();
+        let (s, b) = m1c::call(
+            &router,
+            Method::PUT,
+            &format!("/api/v1/admin/permission-groups/{g_ns}/permissions"),
+            Some(&op_token),
+            None,
+            Some(json!({"permissions": [m1c::M1_CODE]})),
+        )
+        .await;
+        assert_eq!(s, StatusCode::FORBIDDEN, "含非 Staff 成员组委派凭据码应 403：{b}");
+        let ns_deny_audit: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM audit_logs WHERE actor_user_id = $1 AND action = 'permission.change' AND result = 'failed' AND after_data->>'change' = 'grant_delegation_denied' AND after_data->>'reason_code' = 'non_staff_target'",
+        )
+        .bind(operator.user_id)
+        .fetch_one(&p)
+        .await
+        .unwrap();
+        assert_eq!(ns_deny_audit, 1, "非 Staff 组委派拒绝审计不符");
+
+        // 5) 纯 Staff 组由持码者委派成功（200、成员旧会话立即失效、principal_auth_version bump）及回收。
+        let member = m1c::seed_staff(&p, &tag, "mb", &[], PASSWORD).await;
+        let member_old_token = m1c::login_staff(&router, &member.login_name, PASSWORD).await;
+        let auth_ver_before: i64 = sqlx::query_scalar(
+            "SELECT COALESCE((SELECT auth_version FROM principal_auth_version WHERE identity_id = $1), 1)",
+        )
+        .bind(member.identity_id)
+        .fetch_one(&p)
+        .await
+        .unwrap();
+        let (s, b) = m1c::call(
+            &router,
+            Method::PUT,
+            &format!("/api/v1/admin/permission-groups/{}/permissions", member.group_id),
+            Some(&op_token),
+            None,
+            Some(json!({"permissions": [m1c::M1_CODE]})),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "纯 Staff 组持码者委派应成功：{b}");
+        let auth_ver_after: i64 = sqlx::query_scalar("SELECT auth_version FROM principal_auth_version WHERE identity_id = $1")
+            .bind(member.identity_id)
+            .fetch_one(&p)
+            .await
+            .unwrap();
+        assert_eq!(auth_ver_after, auth_ver_before + 1, "授权成功 bump principal_auth_version");
+        let (s, b) = get(&router, "/api/v1/admin/settings/state", &member_old_token).await;
+        assert_eq!(s, StatusCode::UNAUTHORIZED, "授权 bump 后旧会话下一请求 401：{b}");
+        assert_eq!(b["code"], "AUTH_REQUIRED");
+        let member_new_token = m1c::login_staff(&router, &member.login_name, PASSWORD).await;
+        let (s, _) = get(&router, "/api/v1/admin/settings/state", &member_new_token).await;
+        assert_eq!(s, StatusCode::OK);
+
+        let (s, b) = m1c::call(
+            &router,
+            Method::PUT,
+            &format!("/api/v1/admin/permission-groups/{}/permissions", member.group_id),
+            Some(&op_token),
+            None,
+            Some(json!({"permissions": []})),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "回收凭据码应 200：{b}");
+        let (s, _) = get(&router, "/api/v1/admin/settings/state", &member_new_token).await;
+        assert_eq!(s, StatusCode::UNAUTHORIZED, "回收后旧会话下一请求 401");
+
+        // 清理本测试非 Staff 组所持码，断言全库无组持码（0031_upgrade_assert 语义）。
+        sqlx::query("UPDATE permission_groups SET permissions = array_remove(permissions, $1) WHERE permissions @> ARRAY[$1]::text[]")
+            .bind(m1c::M1_CODE)
+            .execute(&p)
+            .await
+            .unwrap();
+        let holders: i64 = sqlx::query_scalar("SELECT count(*) FROM permission_groups WHERE permissions @> ARRAY[$1]::text[]")
+            .bind(m1c::M1_CODE)
+            .fetch_one(&p)
+            .await
+            .unwrap();
+        assert_eq!(holders, 0, "迁移后初始态/测试收尾无组持 settings.credentials.manage");
+
+        // 静态核对 0031 四位 upgrade_assert 与终态 assert 内容分工。
+        let up_assert = include_str!("../../../migrations/verify/0031_upgrade_assert.sql");
+        let final_assert = include_str!("../../../migrations/verify/0031_settings_credentials_closure_assert.sql");
+        assert!(!up_assert.contains("SET ROLE"), "0031_upgrade_assert 不含 SET ROLE");
+        assert!(final_assert.contains("app_secrets_name_check"), "终态 assert 含 6 名闭集检查");
+        assert!(up_assert.contains("permission_groups"), "0031_upgrade_assert 含无组持码检查");
+        Ok(())
+    }
+    .await;
+
+    m1c::reset_m1_state(&p).await;
+    cleanup(&tag).await;
+    if let Err(e) = result {
+        panic!("测试失败：{e}");
+    }
+}
+
+#[tokio::test]
+#[ignore = "需要真实数据库"]
+async fn password_confirm_does_not_trim_leading_or_trailing_spaces() {
+    let _guard = m1c::DB_TEST_LOCK.lock().await;
+    let p = m1c::admin_pool().await;
+    m1c::reset_m1_state(&p).await;
+    let (router, _state, _) = m1c::build_m1_router(
+        &database_url(),
+        test_cipher(),
+        WriteFenceMode::Off,
+        false,
+        EnvLeaseDefaults::default(),
+        false,
+        None,
+    )
+    .await;
+    let tag = m1c::run_tag();
+    const SPACED: &str = "  M1-space-pass  ";
+    let staff = m1c::seed_staff(&p, &tag, "sp", &[m1c::M1_CODE], SPACED).await;
+
+    let result: Result<(), String> = async {
+        // 登录不 trim：去空格登录失败，原文登录成功。
+        let trimmed = SPACED.trim();
+        assert_eq!(staff_login_with_password(&router, &staff.login_name, trimmed).await, StatusCode::UNAUTHORIZED);
+        let token = m1c::login_staff(&router, &staff.login_name, SPACED).await;
+        let (_, dr, _) = m1c::state_group(&p, "map").await;
+
+        for variant in [trimmed, " M1-space-pass ", "  M1-space-pass"] {
+            let (s, b) = m1c::e2d(
+                &router,
+                &token,
+                "map",
+                json!({"expected_draft_revision": dr, "confirm": true, "current_password": variant, "values": {}}),
+            )
+            .await;
+            assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "变体密码应 422：{variant:?} -> {b}");
+            m1c::assert_two_key_details(&b["details"]);
+            assert_eq!(b["details"][0]["field"], "current_password");
+            assert_eq!(b["details"][0]["reason"], "incorrect");
+        }
+
+        // E2-V 二次确认同样不 trim（密码错误应在版本/确认其它失败之前判定）。
+        let (s, b) = m1c::e2v(
+            &router,
+            &token,
+            json!({"expected_version": m1c::shop_version(&p).await, "reason_code": "drill", "confirm": true, "current_password": trimmed}),
+        )
+        .await;
+        assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "E2-V 去空格密码应 422：{b}");
+        assert_eq!(b["details"][0]["field"], "current_password");
+        assert_eq!(b["details"][0]["reason"], "incorrect");
+
+        // 原文密码（含首尾空格）通过密码确认 → 200。
+        let (s, b) = m1c::e2d(
+            &router,
+            &token,
+            "map",
+            json!({"expected_draft_revision": dr, "confirm": true, "current_password": SPACED, "values": {}, "secrets": {"amap_key": "spaced-pw-amap-key-99"}, "clears": []}),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "原文含空格密码应通过确认：{b}");
+        assert!(s != StatusCode::INTERNAL_SERVER_ERROR);
+        Ok(())
+    }
+    .await;
+
+    m1c::reset_m1_state(&p).await;
+    if let Err(e) = result {
+        panic!("测试失败：{e}");
+    }
+}
+
+#[tokio::test]
+#[ignore = "需要真实数据库"]
+async fn readiness_secrets_check_is_200_when_keyring_covers_all_versions() {
+    let _guard = m1c::DB_TEST_LOCK.lock().await;
+    let p = m1c::admin_pool().await;
+    let orig_shop = shop_row_json(&p).await;
+    let orig_secrets = snapshot_secrets(&p).await;
+    m1c::reset_m1_state(&p).await;
+    let (router, _state, _) = m1c::build_m1_router(
+        &database_url(),
+        test_cipher(),
+        WriteFenceMode::Off,
+        false,
+        EnvLeaseDefaults::default(),
+        false,
+        None,
+    )
+    .await;
+
+    let result: Result<(), String> = async {
+        for (i, name) in ["miniprogram_app_secret", "amap_key", "amap_security_code", "wechatpay_api_v3_key"].iter().enumerate() {
+            let e = test_cipher().encrypt(name, &format!("plain-{i:04}")).unwrap();
+            sqlx::query("INSERT INTO app_secrets (name, cipher_text, nonce, key_version) VALUES ($1, $2, $3, $4)")
+                .bind(name)
+                .bind(&e.cipher_text)
+                .bind(&e.nonce)
+                .bind(e.key_version)
+                .execute(&p)
+                .await
+                .unwrap();
+        }
+        let (s, b) = m1c::call(&router, Method::GET, "/health/ready", None, None, None).await;
+        assert_eq!(s, StatusCode::OK, "全部 active kv 被覆盖时 ready 应 200：{b}");
+        assert_eq!(b["status"], "up");
+        let names: Vec<&str> = b["checks"].as_array().unwrap().iter().map(|c| c["name"].as_str().unwrap()).collect();
+        assert_eq!(names, vec!["database", "schema", "secrets", "fence"], "readiness 固定四项顺序");
+        assert!(find_check(&b, "secrets").get("detail").is_none(), "secrets up 不带 detail：{b}");
+        assert_eq!(find_check(&b, "fence")["status"], "up");
+        assert!(find_check(&b, "fence")["detail"].as_str().unwrap_or("").contains("mode=off"));
+        let raw = b.to_string();
+        assert!(!raw.contains("active_key_version") && !raw.contains("missing_key_versions"));
+
+        // 无覆盖 key_version=77 行 → 503 且 detail 通用串、不含两字段。
+        let kv77 = SecretCipher::from_single_key(77, [77u8; 32]).unwrap();
+        seed_old_version_secret(&p, &kv77, "wechatpay_mch_private_key", "some-pem-dummy") .await;
+        let (s, b) = m1c::call(&router, Method::GET, "/health/ready", None, None, None).await;
+        assert_eq!(s, StatusCode::SERVICE_UNAVAILABLE, "无覆盖版本应 503：{b}");
+        assert_eq!(b["status"], "down");
+        assert_eq!(find_check(&b, "secrets")["status"], "down");
+        assert_eq!(find_check(&b, "secrets")["detail"].as_str(), Some("凭据密钥环不完整"));
+        let raw = b.to_string();
+        assert!(!raw.contains("active_key_version") && !raw.contains("missing_key_versions"));
+        assert_eq!(find_check(&b, "database")["status"], "up");
+        assert_eq!(find_check(&b, "schema")["status"], "up");
+
+        sqlx::query("DELETE FROM app_secrets WHERE name = 'wechatpay_mch_private_key'")
+            .execute(&p)
+            .await
+            .unwrap();
+        let (s, _) = m1c::call(&router, Method::GET, "/health/ready", None, None, None).await;
+        assert_eq!(s, StatusCode::OK, "清除未覆盖版本后恢复 200");
+
+        // 写栅栏 rolling / rollback 下 ready 仍 200，fence check 仅展示 mode。
+        for (mode, label) in [(WriteFenceMode::Rolling, "rolling"), (WriteFenceMode::Rollback, "rollback")] {
+            let (r2, _s2, _) = m1c::build_m1_router(
+                &database_url(),
+                test_cipher(),
+                mode,
+                false,
+                EnvLeaseDefaults::default(),
+                false,
+                None,
+            )
+            .await;
+            let (s, b) = m1c::call(&r2, Method::GET, "/health/ready", None, None, None).await;
+            assert_eq!(s, StatusCode::OK, "栅栏 {label} 下 ready 仍 200：{b}");
+            assert_eq!(find_check(&b, "fence")["status"], "up");
+            assert!(find_check(&b, "fence")["detail"].as_str().unwrap_or("").contains(label));
+            let raw = b.to_string();
+            assert!(!raw.contains("active_key_version") && !raw.contains("missing_key_versions"));
+        }
+        Ok(())
+    }
+    .await;
+
+    restore_secrets(&p, &orig_secrets).await;
+    restore_shop_keep_version(&p, &orig_shop).await;
+    m1c::reset_m1_state(&p).await;
+    let _ = HeaderMap::new();
+    if let Err(e) = result {
+        panic!("测试失败：{e}");
+    }
 }

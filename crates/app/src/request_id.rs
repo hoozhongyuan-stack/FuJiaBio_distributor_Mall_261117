@@ -23,12 +23,19 @@ pub const MAX_LEN: usize = 64;
 
 tokio::task_local! {
     static REQUEST_ID: String;
+    static ROUTE_TEMPLATE: Option<String>;
 }
 
 /// 当前请求的 `request_id`；不在请求上下文中时返回 `None`。
 #[must_use]
 pub fn current() -> Option<String> {
     REQUEST_ID.try_with(Clone::clone).ok()
+}
+
+/// 当前请求命中的真实路由模板（如 `/api/v1/customers/{customer_id}`），供 `access.denied` 审计使用。
+#[must_use]
+pub fn current_route_template() -> Option<String> {
+    ROUTE_TEMPLATE.try_with(Clone::clone).ok().flatten()
 }
 
 /// 渲染错误体时使用的 `request_id`。
@@ -87,15 +94,24 @@ pub async fn attach_with(
         .and_then(|value| value.to_str().ok());
     let request_id = resolve(inbound, trust_inbound);
     let echoed = request_id.clone();
+    // axum 在路由匹配后、进入路由中间件前把 MatchedPath（含 {param} 模板）写入 request extensions。
+    let route_template = request
+        .extensions()
+        .get::<axum::extract::MatchedPath>()
+        .map(|m| m.as_str().to_owned());
 
-    REQUEST_ID
-        .scope(request_id, async move {
-            let mut response = next.run(request).await;
-            // 错误响应与成功响应都回填，便于前端把 `request_id` 与日志对上。
-            if let Ok(value) = HeaderValue::from_str(&echoed) {
-                response.headers_mut().insert(header, value);
-            }
-            response
+    ROUTE_TEMPLATE
+        .scope(route_template, async move {
+            REQUEST_ID
+                .scope(request_id, async move {
+                    let mut response = next.run(request).await;
+                    // 错误响应与成功响应都回填，便于前端把 `request_id` 与日志对上。
+                    if let Ok(value) = HeaderValue::from_str(&echoed) {
+                        response.headers_mut().insert(header, value);
+                    }
+                    response
+                })
+                .await
         })
         .await
 }
@@ -124,6 +140,26 @@ mod tests {
         assert_eq!(resolve(Some("12345678"), true), "12345678");
         let longest = "a".repeat(MAX_LEN);
         assert_eq!(resolve(Some(&longest), true), longest);
+    }
+
+    #[tokio::test]
+    async fn route_template_task_local_scopes_cleanly() {
+        assert!(current_route_template().is_none());
+        ROUTE_TEMPLATE
+            .scope(Some("/api/v1/customers/{customer_id}".to_owned()), async {
+                REQUEST_ID
+                    .scope("req-test-0001".to_owned(), async {
+                        assert_eq!(
+                            current_route_template().as_deref(),
+                            Some("/api/v1/customers/{customer_id}")
+                        );
+                        assert_eq!(current().as_deref(), Some("req-test-0001"));
+                    })
+                    .await;
+            })
+            .await;
+        assert!(current_route_template().is_none());
+        assert!(current().is_none());
     }
 
     #[test]

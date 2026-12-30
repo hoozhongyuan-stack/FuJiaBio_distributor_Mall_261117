@@ -201,12 +201,35 @@ pub fn audit_log_json(record: &AuditLogRecord, include_payload: bool, cost_visib
         "created_at": record.created_at,
     });
     if include_payload {
-        body["before_data"] = record.before_data.as_ref().map_or(Value::Null, |value| {
-            redact_audit_payload(value, cost_visible)
-        });
-        body["after_data"] = record.after_data.as_ref().map_or(Value::Null, |value| {
-            redact_audit_payload(value, cost_visible)
-        });
+        let projected_after = b2b_modules::settings_audit::project_config_audit_payload(
+            &record.action,
+            &record.result,
+            &record.created_at,
+            record.request_id.as_deref(),
+            record.after_data.as_ref(),
+        );
+        if let Some(after_view) = projected_after {
+            // 16 闭集配置动作：读侧统一投影为版本化白名单 DTO，解析失败降级 legacy_unparsed，绝不 5xx。
+            body["after_data"] = after_view;
+            body["before_data"] = match record.before_data.as_ref() {
+                None => Value::Null,
+                Some(raw_before) => b2b_modules::settings_audit::project_config_audit_payload(
+                    &record.action,
+                    &record.result,
+                    &record.created_at,
+                    record.request_id.as_deref(),
+                    Some(raw_before),
+                )
+                .unwrap_or(Value::Null),
+            };
+        } else {
+            body["before_data"] = record.before_data.as_ref().map_or(Value::Null, |value| {
+                redact_audit_payload(value, cost_visible)
+            });
+            body["after_data"] = record.after_data.as_ref().map_or(Value::Null, |value| {
+                redact_audit_payload(value, cost_visible)
+            });
+        }
     }
     body
 }

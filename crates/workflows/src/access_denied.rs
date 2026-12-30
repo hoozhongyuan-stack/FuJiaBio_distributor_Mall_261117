@@ -1,16 +1,16 @@
 //! 「越权拒绝」审计用例（安全复核 M4）。
 //!
-//! 四类入口的授权判定都在 HTTP 层的 `require_permission` 收口；判定失败时调用本用例
-//! 追加一条 `access.denied`（`result='failed'`，带 `request_id`）。
+//! 授权判定或端点身份守卫失败时调用本用例追加一条 `access.denied`
+//! （`result='failed'`，带 `request_id`、真实路由模板 `endpoint_template` 与 `required_identity_kind`）。
 //!
-//! 审计写入用独立事务：拒绝响应不能被审计失败吞掉，审计失败也只记日志（不影响 403）。
+//! 审计写入用独立事务：拒绝响应不能被审计失败吞掉，审计失败也只记日志（不影响 403/404）。
 
 use std::sync::Arc;
 
 use b2b_core::AppError;
 use b2b_core::ports::UnitOfWork;
-use b2b_modules::{AccessEntry, AuditEntry, AuditResult, PlatformFacade};
-use serde_json::json;
+use b2b_modules::settings_audit::{ConfigAuditDTO, RequiredStaffTag};
+use b2b_modules::{AuditEntry, AuditResult, PlatformFacade};
 
 use crate::actor::AuditActor;
 
@@ -27,60 +27,87 @@ impl AccessDeniedWorkflow {
         Self { uow, platform }
     }
 
-    /// 记录一次越权拒绝；失败只记日志，不改变对外的 403。
+    /// 记录一次越权拒绝；`endpoint_template` 必须传真实路由模板（含 `{param}` 占位）。
     pub async fn record(
         &self,
         actor: &AuditActor,
+        endpoint_template: &str,
         permission: &str,
-        entry: AccessEntry,
+        required_identity_kind: RequiredStaffTag,
         request_id: Option<&str>,
     ) {
-        self.record_with_object(actor, permission, entry, "permission", None, request_id)
-            .await;
+        self.record_with_object(
+            actor,
+            endpoint_template,
+            permission,
+            required_identity_kind,
+            "permission",
+            None,
+            request_id,
+        )
+        .await;
     }
 
     /// 记录一次针对具体业务对象的越权拒绝（带 `object_type` / `object_id`）。
+    #[allow(clippy::too_many_arguments)]
     pub async fn record_with_object(
         &self,
         actor: &AuditActor,
+        endpoint_template: &str,
         permission: &str,
-        entry: AccessEntry,
+        required_identity_kind: RequiredStaffTag,
         object_type: &str,
         object_id: Option<i64>,
         request_id: Option<&str>,
     ) {
         b2b_core::observability::record_access_denied();
         if let Err(err) = self
-            .write(actor, permission, entry, object_type, object_id, request_id)
+            .write(
+                actor,
+                endpoint_template,
+                permission,
+                required_identity_kind,
+                object_type,
+                object_id,
+                request_id,
+            )
             .await
         {
             tracing::warn!(
                 error = %err,
                 permission,
-                "越权拒绝审计写入失败（响应仍按 404 返回）"
+                "越权拒绝审计写入失败（不改变对外拒绝响应）"
             );
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn write(
         &self,
         actor: &AuditActor,
+        endpoint_template: &str,
         permission: &str,
-        entry: AccessEntry,
+        required_identity_kind: RequiredStaffTag,
         object_type: &str,
         object_id: Option<i64>,
         request_id: Option<&str>,
     ) -> Result<(), AppError> {
         let mut tx = self.uow.begin().await?;
 
+        let dto = ConfigAuditDTO::AccessDenied {
+            endpoint_template: endpoint_template.to_owned(),
+            required_identity_kind,
+            permission_code: Some(permission.to_owned()),
+        };
+        let payload = dto
+            .to_audit_json("failed")
+            .map_err(|err| AppError::Internal(format!("access.denied dto invalid: {err}")))?;
         let mut audit = AuditEntry::ok("access.denied", object_type, object_id);
         audit.result = AuditResult::Failed;
         audit.actor_user_id = actor.user_id;
         audit.actor_identity = actor.identity.clone();
-        audit.after_data = Some(json!({
-            "permission": permission,
-            "entry": entry.as_str(),
-        }));
+        audit.before_data = None;
+        audit.after_data = Some(payload);
         audit.request_id = request_id.map(str::to_owned);
 
         let result = self.platform.append_audit(&mut *tx, &audit).await;
@@ -101,13 +128,11 @@ impl AccessDeniedWorkflow {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-
     #[test]
     fn access_entry_literals_are_stable() {
-        // 审计里的 entry 与契约的四类入口一致，改字面量要同步前端。
+        // 授权判定入口字面量与契约一致；不再写入 access.denied DTO（N3 去 entry 字段）。
         assert_eq!(
-            AccessEntry::ALL.map(AccessEntry::as_str),
+            b2b_modules::AccessEntry::ALL.map(b2b_modules::AccessEntry::as_str),
             ["list", "detail", "export", "attachment"]
         );
     }

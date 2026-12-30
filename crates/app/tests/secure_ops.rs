@@ -439,8 +439,13 @@ async fn security_audit_and_scope_end_to_end() {
         .expect("403 越权必须落审计");
     assert_eq!(denied.0, "failed");
     assert_eq!(denied.1.as_deref(), Some("gw-trace-viewer-02"));
-    assert_eq!(denied.2["permission"], "admin.identity");
-    assert_eq!(denied.2["entry"], "detail");
+    assert_eq!(denied.2["permission_code"], "admin.identity");
+    assert_eq!(
+        denied.2["endpoint_template"],
+        "/api/v1/admin/identities/{identity_id}/disable"
+    );
+    assert_eq!(denied.2["required_identity_kind"], "staff");
+    assert!(denied.2.get("entry").is_none());
 
     // ---------- M5：停用身份的 404 / 自我保护 / 幂等 / 真实前后状态 ----------
     let (status, _, body) = call(

@@ -1,9 +1,9 @@
 /**
  * 设置域接口（设置与加密凭据 `0025` + 子账号与权限组 `B2/S4`）。
  *
- * - 店铺/交易/支付：单端点 `GET/PUT /admin/settings/shop?group=shop|trade|payment`
- * - 小程序：`GET/PUT /admin/settings/miniprogram`
- * - 地图凭据：`GET/PUT /admin/settings/map`
+ * - 店铺/交易：保留 `GET/PUT /admin/settings/shop?group=shop|trade`（支付特征命中旧 PUT 收口 410）
+ * - 小程序与地图：仅保留只读 GET；旧直写入口已收口 410（支付/小程序/地图直写走草稿发布接口）
+ * - 配置中心：`GET /admin/settings/state`、`GET /admin/settings/capabilities` 与草稿/发布/回切/重载接口
  * - 权限组：`GET /admin/permission-groups`、`GET /admin/permission-groups/{id}`、
  *   `PUT /admin/permission-groups/{id}/permissions`
  */
@@ -89,6 +89,7 @@ export interface ShopSettingsTrade {
   after_sale_days: number
   auto_confirm_days: number
   cod_reminder_days: number
+  cod_enabled?: boolean
 }
 
 export interface ShopSettingsPayment {
@@ -141,7 +142,7 @@ export function fetchShopSettings<G extends ShopSettingsGroup>(
   return request('GET', '/admin/settings/shop', { query: { group } })
 }
 
-/** 更新店铺/交易/支付设置分组（幂等键必填 + confirm=true；支付段另需当前密码）。 */
+/** 旧直写入口：仅 shop/trade 非密写入保留；支付组或支付特征返回 410 `SETTINGS_LEGACY_WRITE_REMOVED`。 */
 export function updateShopSettings(
   body: UpdateShopSettingsPayload,
   idempotencyKey: string,
@@ -189,7 +190,7 @@ export function fetchMiniprogramSettings(): Promise<MiniprogramSettings> {
   return request<MiniprogramSettings>('GET', '/admin/settings/miniprogram')
 }
 
-/** 写入/替换/清除小程序设置与凭据（幂等键必填 + confirm=true）。 */
+/** @deprecated 旧小程序直写已收口 410（栅栏开启优先 503）；请改用 `saveSettingsDraft` + `publishSettings`。 */
 export function updateMiniprogramSettings(
   body: UpdateMiniprogramPayload,
   idempotencyKey: string,
@@ -205,7 +206,7 @@ export function fetchMapSettings(): Promise<MapSettings> {
   return request<MapSettings>('GET', '/admin/settings/map')
 }
 
-/** 写入/替换/清除高德地图凭据（幂等键必填 + confirm=true）。 */
+/** @deprecated 旧地图凭据直写已收口 410（栅栏开启优先 503）；请改用 `saveSettingsDraft` + `publishSettings`。 */
 export function updateMapSettings(
   body: UpdateMapPayload,
   idempotencyKey: string,
@@ -214,4 +215,264 @@ export function updateMapSettings(
     body,
     idempotencyKey,
   })
+}
+
+// ---------------------------------------------------------------- 配置中心 v4.0（草稿/发布/回切/读模型）
+
+export type SettingsGroup = 'payment' | 'miniprogram' | 'sun_code' | 'map'
+
+export type SettingsAttestation =
+  | 'appid_namespace_warning_confirmed'
+  | 'appsecret_corotation_confirmed'
+  | 'external_checklist_confirmed'
+  | 'merchant_identity_initial_bind_confirmed'
+  | 'trial_warning_confirmed'
+
+export interface DraftEnvelope {
+  expected_draft_revision: number
+  expected_version?: number
+  confirm: true
+  current_password?: string | null
+  values?: Record<string, unknown>
+  secrets?: Record<string, string>
+  clears?: string[]
+  attestations?: string[]
+  change_summary?: string
+}
+
+export interface DraftSecretState {
+  field: string
+  configured: boolean
+  masked_tail?: string
+  fingerprint_sha256?: string
+  key_version?: number
+}
+
+export interface DraftView {
+  group: SettingsGroup
+  draft_revision: number
+  draft_dirty: boolean
+  expected_version_hint?: number
+  values: Record<string, unknown>
+  secrets_state: DraftSecretState[]
+  clears_pending: string[]
+  updated_at: string
+  unchanged?: boolean
+  missing_secret_fields?: string[]
+}
+
+export interface PublishRequest {
+  group?: SettingsGroup
+  groups?: SettingsGroup[]
+  expected_version: number
+  draft_revisions?: Record<string, number>
+  confirm: true
+  current_password?: string | null
+  attestations?: SettingsAttestation[]
+  retire_window_hours?: number
+  extended_retire?: boolean
+  previous_window_hours?: number
+  emergency_retire_key_ids?: string[]
+  change_summary?: string
+}
+
+export interface PublishResult {
+  config_version: number
+  source_mode: 'db' | 'env'
+  unchanged: boolean
+  groups: Array<{
+    group: SettingsGroup
+    active_revision: number
+    draft_revision: number
+    unchanged: boolean
+  }>
+  attestations_recorded: string[]
+  apiv3_previous_expires_at?: string | null
+}
+
+export interface DiscardRequest {
+  expected_draft_revision: number
+  expected_version: number
+  confirm: true
+  current_password?: string | null
+}
+
+export interface DiscardResult {
+  draft_revision: number
+  draft_dirty: false
+}
+
+export interface RollbackCreateRequest {
+  target_revision_no?: number
+  target_config_version?: number
+  reason: string
+  expected_draft_revision: number
+  expected_version?: number
+  confirm: true
+  current_password?: string | null
+}
+
+export interface RevertEnvRequest {
+  expected_version: number
+  reason_code: 'rollback_image' | 'drill' | 'emergency'
+  confirm: true
+  current_password: string
+}
+
+export interface RevertEnvResult {
+  config_version: number
+  payment_source_mode: 'env'
+  online_pay_enabled: false
+  active_revision: number
+}
+
+export interface ReloadResult {
+  config_version: number
+  reloaded: boolean
+}
+
+export interface CredentialStateView {
+  field?: string
+  configured: boolean
+  masked_tail?: string | null
+  fingerprint_sha256?: string | null
+  key_version?: number | null
+  decrypt_error?: boolean
+}
+
+export interface SettingsStateView {
+  config_version: number
+  payment_source_mode: 'db' | 'env'
+  fence_mode: 'off' | 'rolling' | 'rollback'
+  groups: Array<{
+    group: SettingsGroup
+    active_revision: number
+    draft_revision: number
+    draft_dirty: boolean
+    last_published_config_version: number | null
+  }>
+  shop: ShopSettingsShop
+  trade: ShopSettingsTrade
+  miniprogram: {
+    app_id: string
+    app_secret_state: CredentialStateView
+  }
+  map: {
+    amap_key_state: CredentialStateView
+    amap_security_code_state: CredentialStateView
+  }
+  payment: {
+    wechat_mch_id: string
+    wechat_pay_app_id: string
+    effective_appid: string
+    wechat_mch_serial_no: string
+    notify_url: string
+    refund_notify_url: string
+    online_pay_enabled: boolean
+    identity_locked: boolean
+    locked_mch_id: string | null
+    locked_effective_appid: string | null
+    key_states: CredentialStateView[]
+    platform_keys: Array<{
+      key_id: string
+      status: string
+      not_before: string
+      retired_after: string | null
+      fingerprint: string
+    }>
+    apiv3_previous_expires_at?: string | null
+  }
+}
+
+export interface CapabilityView {
+  config_version: number
+  source_mode: 'db' | 'env'
+  capabilities: {
+    wechat_login_v4a_ready: boolean
+    sun_code_ready: boolean
+    payment_ready: boolean
+  }
+  callback_urls: {
+    order: string
+    refund: string
+  }
+  sun_code_ttl_seconds: number
+}
+
+/** E1 聚合读取配置中心状态（`settings.manage` 或 `settings.credentials.manage` 任一）。 */
+export function fetchSettingsState(): Promise<SettingsStateView> {
+  return request<SettingsStateView>('GET', '/admin/settings/state')
+}
+
+/** E2-D 保存指定组草稿（PUT 也必须携带 `Idempotency-Key`）。 */
+export function saveSettingsDraft(
+  group: SettingsGroup,
+  body: DraftEnvelope,
+  idempotencyKey: string,
+): Promise<DraftView> {
+  return request<DraftView>('PUT', `/admin/settings/drafts/${encodeURIComponent(group)}`, {
+    body,
+    idempotencyKey,
+  })
+}
+
+/** E2-P 单组或跨组原子发布草稿。 */
+export function publishSettings(
+  body: PublishRequest,
+  idempotencyKey: string,
+): Promise<PublishResult> {
+  return request<PublishResult>('POST', '/admin/settings/publish', {
+    body,
+    idempotencyKey,
+  })
+}
+
+/** E2-X 丢弃指定组未发布草稿改动。 */
+export function discardSettingsDraft(
+  group: SettingsGroup,
+  body: DiscardRequest,
+  idempotencyKey: string,
+): Promise<DiscardResult> {
+  return request<DiscardResult>(
+    'POST',
+    `/admin/settings/drafts/${encodeURIComponent(group)}/discard`,
+    { body, idempotencyKey },
+  )
+}
+
+/** E2-R 从历史 revision 生成回滚草稿（响应额外包含 `missing_secret_fields`）。 */
+export function rollbackSettingsDraft(
+  group: SettingsGroup,
+  body: RollbackCreateRequest,
+  idempotencyKey: string,
+): Promise<DraftView> {
+  return request<DraftView>(
+    'POST',
+    `/admin/settings/drafts/${encodeURIComponent(group)}/rollback`,
+    { body, idempotencyKey },
+  )
+}
+
+/** E2-V 支付来源紧急回切到 env（F2 唯一放行写）。 */
+export function revertSettingsToEnv(
+  body: RevertEnvRequest,
+  idempotencyKey: string,
+): Promise<RevertEnvResult> {
+  return request<RevertEnvResult>('POST', '/admin/settings/shop/revert-env', {
+    body,
+    idempotencyKey,
+  })
+}
+
+/** E6 重载本实例配置快照。 */
+export function reloadSettingsSnapshot(
+  idempotencyKey: string,
+  body?: { confirm?: boolean },
+): Promise<ReloadResult> {
+  return request<ReloadResult>('POST', '/admin/settings/reload', { body, idempotencyKey })
+}
+
+/** E7 只读获取能力位、回调地址与版本。 */
+export function fetchSettingsCapabilities(): Promise<CapabilityView> {
+  return request<CapabilityView>('GET', '/admin/settings/capabilities')
 }

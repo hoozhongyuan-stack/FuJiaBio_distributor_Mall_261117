@@ -173,13 +173,38 @@ pub async fn update_permissions(
     Path(group_id): Path<i64>,
     Json(body): Json<UpdatePermissionsBody>,
 ) -> Result<Json<UpdatePermissionsResponse>, ApiError> {
-    require_permission(
-        &state,
-        &view,
-        "admin.permission",
-        &AccessTarget::administrative(),
-    )
-    .await?;
+    // B1：委派与常规授权分支路由层统一强制 Staff；非 Staff 即使持 admin.permission 也 403 + access.denied。
+    if view.session.identity_kind != IdentityKind::Staff {
+        let rid = request_id::current();
+        state
+            .access_denied_workflow()
+            .record(
+                &actor_of(&view),
+                "/api/v1/admin/permission-groups/{group_id}/permissions",
+                "admin.permission",
+                b2b_modules::settings_audit::RequiredStaffTag::Staff,
+                rid.as_deref(),
+            )
+            .await;
+        return Err(ApiError(AppError::Forbidden));
+    }
+
+    // 持有 `settings.credentials.manage` 的 Staff 可进入用例做该码的受控委派；
+    // 用例内部会严格限制只能改这一码（其余改动仍要求 `admin.permission`）。
+    let can_delegate_credentials = view
+        .group
+        .permissions
+        .iter()
+        .any(|code| code == "settings.credentials.manage");
+    if !can_delegate_credentials {
+        require_permission(
+            &state,
+            &view,
+            "admin.permission",
+            &AccessTarget::administrative(),
+        )
+        .await?;
+    }
 
     let actor = actor_of(&view);
     let request_id = request_id::current_or_unknown();
@@ -190,6 +215,7 @@ pub async fn update_permissions(
             body.permissions,
             &view.group.permissions,
             view.group.group_id,
+            view.session.identity_kind,
             &actor,
             Some(request_id.as_str()),
         )
@@ -214,8 +240,10 @@ async fn require_staff_audit_view(
             .access_denied_workflow()
             .record(
                 &actor_of(view),
+                &request_id::current_route_template()
+                    .unwrap_or_else(|| "/api/v1/admin/audit-logs".to_owned()),
                 "audit.view",
-                AccessEntry::Detail,
+                b2b_modules::settings_audit::RequiredStaffTag::Staff,
                 request_id.as_deref(),
             )
             .await;
@@ -259,7 +287,13 @@ pub(crate) async fn require_permission_with_entry(
         let request_id = request_id::current();
         state
             .access_denied_workflow()
-            .record(&actor_of(view), permission, entry, request_id.as_deref())
+            .record(
+                &actor_of(view),
+                &request_id::current_route_template().unwrap_or_else(|| "/api/v1".to_owned()),
+                permission,
+                b2b_modules::settings_audit::RequiredStaffTag::Staff,
+                request_id.as_deref(),
+            )
             .await;
         return Err(ApiError(AppError::Forbidden));
     }
@@ -288,8 +322,10 @@ pub(crate) async fn deny_customer_scope(
         .access_denied_workflow()
         .record_with_object(
             &actor_of(view),
+            &request_id::current_route_template()
+                .unwrap_or_else(|| "/api/v1/customers/{customer_id}".to_owned()),
             permission,
-            AccessEntry::Detail,
+            b2b_modules::settings_audit::RequiredStaffTag::Staff,
             "customers",
             Some(customer_id),
             request_id.as_deref(),
@@ -312,8 +348,10 @@ pub(crate) async fn deny_customer_policy(
         .access_denied_workflow()
         .record_with_object(
             &actor_of(view),
+            &request_id::current_route_template()
+                .unwrap_or_else(|| "/api/v1/customers/{customer_id}".to_owned()),
             permission,
-            AccessEntry::Detail,
+            b2b_modules::settings_audit::RequiredStaffTag::Staff,
             "customers",
             Some(customer_id),
             request_id.as_deref(),

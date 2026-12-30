@@ -9,11 +9,13 @@
 //!
 //! 任何生产凭据都不进仓库（AGENTS.md R9）。
 
+mod dynamic;
 mod local;
 mod wechat;
 
+pub use dynamic::{DynamicEnvGatewayKind, DynamicPaymentGateway, EnvGatewayKind};
 pub use local::{DisabledGateway, LocalGateway, LocalGatewayConfig};
 pub use wechat::{
     CALLBACK_TIME_WINDOW_SECS, DEFAULT_API_BASE, HttpRequest, HttpResponse, ReqwestTransport,
-    WechatGateway, WechatHttpTransport, WechatpayConfig,
+    WechatGateway, WechatHttpTransport, WechatpayConfig, load_private_key_from_pem,
 };

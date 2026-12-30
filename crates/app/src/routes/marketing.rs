@@ -931,15 +931,17 @@ pub struct UpdateMaterialGroupBody {
 async fn record_material_denied(
     state: &AppState,
     view: &b2b_modules::SessionView,
-    entry: AccessEntry,
+    _entry: AccessEntry,
 ) -> ApiError {
     let request_id = request_id::current();
     state
         .access_denied_workflow()
         .record(
             &actor_of(view),
+            &request_id::current_route_template()
+                .unwrap_or_else(|| "/api/v1/admin/material-groups".to_owned()),
             "material.manage",
-            entry,
+            b2b_modules::settings_audit::RequiredStaffTag::Staff,
             request_id.as_deref(),
         )
         .await;

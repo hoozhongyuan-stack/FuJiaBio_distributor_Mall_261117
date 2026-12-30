@@ -453,7 +453,8 @@ async fn m0_end_to_end() {
 
     let denied_audits: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM audit_logs
-          WHERE action = 'permission.change.denied' AND object_id = $1",
+          WHERE action = 'permission.change' AND object_id = $1
+            AND result = 'failed' AND after_data->>'change' IN ('grant_delegation_denied', 'revoke_delegation_denied')",
     )
     .bind(target_group)
     .fetch_one(&pool)
@@ -461,7 +462,7 @@ async fn m0_end_to_end() {
     .expect("查提权拒绝审计");
     assert!(
         denied_audits >= 1,
-        "提权尝试必须留审计（permission.change.denied），实际 {denied_audits} 条"
+        "提权尝试必须留 permission.change failed 审计，实际 {denied_audits} 条"
     );
 
     // 子集内的正常委派仍放行（不是一刀切禁止）。

@@ -204,6 +204,69 @@ fn emitted_codes() -> Vec<&'static str> {
             details: vec![FieldError::new("closing_balance_cent", "与账本不符")],
         }
         .code(),
+        // 配置中心 v4.0 R4.0.2 新增错误码（PaymentIdentityLockTimeout 复用 DB_LOCK_TIMEOUT）
+        AppError::MiniCodeInvalid.code(),
+        AppError::CallbackSignatureInvalid.code(),
+        AppError::CustomerNotApproved.code(),
+        AppError::CustomerPayDisabled.code(),
+        AppError::MiniPhoneLoginDisabled.code(),
+        AppError::InviteNotFound.code(),
+        AppError::InviteSceneInvalid.code(),
+        AppError::SettingsLegacyWriteRemoved {
+            details: vec![FieldError::new(
+                "group",
+                "payment_fields_require_draft_publish_flow",
+            )],
+        }
+        .code(),
+        AppError::RequestFieldUnknown {
+            details: vec![FieldError::new("foo", "unknown")],
+        }
+        .code(),
+        AppError::CustomerProfileIncomplete.code(),
+        AppError::PaymentOpenidNotBound.code(),
+        AppError::PaymentConfigIncomplete {
+            details: vec![FieldError::new("wechat_mch_id", "required")],
+        }
+        .code(),
+        AppError::PaymentCapabilityNotReady {
+            details: vec![FieldError::new("capability", "not_ready")],
+        }
+        .code(),
+        AppError::CallbackUrlNotCanonical {
+            details: vec![FieldError::new("notify_url", "not_canonical")],
+        }
+        .code(),
+        AppError::AttestationInvalid {
+            details: vec![FieldError::new("attestations", "invalid")],
+        }
+        .code(),
+        AppError::PlatformKeyInvalid {
+            details: vec![FieldError::new("platform_keys", "invalid")],
+        }
+        .code(),
+        AppError::PlatformKeyConflict {
+            details: vec![FieldError::new("platform_keys", "conflict")],
+        }
+        .code(),
+        AppError::RetireWindowConfirmRequired.code(),
+        AppError::RetireWindowOutOfRange.code(),
+        AppError::SsrfBlocked.code(),
+        AppError::CallbackPayloadInvalid.code(),
+        AppError::CallbackIdentityMismatch.code(),
+        AppError::ConfigVersionConflict { current_version: 2 }.code(),
+        AppError::DraftRevisionConflict {
+            current_draft_revision: 3,
+        }
+        .code(),
+        AppError::PaymentMerchantIdentityLocked {
+            details: vec![FieldError::new("wechat_mch_id", "locked")],
+        }
+        .code(),
+        AppError::PaymentIdentityBindingConflict.code(),
+        AppError::SunCodeUnavailable.code(),
+        AppError::SettingsWriteFenceActive.code(),
+        AppError::PaymentIdentityLockTimeout.code(),
         AppError::NotImplemented("any::facade").code(),
         AppError::Internal("boom".to_owned()).code(),
     ]

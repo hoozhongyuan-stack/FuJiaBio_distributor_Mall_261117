@@ -293,24 +293,24 @@ async fn denied_count(
     pool: &PgPool,
     actor_user_id: i64,
     permission: &str,
-    entry: Option<&str>,
+    endpoint_template: Option<&str>,
 ) -> i64 {
-    match entry {
-        Some(entry) => sqlx::query_scalar(
+    match endpoint_template {
+        Some(endpoint_template) => sqlx::query_scalar(
             "SELECT count(*)::bigint FROM audit_logs
               WHERE action = 'access.denied' AND actor_user_id = $1
-                AND after_data->>'permission' = $2 AND after_data->>'entry' = $3",
+                AND after_data->>'permission_code' = $2 AND after_data->>'endpoint_template' = $3",
         )
         .bind(actor_user_id)
         .bind(permission)
-        .bind(entry)
+        .bind(endpoint_template)
         .fetch_one(pool)
         .await
         .expect("查越权审计"),
         None => sqlx::query_scalar(
             "SELECT count(*)::bigint FROM audit_logs
               WHERE action = 'access.denied' AND actor_user_id = $1
-                AND after_data->>'permission' = $2",
+                AND after_data->>'permission_code' = $2",
         )
         .bind(actor_user_id)
         .bind(permission)
@@ -371,9 +371,15 @@ async fn material_video_group_lifecycle_rbac_and_audit() {
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN, "无权限读分组应 403：{body}");
     assert_eq!(
-        denied_count(&pool, noperm_user, "material.manage", Some("list")).await,
+        denied_count(
+            &pool,
+            noperm_user,
+            "material.manage",
+            Some("/api/v1/admin/material-groups"),
+        )
+        .await,
         1,
-        "读分组越权应写 entry=list 的 access.denied"
+        "读分组越权应写真实路由模板 /api/v1/admin/material-groups 的 access.denied"
     );
     let (status, body) = call_full(
         &router,
@@ -385,9 +391,15 @@ async fn material_video_group_lifecycle_rbac_and_audit() {
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN, "无权限建分组应 403：{body}");
     assert_eq!(
-        denied_count(&pool, noperm_user, "material.manage", Some("detail")).await,
-        1,
-        "写分组越权应写 entry=detail 的 access.denied"
+        denied_count(
+            &pool,
+            noperm_user,
+            "material.manage",
+            Some("/api/v1/admin/material-groups"),
+        )
+        .await,
+        2,
+        "写分组越权同样写真实路由模板 /api/v1/admin/material-groups 的 access.denied"
     );
     let (status, body) = upload_material(
         &router,
@@ -1326,14 +1338,37 @@ async fn material_video_group_lifecycle_rbac_and_audit() {
         );
     }
     assert_eq!(
-        denied_count(&pool, ns_user, "material.manage", Some("list")).await,
+        denied_count(
+            &pool,
+            ns_user,
+            "material.manage",
+            Some("/api/v1/admin/materials"),
+        )
+        .await,
         2,
-        "素材/分组列表越权应各写 entry=list"
+        "/admin/materials 列表+新建越权各写一条真实路由模板 access.denied"
     );
     assert_eq!(
-        denied_count(&pool, ns_user, "material.manage", Some("detail")).await,
-        7,
-        "其余读写端点越权应各写 entry=detail"
+        denied_count(
+            &pool,
+            ns_user,
+            "material.manage",
+            Some("/api/v1/admin/materials/{material_id}"),
+        )
+        .await,
+        3,
+        "/admin/materials/{{material_id}} 详情/改/删各写一条含参数占位的路由模板 access.denied"
+    );
+    assert_eq!(
+        denied_count(
+            &pool,
+            ns_user,
+            "material.manage",
+            Some("/api/v1/admin/material-groups/{id}"),
+        )
+        .await,
+        2,
+        "/admin/material-groups/{{id}} 改/删各写一条含参数占位的路由模板 access.denied"
     );
     let materials_after_ns: i64 = sqlx::query_scalar("SELECT count(*)::bigint FROM materials")
         .fetch_one(&pool)

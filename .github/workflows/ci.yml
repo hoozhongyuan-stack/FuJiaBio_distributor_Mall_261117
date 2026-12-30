@@ -137,6 +137,110 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: rustfmt
         run: cargo fmt --all -- --check
+
+      - name: 配置中心 AC-CI-01 静态守卫
+        run: |
+          python3 - <<'PY'
+          import pathlib, re
+          ci = pathlib.Path('.github/workflows/ci.yml').read_text(encoding='utf-8')
+          start = ci.index('\n      - name: B3 设置与加密凭据（真库）\n') + 1
+          end = ci.index('\n      - name: B3 协议管理（真库）\n', start)
+          b3 = ci[start:end]
+          for key in ('PUBLIC_BASE_URL', 'IDEMPOTENCY_HMAC_KEY', 'APP_ENV'):
+              assert key in b3, f'b3 step 缺 env {key}'
+          assert 'APP_ENV: "development"' in b3, 'b3 APP_ENV 必须为 "development"'
+          assert 'APP_ENV: "test"' not in b3, 'APP_ENV 不得为 test'
+
+          # 升级 job：1..30 既有段与 future 文件保留；0031-0034 位于 0030 二次幂等之后
+          anchor = '\n          psql "$UPGRADE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0029_future_upgrade_assert.sql\n'
+          a_pos = ci.index(anchor)
+          a_tail = ci.index("grep -q '执行 \\[\\]'", a_pos) + len("grep -q '执行 \\[\\]'")
+          tail = ci[a_tail:]
+          bad_future = '0030_future_' + 'upgrade_assert.sql'
+          assert bad_future not in ci, '禁止引用不存在的 0030 future 断言文件'
+          for f in ('0025_upgrade_assert.sql', '0027_future_upgrade_assert.sql', '0028_future_upgrade_assert.sql', '0029_future_upgrade_assert.sql'):
+              assert f in ci, f'缺失既有升级断言 {f}'
+          expected_30 = ','.join(str(i) for i in range(1, 31))
+          assert f"'{expected_30}'" in ci, '0030 既有完整版本串被改动'
+          cursor = 0
+          for nn in (31, 32, 33, 34):
+              marker = f'migrations/verify/{nn:04d}_upgrade_assert.sql'
+              start_marker = f'rm -rf /tmp/migrations-{nn:04d}-real'
+              block_start = tail.index(start_marker, cursor)
+              block_end = tail.index(f'rm -rf /tmp/migrations-{nn+1:04d}-real', block_start) if nn < 34 else len(tail)
+              block = tail[block_start:block_end]
+              assert marker in block, f'{marker} 不在 {nn:04d} 升级段内或未按序插入'
+              cursor = block_start + 1
+              for needle in (
+                  f'/tmp/migrations-{nn:04d}-real',
+                  f'MIGRATIONS_DIR=/tmp/migrations-{nn:04d}-real',
+                  f"grep -q '执行 \\[{nn}\\]'",
+                  f'seq -s, 1 {nn}',
+                  "string_agg(version::text, ',' ORDER BY version)",
+                  marker,
+                  "grep -q '执行 \\[\\]'",
+              ):
+                  assert needle in block, f'{nn:04d} 升级段缺少模板要素: {needle}'
+              assert '...' not in block, '升级段禁止出现省略号版本串'
+
+          # 生产判定负向守卫：禁止自由函数 config::is_production / 直接拿 APP_ENV 比较 prod/production 字面量
+          pat_fn = re.compile(r'(?:config|crates::app::config)::is_production\s*\(')
+          pat_cmp = re.compile(r'(?:APP_ENV[^\n]*[!=]=[^\n]*"(?:prod|production)"|"(?:prod|production)"[^\n]*[!=]=[^\n]*APP_ENV)')
+          for p in pathlib.Path('crates').rglob('*.rs'):
+              text = p.read_text(encoding='utf-8')
+              assert not pat_fn.search(text), f'{p} 出现禁止的 is_production 自由函数调用'
+              assert not pat_cmp.search(text), f'{p} 出现 APP_ENV 直比 prod/production 字面量'
+
+          up = pathlib.Path('crates/workflows/src/update_permissions.rs').read_text(encoding='utf-8')
+          b_start = up.index('pub const BOOTSTRAP_GRANTABLE_PERMISSIONS')
+          b_end = up.index('];', b_start)
+          boot = up[b_start:b_end]
+          assert 'settings.credentials.manage' not in boot, 'settings.credentials.manage 不得进 BOOTSTRAP_GRANTABLE_PERMISSIONS'
+          # EXPECTED_SCHEMA_VERSION=34 与 Environment::is_production 方法存在性
+          mig = pathlib.Path('crates/adapters/src/migrate.rs').read_text(encoding='utf-8')
+          assert 'pub const EXPECTED_SCHEMA_VERSION: i64 = 34;' in mig, 'EXPECTED_SCHEMA_VERSION 必须为 34'
+          cfg_rs = pathlib.Path('crates/app/src/config.rs').read_text(encoding='utf-8')
+          assert 'fn is_production(self) -> bool' in cfg_rs, 'Environment::is_production(self) 方法必须存在'
+          assert 'settings.credentials.manage' in pathlib.Path('crates/modules/src/identity.rs').read_text(encoding='utf-8'), 'PERMISSION_CODES 须含 settings.credentials.manage'
+
+          # AC-AUDIT-01 写侧：禁止业务层裸 INSERT audit_logs 或绕过 SettingsConfigRepository 守卫直写配置审计
+          insert_audit_callers = []
+          for p in pathlib.Path('crates').rglob('*.rs'):
+              sp = p.as_posix()
+              text = p.read_text(encoding='utf-8')
+              if '/tests/' not in sp and 'insert_settings_audit(' in text:
+                  insert_audit_callers.append(sp)
+              if sp.startswith(('crates/workflows/src/', 'crates/app/src/')) and 'INSERT INTO audit_logs' in text:
+                  raise AssertionError(f'{sp} 不得绕过仓储守卫裸 INSERT INTO audit_logs')
+          assert set(insert_audit_callers) <= {
+              'crates/modules/src/settings_config.rs',
+              'crates/adapters/src/repositories/settings_config.rs',
+              'crates/workflows/src/settings_config.rs',
+          }, f'insert_settings_audit 出现非允许调用点: {insert_audit_callers}'
+          wf_cfg = pathlib.Path('crates/workflows/src/settings_config.rs').read_text(encoding='utf-8')
+          assert 'action: dto.action().as_str().to_owned()' in wf_cfg, '配置审计 action 必须来自 ConfigAuditDTO'
+
+          # 废弃 action 名仅允许出现在闭集说明/基线过渡注释或负向测试断言中
+          banned_actions = [
+              'settings.group.publish',
+              'settings.config' + '.source_reverted',
+              'shop.revert' + '_env',
+              'settings.payment.' + 'gate_blocked',
+              'permission.change' + '.denied',
+              'settings.credential.grant' + '_temporary',
+              'settings.credential.revoke' + '_temporary',
+          ]
+          allowed_legacy = {
+              'crates/modules/src/settings_audit.rs',
+          }
+          for p in pathlib.Path('crates').rglob('*.rs'):
+              sp = p.as_posix()
+              text = p.read_text(encoding='utf-8')
+              for b in banned_actions:
+                  if b in text:
+                      assert sp in allowed_legacy or '/tests/' in sp, f'{sp} 非废弃说明/测试语境出现废弃动作名 {b}'
+          print('AC-CI-01 静态守卫全部通过')
+          PY
       - name: clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: cargo test（SQLX_OFFLINE=true）
@@ -321,6 +425,48 @@ jobs:
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0028_manual_stock_in_assert.sql
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0029_export_job_types_assert.sql
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0030_visit_photo_unique_assert.sql
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0031_settings_credentials_closure_assert.sql
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0032_settings_drafts_payment_identity_assert.sql
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0033_sun_code_scene_and_caches_assert.sql
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0034_wechat_user_bindings_assert.sql
+
+      - name: 配置中心 C5 角色攻击与授权变异测试（EVID-03/EVID-02）
+        if: matrix.suite == 'integration'
+        env:
+          DATABASE_URL: postgres://postgres:ci_only_not_a_secret@localhost:5432/b2b_ci
+        run: |
+          set -euo pipefail
+          bash -n scripts/ci/run_settings_role_attacks.sh
+          bash -n scripts/db/run_p1_credential_grant.sh
+          bash scripts/ci/run_settings_role_attacks.sh
+
+      - name: 配置中心 P1 带外授权脚本正负向守卫（P1/EVID）
+        if: matrix.suite == 'integration'
+        run: |
+          set -euo pipefail
+          if GROUP_ID=1 ACTOR_USER_ID=1 DATABASE_URL="postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci" bash scripts/db/run_p1_credential_grant.sh >/dev/null 2>&1; then
+            echo "::error::P1 脚本不得接受 b2b_login 普通角色连接"; exit 1
+          fi
+          if GROUP_ID=1 DATABASE_URL="postgres://postgres:ci_only_not_a_secret@localhost:5432/b2b_ci" bash scripts/db/run_p1_credential_grant.sh >/dev/null 2>&1; then
+            echo "::error::P1 脚本缺少 ACTOR_USER_ID 时必须拒绝"; exit 1
+          fi
+          ADMIN_DB="postgres://postgres:ci_only_not_a_secret@localhost:5432/b2b_ci"
+          psql "$ADMIN_DB" -v ON_ERROR_STOP=1 -q -c "DELETE FROM audit_logs WHERE request_id LIKE 'p1-%P1-CI-SELFTEST%' OR object_id IN (SELECT id FROM permission_groups WHERE name='CI-P1-selftest-group')" -c "DELETE FROM principal_auth_version WHERE identity_id IN (SELECT identity_id FROM staff_credentials WHERE group_id IN (SELECT id FROM permission_groups WHERE name='CI-P1-selftest-group'))" -c "DELETE FROM permission_groups WHERE name='CI-P1-selftest-group'" -c "DELETE FROM users WHERE openid='ci-p1-actor'"
+          P1_USER=$(psql "$ADMIN_DB" -Atq -c "INSERT INTO users (openid) VALUES ('ci-p1-actor') RETURNING id")
+          P1_GROUP=$(psql "$ADMIN_DB" -Atq -c "INSERT INTO permission_groups (name, permissions) VALUES ('CI-P1-selftest-group', ARRAY['settings.manage']) RETURNING id")
+          MODE=grant GROUP_ID="$P1_GROUP" CHANGE_TICKET="P1-CI-SELFTEST" ACTOR_USER_ID="$P1_USER" DATABASE_URL="$ADMIN_DB" bash scripts/db/run_p1_credential_grant.sh
+          held=$(psql "$ADMIN_DB" -Atq -c "SELECT permissions @> ARRAY['settings.credentials.manage']::text[] FROM permission_groups WHERE id=$P1_GROUP")
+          [ "$held" = "t" ] || { echo "::error::P1 grant 后未持有目标权限码"; exit 1; }
+          MODE=revoke GROUP_ID="$P1_GROUP" CHANGE_TICKET="P1-CI-SELFTEST" ACTOR_USER_ID="$P1_USER" DATABASE_URL="$ADMIN_DB" bash scripts/db/run_p1_credential_grant.sh
+          held_after=$(psql "$ADMIN_DB" -Atq -c "SELECT permissions @> ARRAY['settings.credentials.manage']::text[] FROM permission_groups WHERE id=$P1_GROUP")
+          [ "$held_after" = "f" ] || { echo "::error::P1 revoke 后仍持有目标权限码"; exit 1; }
+          granted_audits=$(psql "$ADMIN_DB" -Atq -c "SELECT count(*) FROM audit_logs WHERE action='permission.change' AND object_id=$P1_GROUP AND after_data->>'change' IN ('grant_temporary','revoke_temporary')")
+          [ "$granted_audits" = "2" ] || { echo "::error::P1 应写 2 条 permission.change 审计（实际 $granted_audits）"; exit 1; }
+          remaining=$(psql "$ADMIN_DB" -Atq -c "SELECT count(*) FROM permission_groups WHERE permissions @> ARRAY['settings.credentials.manage']::text[]")
+          [ "$remaining" = "0" ] || { echo "::error::P1 自测后不得有权限组持有 settings.credentials.manage"; exit 1; }
+          psql "$ADMIN_DB" -v ON_ERROR_STOP=1 -q \
+            -c "DELETE FROM audit_logs WHERE object_id=$P1_GROUP AND action='permission.change'" \
+            -c "DELETE FROM users WHERE id=$P1_USER"
 
       # 恢复演练脚本守卫（非破坏性）：shell 语法检查 + 0021 演练脚本在未确认/非演练库上必须拒绝（不触碰数据）。
       - name: 恢复演练脚本守卫校验（非破坏性）
@@ -591,7 +737,48 @@ jobs:
           SQLX_OFFLINE: "true"
           B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_ci
           B2B_TEST_MIGRATOR_DATABASE_URL: postgres://b2b_migrator:ci_migrator_only@localhost:5432/b2b_ci
-        run: cargo test -p b2b-app --test b3_settings_credentials -- --include-ignored --nocapture
+          PUBLIC_BASE_URL: "https://mall.example.com"
+          IDEMPOTENCY_HMAC_KEY: "test-idempotency-hmac-key-0001"
+          APP_ENV: "development"
+          PAYMENT_OUTBOUND_BREAKER: "off"
+          SETTINGS_WRITE_FENCE: "off"
+        run: cargo test -p b2b-app --test b3_settings_credentials -- --include-ignored --nocapture --test-threads=1
+
+      # 配置中心 M1 后端切片：草稿/发布状态机、E0 收口与写栅栏、快照收敛、密钥轮换、出站熔断与审计白名单。
+      - name: B3 配置中心 M1 后端切片（真库）
+        if: matrix.suite == 'integration'
+        env:
+          SQLX_OFFLINE: "true"
+          B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@localhost:5432/b2b_m1_ci
+          B2B_TEST_MIGRATOR_DATABASE_URL: postgres://b2b_migrator:ci_migrator_only@localhost:5432/b2b_m1_ci
+          B2B_TEST_ADMIN_DATABASE_URL: postgres://postgres:ci_only_not_a_secret@localhost:5432/b2b_m1_ci
+          APP_SECRETS_MASTER_KEY: "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
+          PUBLIC_BASE_URL: "https://mall.example.com"
+          IDEMPOTENCY_HMAC_KEY: "test-idempotency-hmac-key-0001"
+          APP_ENV: "development"
+          PAYMENT_OUTBOUND_BREAKER: "off"
+          SETTINGS_WRITE_FENCE: "off"
+        run: |
+          set -euo pipefail
+          ADMIN_URL="postgres://postgres:ci_only_not_a_secret@localhost:5432/postgres"
+          trap 'psql "$ADMIN_URL" -q -c "DROP DATABASE IF EXISTS b2b_m1_ci WITH (FORCE)"' EXIT
+          psql "$ADMIN_URL" -v ON_ERROR_STOP=1 -c "DROP DATABASE IF EXISTS b2b_m1_ci WITH (FORCE)" -c "CREATE DATABASE b2b_m1_ci OWNER b2b_migrator"
+          cargo build --bin b2b-migrate
+          MIGRATOR_DB="postgres://b2b_migrator:ci_migrator_only@localhost:5432/b2b_m1_ci"
+          MIGRATIONS_DIR="$PWD/migrations" DATABASE_URL="$MIGRATOR_DB" ./target/debug/b2b-migrate
+          MIGRATIONS_DIR="$PWD/migrations" DATABASE_URL="$MIGRATOR_DB" ./target/debug/b2b-migrate
+          for f in 0003_catalog_pricing_assert.sql 0025_admin_settings_and_secrets_assert.sql \
+                   0031_settings_credentials_closure_assert.sql 0032_settings_drafts_payment_identity_assert.sql \
+                   0033_sun_code_scene_and_caches_assert.sql 0034_wechat_user_bindings_assert.sql; do
+            psql "postgres://postgres:ci_only_not_a_secret@localhost:5432/b2b_m1_ci" -v ON_ERROR_STOP=1 -q -f "migrations/verify/$f"
+          done
+          cargo test -p b2b-app \
+            --test b3_settings_credentials_v31 \
+            --test b3_v31_keys \
+            --test b3_v31_identity \
+            --test b3_v31_runtime \
+            --test b3_v31_ops \
+            --no-fail-fast -- --include-ignored --nocapture --test-threads=1
 
       # B3/S10 协议管理（真库，0026）：草稿→发布→新版→下线全链路、HTML 白名单清洗、
       # 审计不含正文、403/access.denied、引导账号真实 PUT 授予 agreement.manage。
@@ -1332,6 +1519,66 @@ jobs:
           psql "$UPGRADE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0029_future_upgrade_assert.sql
           # 5) 二次执行仍然全部跳过
           again=$(MIGRATIONS_DIR=/tmp/migrations-0030-real DATABASE_URL="$UPGRADE_URL" ./target/debug/b2b-migrate)
+          echo "$again"
+          echo "$again" | grep -q '执行 \[\]'
+
+          # 6) 配置中心 0031：累积目录只迁到 31，阶段断言 + 二次幂等（R2.1.6）
+          rm -rf /tmp/migrations-0031-real
+          mkdir -p /tmp/migrations-0031-real
+          cp migrations/000[1-9]_*.sql migrations/001[0-9]_*.sql migrations/002[0-9]_*.sql migrations/0030_*.sql migrations/0031_*.sql /tmp/migrations-0031-real/
+          out=$(MIGRATIONS_DIR=/tmp/migrations-0031-real DATABASE_URL="$UPGRADE_URL" ./target/debug/b2b-migrate)
+          echo "$out"
+          echo "$out" | grep -q '执行 \[31\]'
+          versions=$(psql "$UPGRADE_URL" -Atc "SELECT string_agg(version::text, ',' ORDER BY version) FROM schema_migrations")
+          expected_versions=$(seq -s, 1 31)
+          [ "$versions" = "$expected_versions" ] || { echo "::error::0031 阶段版本串应为 seq 1..31 完整值，实际 $versions"; exit 1; }
+          psql "$UPGRADE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0031_upgrade_assert.sql
+          again=$(MIGRATIONS_DIR=/tmp/migrations-0031-real DATABASE_URL="$UPGRADE_URL" ./target/debug/b2b-migrate)
+          echo "$again"
+          echo "$again" | grep -q '执行 \[\]'
+
+          # 7) 配置中心 0032：累积目录只迁到 32，阶段断言 + 二次幂等
+          rm -rf /tmp/migrations-0032-real
+          mkdir -p /tmp/migrations-0032-real
+          cp migrations/000[1-9]_*.sql migrations/001[0-9]_*.sql migrations/002[0-9]_*.sql migrations/0030_*.sql migrations/003[1-2]_*.sql /tmp/migrations-0032-real/
+          out=$(MIGRATIONS_DIR=/tmp/migrations-0032-real DATABASE_URL="$UPGRADE_URL" ./target/debug/b2b-migrate)
+          echo "$out"
+          echo "$out" | grep -q '执行 \[32\]'
+          versions=$(psql "$UPGRADE_URL" -Atc "SELECT string_agg(version::text, ',' ORDER BY version) FROM schema_migrations")
+          expected_versions=$(seq -s, 1 32)
+          [ "$versions" = "$expected_versions" ] || { echo "::error::0032 阶段版本串应为 seq 1..32 完整值，实际 $versions"; exit 1; }
+          psql "$UPGRADE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0032_upgrade_assert.sql
+          again=$(MIGRATIONS_DIR=/tmp/migrations-0032-real DATABASE_URL="$UPGRADE_URL" ./target/debug/b2b-migrate)
+          echo "$again"
+          echo "$again" | grep -q '执行 \[\]'
+
+          # 8) 配置中心 0033：累积目录只迁到 33，阶段断言 + 二次幂等
+          rm -rf /tmp/migrations-0033-real
+          mkdir -p /tmp/migrations-0033-real
+          cp migrations/000[1-9]_*.sql migrations/001[0-9]_*.sql migrations/002[0-9]_*.sql migrations/0030_*.sql migrations/003[1-3]_*.sql /tmp/migrations-0033-real/
+          out=$(MIGRATIONS_DIR=/tmp/migrations-0033-real DATABASE_URL="$UPGRADE_URL" ./target/debug/b2b-migrate)
+          echo "$out"
+          echo "$out" | grep -q '执行 \[33\]'
+          versions=$(psql "$UPGRADE_URL" -Atc "SELECT string_agg(version::text, ',' ORDER BY version) FROM schema_migrations")
+          expected_versions=$(seq -s, 1 33)
+          [ "$versions" = "$expected_versions" ] || { echo "::error::0033 阶段版本串应为 seq 1..33 完整值，实际 $versions"; exit 1; }
+          psql "$UPGRADE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0033_upgrade_assert.sql
+          again=$(MIGRATIONS_DIR=/tmp/migrations-0033-real DATABASE_URL="$UPGRADE_URL" ./target/debug/b2b-migrate)
+          echo "$again"
+          echo "$again" | grep -q '执行 \[\]'
+
+          # 9) 配置中心 0034：累积目录只迁到 34，阶段断言 + 二次幂等
+          rm -rf /tmp/migrations-0034-real
+          mkdir -p /tmp/migrations-0034-real
+          cp migrations/000[1-9]_*.sql migrations/001[0-9]_*.sql migrations/002[0-9]_*.sql migrations/0030_*.sql migrations/003[1-4]_*.sql /tmp/migrations-0034-real/
+          out=$(MIGRATIONS_DIR=/tmp/migrations-0034-real DATABASE_URL="$UPGRADE_URL" ./target/debug/b2b-migrate)
+          echo "$out"
+          echo "$out" | grep -q '执行 \[34\]'
+          versions=$(psql "$UPGRADE_URL" -Atc "SELECT string_agg(version::text, ',' ORDER BY version) FROM schema_migrations")
+          expected_versions=$(seq -s, 1 34)
+          [ "$versions" = "$expected_versions" ] || { echo "::error::0034 阶段版本串应为 seq 1..34 完整值，实际 $versions"; exit 1; }
+          psql "$UPGRADE_URL" -v ON_ERROR_STOP=1 -f migrations/verify/0034_upgrade_assert.sql
+          again=$(MIGRATIONS_DIR=/tmp/migrations-0034-real DATABASE_URL="$UPGRADE_URL" ./target/debug/b2b-migrate)
           echo "$again"
           echo "$again" | grep -q '执行 \[\]'
 

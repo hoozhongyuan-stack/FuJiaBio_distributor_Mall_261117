@@ -57,8 +57,8 @@ impl PaymentRepository for PgPayments {
             let tx = downcast_tx(tx)?;
             let row = sqlx::query(
                 r#"
-                INSERT INTO payments (payment_no, order_id, channel, amount_cent, status, out_trade_no)
-                VALUES ($1, $2, $3, $4, 'created', $5)
+                INSERT INTO payments (payment_no, order_id, channel, amount_cent, status, out_trade_no, config_version)
+                VALUES ($1, $2, $3, $4, 'created', $5, $6)
                 RETURNING id, created_at
                 "#,
             )
@@ -67,6 +67,7 @@ impl PaymentRepository for PgPayments {
             .bind(&input.channel)
             .bind(input.amount_cent)
             .bind(&input.out_trade_no)
+            .bind(input.config_version)
             .fetch_one(&mut **tx)
             .await
             .map_err(map_sqlx_error)?;

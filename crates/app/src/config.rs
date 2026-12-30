@@ -93,7 +93,7 @@ impl std::fmt::Debug for PaymentConfig {
             .field("mchid", &self.mchid)
             .field("appid", &self.appid)
             .field("mch_serial_no", &self.mch_serial_no)
-            .field("private_key_path", &self.private_key_path)
+            .field("private_key_path", &"<redacted>")
             .field("apiv3_key", &"<redacted>")
             .field("platform_public_key_id", &self.platform_public_key_id)
             .field("platform_public_key_path", &self.platform_public_key_path)
@@ -133,6 +133,14 @@ pub struct Config {
     pub payment: PaymentConfig,
     /// 凭据主密钥环（B3/S7）：只从环境变量注入，不入库、不入仓、`Debug` 不出密钥。
     pub secrets: b2b_core::SecretCipher,
+    /// F1/F2 配置写栅栏（`SETTINGS_WRITE_FENCE`：off/rolling/rollback，默认 off，进程启动读取）。
+    pub write_fence: b2b_core::settings_config::WriteFenceMode,
+    /// 出站支付/退款熔断（`PAYMENT_OUTBOUND_BREAKER`：on/off，默认 off）。
+    pub outbound_breaker_on: bool,
+    /// 对外回调 origin（`PUBLIC_BASE_URL` canonical 归一结果；生产必填 https）。
+    pub public_base_url: String,
+    /// 草稿/发布幂等 HMAC 密钥（首项为当前 active 键，其后为轮换旧键；只从环境注入）。
+    pub idempotency_hmac_keys: Vec<String>,
 }
 
 impl Config {
@@ -206,6 +214,18 @@ impl Config {
                 }
             };
 
+        let write_fence = b2b_core::settings_config::WriteFenceMode::from_env_value(
+            std::env::var("SETTINGS_WRITE_FENCE").ok().as_deref(),
+        )
+        .map_err(|msg| ConfigError::Invalid("SETTINGS_WRITE_FENCE", msg))?;
+        let outbound_breaker_on = b2b_core::settings_config::parse_outbound_breaker(
+            std::env::var("PAYMENT_OUTBOUND_BREAKER").ok().as_deref(),
+        )
+        .map_err(|msg| ConfigError::Invalid("PAYMENT_OUTBOUND_BREAKER", msg))?;
+        let public_base_url =
+            resolve_public_base_url(environment, std::env::var("PUBLIC_BASE_URL").ok())?;
+        let idempotency_hmac_keys = resolve_hmac_keys(environment, |key| std::env::var(key).ok())?;
+
         Ok(Self {
             bind,
             metrics_bind,
@@ -218,6 +238,10 @@ impl Config {
             trust_gateway_request_id,
             payment: resolve_payment_config(environment, |key| std::env::var(key).ok())?,
             secrets: resolve_secrets_cipher(|key| std::env::var(key).ok())?,
+            write_fence,
+            outbound_breaker_on,
+            public_base_url,
+            idempotency_hmac_keys,
         })
     }
 }
@@ -319,6 +343,64 @@ fn decode_secret_key(
             "解码后必须恰好 32 字节（AES-256 主密钥）".to_owned(),
         )
     })
+}
+
+/// `PUBLIC_BASE_URL`：生产缺失或非 canonical https 启动 fail-closed；非生产缺省 `http://127.0.0.1:8080`。
+fn resolve_public_base_url(
+    environment: Environment,
+    raw: Option<String>,
+) -> Result<String, ConfigError> {
+    let candidate = match raw.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty()) {
+        Some(value) => value,
+        None if environment.is_production() => {
+            return Err(ConfigError::Missing("PUBLIC_BASE_URL"));
+        }
+        None => "http://127.0.0.1:8080".to_owned(),
+    };
+    b2b_core::settings_config::canonical_origin(&candidate, environment.is_production())
+        .map_err(|_| {
+            ConfigError::Invalid(
+                "PUBLIC_BASE_URL",
+                "必须是符合 R2.6.1 规则的 canonical origin（生产仅 https；非生产 http 限 localhost/127.0.0.1）"
+                    .to_owned(),
+            )
+        })
+}
+
+/// `IDEMPOTENCY_HMAC_KEY`（≥32 字节）与轮换旧键 `IDEMPOTENCY_HMAC_OLD_KEYS`；生产缺失/不足长启动失败。
+fn resolve_hmac_keys(
+    environment: Environment,
+    read: impl Fn(&str) -> Option<String>,
+) -> Result<Vec<String>, ConfigError> {
+    let active = read("IDEMPOTENCY_HMAC_KEY")
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty());
+    let active = match active {
+        Some(key) => key,
+        None if environment.is_production() => {
+            return Err(ConfigError::Missing("IDEMPOTENCY_HMAC_KEY"));
+        }
+        None => "test-idempotency-hmac-key-0001".to_owned(),
+    };
+    if environment.is_production() && active.len() < 32 {
+        return Err(ConfigError::Invalid(
+            "IDEMPOTENCY_HMAC_KEY",
+            "生产长度必须不少于 32 字节（错误信息不回显密钥内容）".to_owned(),
+        ));
+    }
+    let mut keys = vec![active];
+    if let Some(raw_old) = read("IDEMPOTENCY_HMAC_OLD_KEYS") {
+        for item in raw_old.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+            if environment.is_production() && item.len() < 32 {
+                return Err(ConfigError::Invalid(
+                    "IDEMPOTENCY_HMAC_OLD_KEYS",
+                    "旧键生产长度必须不少于 32 字节（错误信息不回显密钥内容）".to_owned(),
+                ));
+            }
+            keys.push(item.to_owned());
+        }
+    }
+    Ok(keys)
 }
 
 /// metrics 监听默认只绑定回环，避免匿名聚合查询暴露到公网/局域网。
@@ -512,6 +594,10 @@ impl std::fmt::Debug for Config {
             .field("log_format", &self.log_format)
             .field("payment", &self.payment)
             .field("secrets", &"<redacted>")
+            .field("write_fence", &self.write_fence)
+            .field("outbound_breaker_on", &self.outbound_breaker_on)
+            .field("public_base_url", &self.public_base_url)
+            .field("idempotency_hmac_keys", &"<redacted>")
             .finish()
     }
 }
@@ -545,6 +631,10 @@ mod tests {
             trust_gateway_request_id: false,
             payment: local_payment(),
             secrets: b2b_core::SecretCipher::from_single_key(1, [7; 32]).expect("测试主密钥"),
+            write_fence: b2b_core::settings_config::WriteFenceMode::Off,
+            outbound_breaker_on: false,
+            public_base_url: "https://mall.example.com".to_owned(),
+            idempotency_hmac_keys: vec!["test-idempotency-hmac-key-0001".to_owned()],
         };
 
         assert_eq!(config.bind.port(), 8080);
@@ -566,6 +656,10 @@ mod tests {
             trust_gateway_request_id: false,
             payment: local_payment(),
             secrets: b2b_core::SecretCipher::from_single_key(1, [7; 32]).expect("测试主密钥"),
+            write_fence: b2b_core::settings_config::WriteFenceMode::Off,
+            outbound_breaker_on: false,
+            public_base_url: "https://mall.example.com".to_owned(),
+            idempotency_hmac_keys: vec!["test-idempotency-hmac-key-0001".to_owned()],
         }
     }
 
@@ -856,5 +950,110 @@ mod tests {
 
         // 开发环境保留本地默认值，开箱即用
         assert!(resolve_database_url(Environment::Development, None).is_ok());
+    }
+
+    #[test]
+    fn public_base_url_canonical_and_production_fail_closed() {
+        assert_eq!(
+            resolve_public_base_url(Environment::Production, None),
+            Err(ConfigError::Missing("PUBLIC_BASE_URL"))
+        );
+        assert_eq!(
+            resolve_public_base_url(
+                Environment::Production,
+                Some("https://mall.example.com:443/".to_owned())
+            )
+            .expect("canonical 等价形式"),
+            "https://mall.example.com"
+        );
+        assert!(
+            resolve_public_base_url(
+                Environment::Production,
+                Some("http://mall.example.com".to_owned())
+            )
+            .is_err()
+        );
+        assert!(
+            resolve_public_base_url(
+                Environment::Production,
+                Some("https://mall.example.com:8443/path".to_owned())
+            )
+            .is_err()
+        );
+        assert_eq!(
+            resolve_public_base_url(Environment::Development, None).expect("非生产缺省 origin"),
+            "http://127.0.0.1:8080"
+        );
+        assert!(
+            resolve_public_base_url(
+                Environment::Development,
+                Some("http://example.com".to_owned())
+            )
+            .is_err()
+        );
+        assert_eq!(
+            resolve_public_base_url(
+                Environment::Development,
+                Some("http://localhost:3000/".to_owned())
+            )
+            .expect("非生产 localhost http 允许"),
+            "http://localhost:3000"
+        );
+    }
+
+    #[test]
+    fn idempotency_hmac_key_length_and_isolation_fail_closed() {
+        assert!(matches!(
+            resolve_hmac_keys(Environment::Production, |_| None),
+            Err(ConfigError::Missing("IDEMPOTENCY_HMAC_KEY"))
+        ));
+        assert!(
+            resolve_hmac_keys(Environment::Production, |k| {
+                (k == "IDEMPOTENCY_HMAC_KEY").then(|| "short".to_owned())
+            })
+            .is_err()
+        );
+        let keys = resolve_hmac_keys(Environment::Production, |k| match k {
+            "IDEMPOTENCY_HMAC_KEY" => Some("prod-idempotency-hmac-key-00000001".to_owned()),
+            "IDEMPOTENCY_HMAC_OLD_KEYS" => Some(
+                "prod-idempotency-hmac-key-00000002, prod-idempotency-hmac-key-00000003".to_owned(),
+            ),
+            _ => None,
+        })
+        .expect("合法 HMAC 键环");
+        assert_eq!(keys.len(), 3);
+        assert_eq!(keys[0], "prod-idempotency-hmac-key-00000001");
+        // R2.6 规定的测试注入键在非生产环境可用
+        assert!(
+            resolve_hmac_keys(Environment::Development, |k| {
+                (k == "IDEMPOTENCY_HMAC_KEY").then(|| "test-idempotency-hmac-key-0001".to_owned())
+            })
+            .is_ok()
+        );
+        let dev_keys = resolve_hmac_keys(Environment::Development, |_| None).expect("非生产默认键");
+        assert_eq!(dev_keys[0], "test-idempotency-hmac-key-0001");
+    }
+
+    #[test]
+    fn fence_and_outbound_breaker_env_closed_sets() {
+        use b2b_core::settings_config::{WriteFenceMode, parse_outbound_breaker};
+        assert_eq!(
+            WriteFenceMode::from_env_value(None),
+            Ok(WriteFenceMode::Off)
+        );
+        assert_eq!(
+            WriteFenceMode::from_env_value(Some("rolling")),
+            Ok(WriteFenceMode::Rolling)
+        );
+        assert_eq!(
+            WriteFenceMode::from_env_value(Some("rollback")),
+            Ok(WriteFenceMode::Rollback)
+        );
+        assert!(WriteFenceMode::from_env_value(Some("on")).is_err());
+        assert_eq!(parse_outbound_breaker(None), Ok(false));
+        assert_eq!(parse_outbound_breaker(Some("off")), Ok(false));
+        assert_eq!(parse_outbound_breaker(Some("on")), Ok(true));
+        assert!(parse_outbound_breaker(Some("1")).is_err());
+        assert!(parse_outbound_breaker(Some("enabled")).is_err());
     }
 }

@@ -164,19 +164,6 @@ pub fn build_router(state: AppState) -> Router {
         )
         // 公开店铺信息（B-12）：匿名只读，仅非敏感展示字段
         .route("/shop-info", get(settings::public_shop_info))
-        // 后台设置与加密凭据（B3/S6、S7）：店铺/交易/支付、小程序、地图凭据
-        .route(
-            "/admin/settings/shop",
-            get(settings::get_shop_settings).put(settings::update_shop_settings),
-        )
-        .route(
-            "/admin/settings/miniprogram",
-            get(settings::get_miniprogram_settings).put(settings::update_miniprogram_settings),
-        )
-        .route(
-            "/admin/settings/map",
-            get(settings::get_map_settings).put(settings::update_map_settings),
-        )
         // 协议管理（B3/S10）：后台版本列表/详情/新建/发布/下线 + 小程序匿名读取
         .route("/agreements/{code}", get(agreements::public_agreement))
         .route("/admin/agreements", get(agreements::list_agreements))
@@ -936,10 +923,49 @@ pub fn build_router(state: AppState) -> Router {
         )
         .route("/files/{file_id}", get(invoice::download_file));
 
+    // 配置中心路由组：统一挂载 F1/F2 写栅栏与 E0-1/E0-2 最前置收口中间件。
+    let settings_router = Router::new()
+        .route(
+            "/admin/settings/shop",
+            get(settings::get_shop_settings).put(settings::update_shop_settings),
+        )
+        .route(
+            "/admin/settings/miniprogram",
+            get(settings::get_miniprogram_settings).put(settings::e0_removed_put_placeholder),
+        )
+        .route(
+            "/admin/settings/map",
+            get(settings::get_map_settings).put(settings::e0_removed_put_placeholder),
+        )
+        .route("/admin/settings/state", get(settings::get_state))
+        .route(
+            "/admin/settings/capabilities",
+            get(settings::get_capabilities),
+        )
+        .route("/admin/settings/drafts/{group}", put(settings::save_draft))
+        .route(
+            "/admin/settings/drafts/{group}/discard",
+            post(settings::discard_draft),
+        )
+        .route(
+            "/admin/settings/drafts/{group}/rollback",
+            post(settings::rollback_draft),
+        )
+        .route("/admin/settings/publish", post(settings::publish))
+        .route(
+            "/admin/settings/shop/revert-env",
+            post(settings::revert_env),
+        )
+        .route("/admin/settings/reload", post(settings::reload_snapshot))
+        .route_layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            settings::settings_gate_guard,
+        ));
+
     Router::new()
         .route("/health/live", get(health::live))
         .route("/health/ready", get(health::ready))
-        .nest(API_PREFIX, api)
+        .nest(API_PREFIX, api.merge(settings_router))
         .fallback(not_found)
         .layer(TraceLayer::new_for_http())
         .layer(axum::middleware::from_fn(

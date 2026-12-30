@@ -262,11 +262,43 @@ pub trait PaymentGateway: Send + Sync + Debug {
     /// 期望的商户号与 AppID（回调一致性校验的比对基准）；未配置时返回空串。
     fn merchant(&self) -> (&str, &str);
 
+    /// 当前生效的商户号与 AppID（拥有所有权版本）。
+    ///
+    /// 默认取 [`Self::merchant`]；动态快照网关可覆写为当前 lease 的 `mch_id` / `effective_appid`。
+    fn current_merchant(&self) -> (String, String) {
+        let (m, a) = self.merchant();
+        (m.to_owned(), a.to_owned())
+    }
+
+    /// 当前运行时支付租约（来自配置快照）；非快照驱动网关默认返回 `None`。
+    fn payment_lease(&self) -> Option<crate::settings_config::PaymentLease> {
+        None
+    }
+
+    /// 当前配置快照版本；非快照驱动网关默认返回 `None`。
+    fn snapshot_config_version(&self) -> Option<i64> {
+        None
+    }
+
+    /// 当前是否按 DB 快照 lease 取支付凭据；默认 `false`。
+    fn uses_db_lease(&self) -> bool {
+        false
+    }
+
     /// 渠道下单，返回小程序调起参数。
     fn prepay<'a>(
         &'a self,
         request: &'a PrepayRequest,
     ) -> BoxFuture<'a, Result<PrepayParams, AppError>>;
+
+    /// 使用事务内捕获的指定支付租约发起下单（默认回退 [`Self::prepay`]）。
+    fn prepay_with_lease<'a>(
+        &'a self,
+        request: &'a PrepayRequest,
+        _lease: Option<&'a crate::settings_config::PaymentLease>,
+    ) -> BoxFuture<'a, Result<PrepayParams, AppError>> {
+        self.prepay(request)
+    }
 
     /// 主动查单（`unknown` 收敛用；查单天然幂等）。
     fn query<'a>(
