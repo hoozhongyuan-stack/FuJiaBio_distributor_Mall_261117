@@ -13,15 +13,15 @@ use std::process::{Command, Output, Stdio};
 use std::sync::Arc;
 use std::time::Duration;
 
+use axum::Router;
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode};
-use axum::Router;
 use b2b_adapters::pg::PgAdapter;
-use b2b_core::auth::{hash_password, session_token_hash};
 use b2b_core::ShopTimeZone;
+use b2b_core::auth::{hash_password, session_token_hash};
 use b2b_modules::OutboxEvent;
 use http_body_util::BodyExt;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use sqlx::PgPool;
 use tower::ServiceExt;
 
