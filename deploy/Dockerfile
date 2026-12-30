@@ -9,17 +9,32 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends pkg-config libssl-dev \
     && rm -rf /var/lib/apt/lists/*
 
-COPY Cargo.toml Cargo.lock rust-toolchain.toml rustfmt.toml ./
-COPY crates ./crates
-# 迁移文件随构建上下文进入 builder，运行阶段从 /src/migrations 取（N1）
-COPY migrations ./migrations
-# query! 的编译期校验走离线元数据（cargo sqlx prepare 生成并提交）
-COPY .sqlx ./.sqlx
-
+# 清单不变时复用第三方依赖。普通镜像层可由 CI 的 mode=max 跨运行器缓存。
+COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
+COPY crates/core/Cargo.toml crates/core/
+COPY crates/modules/Cargo.toml crates/modules/
+COPY crates/workflows/Cargo.toml crates/workflows/
+COPY crates/adapters/Cargo.toml crates/adapters/
+COPY crates/app/Cargo.toml crates/app/
 ENV SQLX_OFFLINE=true
-# --locked：锁文件与 Cargo.toml 不一致时构建直接失败（S9）
-# 同一镜像同时产出服务与迁移执行器：迁移与服务共用一套依赖，避免版本漂移
+# 两次构建目标一致，确保 thin LTO 依赖可复用。清除全部占位产物后才能缓存。
+RUN set -eu; \
+    for dir in crates/*; do mkdir -p "$dir/src"; : > "$dir/src/lib.rs"; done; \
+    mkdir -p crates/app/src/bin; \
+    echo 'fn main() {}' > crates/app/src/main.rs; \
+    cp crates/app/src/main.rs crates/app/src/bin/migrate.rs; \
+    cargo build --release --locked --bin b2b-app --bin b2b-migrate; \
+    cargo clean --release -p b2b-core -p b2b-modules -p b2b-workflows -p b2b-adapters -p b2b-app; \
+    test ! -e target/release/b2b-app; \
+    test ! -e target/release/b2b-migrate; \
+    rm -r crates
+
+COPY crates ./crates
+COPY .sqlx ./.sqlx
+# 使用真实源码和离线元数据编译两个发布程序。
 RUN cargo build --release --locked --bin b2b-app --bin b2b-migrate
+# 迁移文件在运行时读取，单独更新 SQL 无需重编译。
+COPY migrations ./migrations
 
 FROM debian:bookworm-slim
 RUN apt-get update \

@@ -1405,7 +1405,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # compose 与镜像校验都是十几秒的轻量检查，合进本 job，少一个 job 就少一次计费取整。
+      # 在构建前先校验 compose 和 Dockerfile。
       - name: 准备仅用于校验的 .env（占位值，不是凭据）
         run: cp deploy/.env.example deploy/.env
       - name: 渲染 compose 配置
@@ -1454,8 +1454,15 @@ jobs:
       - name: 镜像内两个二进制与迁移目录齐全
         run: |
           set -euo pipefail
-          docker run --rm --entrypoint /usr/local/bin/b2b-migrate b2b/app:ci --help >/dev/null 2>&1 || true
+          status=0
+          docker run --rm --network none --entrypoint /usr/local/bin/b2b-migrate b2b/app:ci >"$RUNNER_TEMP/migrate.log" 2>&1 || status=$?
+          test "$status" = 1
+          grep -q '缺少 DATABASE_URL' "$RUNNER_TEMP/migrate.log"
           docker run --rm --entrypoint sh b2b/app:ci -c 'test -x /usr/local/bin/b2b-app && test -x /usr/local/bin/b2b-migrate && test -f /opt/b2b/migrations/0001_init.sql'
+
+      - name: 复测源码变化后的镜像缓存（仅显式请求）
+        if: github.event_name == 'push' && github.ref != 'refs/heads/main' && contains(github.event.head_commit.message, '[image-bench]')
+        run: bash deploy/check-image-cache.sh
 
   gate:
     name: ci-gate

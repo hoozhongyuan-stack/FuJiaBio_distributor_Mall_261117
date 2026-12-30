@@ -5,3 +5,5 @@ admin/dist
 .github
 deploy/.env
 *.log
+# 后端发布构建只编译两个二进制，集成测试由独立 CI 作业执行。
+crates/*/tests
