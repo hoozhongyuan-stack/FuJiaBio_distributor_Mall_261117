@@ -486,6 +486,110 @@ class PsqlUrlAndArgLeakTests(unittest.TestCase):
         self.assertEqual(env2["PGPASSWORD"], "ExternalEnvPw#1")
         self.assertEqual(env2["PGPASSFILE"], "/tmp/pgpass_test")
 
+    def test_b04_ipv6_brackets_preserved_on_url_rebuild(self) -> None:
+        # (输入, 期望重组结果, 期望 PGPASSWORD, 期望 hostname, 期望 port)
+        cases = [
+            (
+                "postgres://u:p@[::1]:5432/db",
+                "postgres://u@[::1]:5432/db",
+                "p",
+                "::1",
+                5432,
+            ),
+            (
+                "postgres://[::1]/db",
+                "postgres://[::1]/db",
+                None,
+                "::1",
+                None,
+            ),
+            (
+                "postgresql://u:p%21@[2001:db8::1]:6543/mydb?sslmode=require",
+                "postgresql://u@[2001:db8::1]:6543/mydb?sslmode=require",
+                "p!",
+                "2001:db8::1",
+                6543,
+            ),
+            (
+                # RFC 6874 zone-id：%25 编码保留，不得丢失方括号/zone-id
+                "postgres://u:p@[fe80::1%25eth0]:5432/db",
+                "postgres://u@[fe80::1%25eth0]:5432/db",
+                "p",
+                "fe80::1%25eth0",
+                5432,
+            ),
+            (
+                "postgres://[fe80::1%25eth0]/db",
+                "postgres://[fe80::1%25eth0]/db",
+                None,
+                "fe80::1%25eth0",
+                None,
+            ),
+            (
+                # zone-id 接口名大小写按原文保留（不做小写改写）
+                "postgres://u:p@[fe80::1%25Eth0]:5432/db",
+                "postgres://u@[fe80::1%25Eth0]:5432/db",
+                "p",
+                "fe80::1%25Eth0",
+                5432,
+            ),
+        ]
+        for raw_url, want_url, want_pw, want_host, want_port in cases:
+            with self.subTest(raw=raw_url):
+                clean, env = mod.psql_url_and_env(raw_url)
+                self.assertEqual(clean, want_url)
+                self.assertEqual(env.get("PGPASSWORD"), want_pw)
+                self.assertNotIn(":p@", clean)
+                self.assertIn("[", clean)
+                self.assertIn("]", clean)
+                # 重组后必须仍可被 urlsplit 解析，且 host/port 不拆分错位
+                reparsed = mod.urlsplit(clean)
+                self.assertEqual(reparsed.netloc, clean.split("//", 1)[1].split("/", 1)[0])
+                self.assertEqual(reparsed.hostname, want_host)
+                self.assertEqual(reparsed.port, want_port)
+                # 无口令场景原样透传除 fragment 外不改动
+                if want_pw is None:
+                    self.assertEqual(clean, raw_url)
+
+        # 带密 IPv6 URL + ?password= 仍须在重建前 fail-closed
+        q_secret = "IPv6QuerySecret#555"
+        with self.assertRaises(mod.BootstrapError) as ctx:
+            mod.psql_url_and_env(
+                f"postgres://u:p@[::1]:5432/db?password={q_secret}"
+            )
+        self.assertNotIn(q_secret, str(ctx.exception))
+
+    def test_b04_ipv6_url_passed_to_psql_with_brackets_and_pgpassword(self) -> None:
+        db_pw = "DbIPv6Pw!Secret2026"
+        encoded = "DbIPv6Pw%21Secret2026"
+        with FakePsqlEnv() as env:
+            url = f"postgres://ops_admin:{encoded}@[fe80::1%25eth0]:5432/b2b?sslmode=disable"
+            proc = env.run_sh(
+                ["disable", "--login-name", "ops_user"],
+                env.env_with(DATABASE_URL=url),
+            )
+            self.assertEqual(
+                proc.returncode,
+                0,
+                f"IPv6 URL 下 disable 应成功（stderr 长度 {len(proc.stderr)}）",
+            )
+            calls = env.read_calls()
+            self.assertEqual(len(calls), 1)
+            argv = calls[0]["argv"]
+            url_args = [a for a in argv if a.startswith("postgres://")]
+            self.assertEqual(
+                url_args,
+                ["postgres://ops_admin@[fe80::1%25eth0]:5432/b2b?sslmode=disable"],
+                "传给 psql 的 IPv6 URL 必须保留方括号与 zone-id",
+            )
+            self.assertEqual(calls[0]["pgpassword"], db_pw)
+            joined = "\n".join(argv)
+            self.assertNotIn(db_pw, joined)
+            self.assertNotIn(encoded, joined)
+            reparsed = mod.urlsplit(url_args[0])
+            self.assertEqual(reparsed.hostname, "fe80::1%25eth0")
+            self.assertEqual(reparsed.port, 5432)
+
     def test_b03_query_password_subprocess_fail_closed_no_psql_spawn(self) -> None:
         with FakePsqlEnv() as env:
             secret = "QueryLeakE2E#Secure987"
