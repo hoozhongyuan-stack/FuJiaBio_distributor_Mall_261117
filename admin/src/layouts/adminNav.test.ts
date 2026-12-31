@@ -309,6 +309,20 @@ describe('adminNav 单行页签配置与 active 解析', () => {
     })
   })
 
+  it('M2 配置中心页签：位于设置模块，任一设置权限可渲染，路由可解析', () => {
+    const tabs = ADMIN_MODULES.flatMap((item) => item.tabs)
+    expect(tabs.find((tab) => tab.key === 'settings-config-center')).toMatchObject({
+      label: '配置中心',
+      path: '/settings/config-center',
+      permission: ['settings.manage', 'settings.credentials.manage'],
+    })
+    expect(resolveActiveNav(route('/settings/config-center'))).toEqual({
+      moduleKey: '设置',
+      tabKey: 'settings-config-center',
+      pageTitle: '配置中心',
+    })
+  })
+
   it('详情页与 403 不解析出页签', () => {
     expect(resolveActiveNav(route('/orders/XS202612210001'))).toEqual({
       moduleKey: '订单',

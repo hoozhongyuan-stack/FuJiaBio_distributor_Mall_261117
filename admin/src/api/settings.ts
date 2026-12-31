@@ -240,12 +240,19 @@ export interface DraftEnvelope {
   change_summary?: string
 }
 
+export type DraftSecretField =
+  | 'api_v3_key'
+  | 'mch_private_key'
+  | 'app_secret'
+  | 'amap_key'
+  | 'amap_security_code'
+
 export interface DraftSecretState {
-  field: string
+  field: DraftSecretField
   configured: boolean
-  masked_tail?: string
-  fingerprint_sha256?: string
-  key_version?: number
+  masked_tail?: string | null
+  fingerprint_sha256?: string | null
+  key_version?: number | null
 }
 
 export interface DraftView {
@@ -259,6 +266,36 @@ export interface DraftView {
   updated_at: string
   unchanged?: boolean
   missing_secret_fields?: string[]
+}
+
+export interface DraftDetailView {
+  group: SettingsGroup
+  draft_revision: number
+  active_revision: number
+  draft_dirty: boolean
+  expected_version_hint: number
+  values: Record<string, unknown>
+  active_values: Record<string, unknown>
+  effective_values: Record<string, unknown>
+  secrets_state: DraftSecretState[]
+  clears_pending: string[]
+  updated_at: string
+}
+
+export interface GroupRevisionItem {
+  revision_no: number
+  config_version: number
+  change_summary: string
+  attestations: SettingsAttestation[]
+  created_by: number | null
+  created_at: string
+  active: boolean
+}
+
+export interface GroupRevisionListView {
+  group: SettingsGroup
+  active_revision: number
+  items: GroupRevisionItem[]
 }
 
 export interface PublishRequest {
@@ -340,10 +377,32 @@ export interface CredentialStateView {
   decrypt_error?: boolean
 }
 
+export type SettingsEnvironment = 'production' | 'development'
+export type SunCodeEnvVersion = 'release' | 'trial' | 'develop'
+
+export interface SunCodeValues {
+  sun_code_width: number
+  line_color: string
+  is_hyaline: boolean
+  env_version: SunCodeEnvVersion
+}
+
+export interface PlatformKeyView {
+  key_id: string
+  status: string
+  public_key_pem: string
+  not_before: string
+  retired_after: string | null
+  fingerprint: string
+}
+
 export interface SettingsStateView {
   config_version: number
   payment_source_mode: 'db' | 'env'
   fence_mode: 'off' | 'rolling' | 'rollback'
+  environment: SettingsEnvironment
+  required_attestations: SettingsAttestation[]
+  sun_code: SunCodeValues
   groups: Array<{
     group: SettingsGroup
     active_revision: number
@@ -373,13 +432,7 @@ export interface SettingsStateView {
     locked_mch_id: string | null
     locked_effective_appid: string | null
     key_states: CredentialStateView[]
-    platform_keys: Array<{
-      key_id: string
-      status: string
-      not_before: string
-      retired_after: string | null
-      fingerprint: string
-    }>
+    platform_keys: PlatformKeyView[]
     apiv3_previous_expires_at?: string | null
   }
 }
@@ -387,6 +440,8 @@ export interface SettingsStateView {
 export interface CapabilityView {
   config_version: number
   source_mode: 'db' | 'env'
+  environment: SettingsEnvironment
+  required_attestations: SettingsAttestation[]
   capabilities: {
     wechat_login_v4a_ready: boolean
     sun_code_ready: boolean
@@ -402,6 +457,23 @@ export interface CapabilityView {
 /** E1 聚合读取配置中心状态（`settings.manage` 或 `settings.credentials.manage` 任一）。 */
 export function fetchSettingsState(): Promise<SettingsStateView> {
   return request<SettingsStateView>('GET', '/admin/settings/state')
+}
+
+/** 按组读取当前草稿（刷新恢复与差异计算；秘密只回状态/掩码/指纹）。 */
+export function fetchSettingsDraft(group: SettingsGroup): Promise<DraftDetailView> {
+  return request<DraftDetailView>('GET', `/admin/settings/drafts/${encodeURIComponent(group)}`)
+}
+
+/** 按组历史修订摘要列表（供 E2-R 选择 target_revision_no / target_config_version）。 */
+export function fetchSettingsGroupRevisions(
+  group: SettingsGroup,
+  limit = 50,
+): Promise<GroupRevisionListView> {
+  return request<GroupRevisionListView>(
+    'GET',
+    `/admin/settings/drafts/${encodeURIComponent(group)}/revisions`,
+    { query: { limit } },
+  )
 }
 
 /** E2-D 保存指定组草稿（PUT 也必须携带 `Idempotency-Key`）。 */

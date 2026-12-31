@@ -12,6 +12,8 @@ declare module 'vue-router' {
     permission?: string
     /** 需同时满足的授权项；与 permission 同时生效（全部满足）。 */
     permissionsAll?: string[]
+    /** 需满足任一授权项（如配置中心读：settings.manage 或 settings.credentials.manage）。 */
+    permissionsAny?: string[]
     /** 所属一级模块（设计稿 14 模块）。 */
     module?: string
     /** 模块内页签键（与 layouts/adminNav.ts 的 AdminPage.key 对应）。 */
@@ -443,6 +445,18 @@ const routes = [
           },
         },
         {
+          // M2 配置中心后台页：总览 / 分组草稿编辑与差异 / 发布 / 回滚 / 审计。
+          path: 'settings/config-center',
+          name: 'settings-config-center',
+          component: () => import('@/views/settings/ConfigCenterView.vue'),
+          meta: {
+            permissionsAny: ['settings.manage', 'settings.credentials.manage'],
+            module: '设置',
+            pageKey: 'settings-config-center',
+            pageTitle: '配置中心',
+          },
+        },
+        {
           // B4：协议管理（版本列表/新建草稿/发布/下线；agreement.manage）。
           path: 'agreements',
           name: 'agreements',
@@ -490,6 +504,10 @@ export function createAdminRouter(history: RouterHistory = createWebHistory()) {
       return { path: '/forbidden' }
     }
     if ((to.meta.permissionsAll ?? []).some((code) => !hasPermission(code))) {
+      return { path: '/forbidden' }
+    }
+    const any = to.meta.permissionsAny
+    if (any && any.length > 0 && !any.some((code) => hasPermission(code))) {
       return { path: '/forbidden' }
     }
     return true
