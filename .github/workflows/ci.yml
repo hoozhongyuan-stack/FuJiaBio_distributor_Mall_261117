@@ -468,6 +468,32 @@ jobs:
             -c "DELETE FROM audit_logs WHERE object_id=$P1_GROUP AND action='permission.change'" \
             -c "DELETE FROM users WHERE id=$P1_USER"
 
+      # 首发启动专项：独立新库跑一次性初始管理员引导（真库登录/改密/停用/审计）与生产通知不假 sent 回归。
+      # 独立 DB 避免污染共享 b2b_ci 的 notification_settings 单例与 staff_credentials。
+      - name: 首发引导脚本与生产通知不假 sent 真库测试（独立库）
+        if: matrix.suite == 'integration'
+        env:
+          SQLX_OFFLINE: "true"
+          B2B_TEST_DATABASE_URL: postgres://b2b_login:ci_login_only@127.0.0.1:5432/b2b_startup_ci
+          B2B_TEST_ADMIN_DATABASE_URL: postgres://postgres:ci_only_not_a_secret@127.0.0.1:5432/b2b_startup_ci
+        run: |
+          set -euo pipefail
+          export PGPASSWORD=ci_only_not_a_secret
+          ADMIN_PSQL=(psql -h 127.0.0.1 -p 5432 -U postgres -d postgres -v ON_ERROR_STOP=1 -q -At)
+          cleanup() {
+            "${ADMIN_PSQL[@]}" -c "DROP DATABASE IF EXISTS b2b_startup_ci WITH (FORCE)" || true
+            "${ADMIN_PSQL[@]}" -c "DROP DATABASE IF EXISTS b2b_startup_extra_ci WITH (FORCE)" || true
+          }
+          trap cleanup EXIT
+          cleanup
+          "${ADMIN_PSQL[@]}" -c "CREATE DATABASE b2b_startup_ci OWNER b2b_migrator"
+          "${ADMIN_PSQL[@]}" -c "CREATE DATABASE b2b_startup_extra_ci OWNER b2b_migrator"
+          DATABASE_URL="postgres://b2b_migrator:ci_migrator_only@127.0.0.1:5432/b2b_startup_ci" ./target/debug/b2b-migrate
+          DATABASE_URL="postgres://b2b_migrator:ci_migrator_only@127.0.0.1:5432/b2b_startup_extra_ci" ./target/debug/b2b-migrate
+          bash -n scripts/db/bootstrap_initial_admin.sh
+          python3 -B scripts/db/test_bootstrap_initial_admin.py
+          cargo test -p b2b-app --test production_startup -- --include-ignored --nocapture --test-threads=1
+
       # 恢复演练脚本守卫（非破坏性）：shell 语法检查 + 0021 演练脚本在未确认/非演练库上必须拒绝（不触碰数据）。
       - name: 恢复演练脚本守卫校验（非破坏性）
         run: |
@@ -1678,6 +1704,11 @@ jobs:
           if echo "$rendered" | grep -q 'docker-entrypoint-initdb.d:ro'; then
             echo "::error::initdb 不得挂载 migrations 目录（建表只允许走 b2b-migrate）"; exit 1
           fi
+      - name: 首发 compose 环境透传 / 支付 disabled 默认 / Dockerfile 目录属主断言
+        run: |
+          set -euo pipefail
+          bash -n scripts/ci/verify_compose_startup.sh
+          bash scripts/ci/verify_compose_startup.sh --config-only
       - name: Dockerfile 固定 tag 与 --locked
         run: |
           set -euo pipefail
@@ -1706,6 +1737,10 @@ jobs:
           test "$status" = 1
           grep -q '缺少 DATABASE_URL' "$RUNNER_TEMP/migrate.log"
           docker run --rm --entrypoint sh b2b/app:ci -c 'test -x /usr/local/bin/b2b-app && test -x /usr/local/bin/b2b-migrate && test -f /opt/b2b/migrations/0001_init.sql'
+      - name: 首发生产隔离冒烟（独立 compose 项目/卷、迁移与健康检查、uid 10001 附件可写）
+        env:
+          SMOKE_APP_IMAGE: b2b/app:ci
+        run: bash scripts/ci/verify_compose_startup.sh
 
       - name: 复测源码变化后的镜像缓存（仅显式请求）
         if: github.event_name == 'push' && github.ref != 'refs/heads/main' && contains(github.event.head_commit.message, '[image-bench]')

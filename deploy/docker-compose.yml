@@ -35,7 +35,10 @@ services:
       B2B_LOGIN_PASSWORD: ${B2B_LOGIN_PASSWORD}
       B2B_MIGRATOR_PASSWORD: ${B2B_MIGRATOR_PASSWORD}
     volumes:
-      - pgdata:/var/lib/postgresql/data
+      # PG 18 官方镜像改用 pg_ctlcluster 兼容布局（默认 PGDATA=/var/lib/postgresql/18/docker）：
+      # 若仍把卷挂到旧路径 /var/lib/postgresql/data，entrypoint 会判为旧数据挂载点并拒绝启动（exit 1）。
+      # 官方建议把单一卷挂在 /var/lib/postgresql，PGDATA 子目录随卷持久化，升级主版本亦可 pg_upgrade --link。
+      - pgdata:/var/lib/postgresql
       # initdb 只做角色引导（口令注入），不建任何业务表：
       # 建表唯一路径是下面的 migrate 服务，避免「initdb + migrate」双路径。
       - ./postgres/10_bootstrap_roles.sh:/docker-entrypoint-initdb.d/10_bootstrap_roles.sh:ro
@@ -44,6 +47,7 @@ services:
       interval: 10s
       timeout: 3s
       retries: 10
+      start_period: 30s
     restart: unless-stopped
 
   # 一次性迁移：建表 + 登记 schema_migrations。app 必须等它成功退出后才启动。
@@ -70,23 +74,49 @@ services:
       context: ..
       dockerfile: deploy/Dockerfile
     environment:
-      APP_BIND: 0.0.0.0:8080
+      APP_BIND: ${APP_BIND:-0.0.0.0:8080}
       # G5-5：metrics 独立监听，默认仅回环；同网络 Prometheus 抓取时由运维显式改为
       # 0.0.0.0:9090 并只暴露在内部 compose 网络，禁止映射到宿主机公网。
-      METRICS_BIND_ADDR: 127.0.0.1:9090
+      METRICS_BIND_ADDR: ${METRICS_BIND_ADDR:-127.0.0.1:9090}
       APP_ENV: production
-      SHOP_TZ_OFFSET_MINUTES: 480
+      SHOP_TZ_OFFSET_MINUTES: ${SHOP_TZ_OFFSET_MINUTES:-480}
       # 应用只用最小权限登录角色 b2b_login（仅被授予 b2b_app），不得用 POSTGRES_USER
       DATABASE_URL: postgres://b2b_login:${B2B_LOGIN_PASSWORD}@postgres:5432/${POSTGRES_DB}
-      DB_MAX_CONNECTIONS: 24
+      DB_MAX_CONNECTIONS: ${DB_MAX_CONNECTIONS:-24}
       LOG_FORMAT: json
-      RUST_LOG: info
-      # 附件（回单照片、售后凭证）落本地卷，容器重建不丢
+      RUST_LOG: ${RUST_LOG:-info}
+      # 附件（回单照片、售后凭证）、导出与素材共用 FILE_STORAGE_DIR 卷，容器重建不丢
       FILE_STORAGE_DIR: /var/lib/b2b/attachments
       # 凭据主密钥（B3/S7）：只从 .env 注入，缺失时应用启动 fail-closed
       APP_SECRETS_MASTER_KEY: ${APP_SECRETS_MASTER_KEY}
       APP_SECRETS_MASTER_KEY_VERSION: ${APP_SECRETS_MASTER_KEY_VERSION:-1}
       APP_SECRETS_OLD_KEYS: ${APP_SECRETS_OLD_KEYS:-}
+      # M1 配置中心必需项：生产缺失/非法时应用启动 fail-closed（空值由应用拒绝，不做半配置降级）
+      # 本仓库不实现 TLS/域名；PUBLIC_BASE_URL 填外部网关终结 https 后的对外 canonical origin。
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-}
+      IDEMPOTENCY_HMAC_KEY: ${IDEMPOTENCY_HMAC_KEY:-}
+      IDEMPOTENCY_HMAC_OLD_KEYS: ${IDEMPOTENCY_HMAC_OLD_KEYS:-}
+      # 安全复核 L1：默认不采信客户端 X-Request-Id，仅显式置 1 时才采信可信网关注入值
+      B2B_TRUST_GATEWAY_REQUEST_ID: ${B2B_TRUST_GATEWAY_REQUEST_ID:-0}
+      # F1/F2 配置写栅栏（off/rolling/rollback）与出站支付/退款熔断（on/off）
+      SETTINGS_WRITE_FENCE: ${SETTINGS_WRITE_FENCE:-off}
+      PAYMENT_OUTBOUND_BREAKER: ${PAYMENT_OUTBOUND_BREAKER:-off}
+      # 支付渠道（V4-B）：首发在线支付关闭，默认 disabled（发起支付 422，不谎称成功）；
+      # 生产配置 local 会被拒绝启动；wechat 需八项凭据齐全才允许装配。
+      PAYMENT_GATEWAY: ${PAYMENT_GATEWAY:-disabled}
+      PAYMENT_MCH_ID: ${PAYMENT_MCH_ID:-}
+      PAYMENT_APP_ID: ${PAYMENT_APP_ID:-}
+      PAYMENT_MCH_SERIAL_NO: ${PAYMENT_MCH_SERIAL_NO:-}
+      PAYMENT_PRIVATE_KEY_PATH: ${PAYMENT_PRIVATE_KEY_PATH:-}
+      PAYMENT_APIV3_KEY: ${PAYMENT_APIV3_KEY:-}
+      PAYMENT_PLATFORM_PUBLIC_KEY_ID: ${PAYMENT_PLATFORM_PUBLIC_KEY_ID:-}
+      PAYMENT_PLATFORM_PUBLIC_KEY_PATH: ${PAYMENT_PLATFORM_PUBLIC_KEY_PATH:-}
+      PAYMENT_NOTIFY_URL: ${PAYMENT_NOTIFY_URL:-}
+      PAYMENT_REFUND_NOTIFY_URL: ${PAYMENT_REFUND_NOTIFY_URL:-}
+      PAYMENT_API_BASE: ${PAYMENT_API_BASE:-}
+      # 小程序服务端 env 默认凭据（可选；留空时不从 env 注入）
+      MINIPROGRAM_APP_ID: ${MINIPROGRAM_APP_ID:-}
+      MINIPROGRAM_APP_SECRET: ${MINIPROGRAM_APP_SECRET:-}
     volumes:
       - attachments:/var/lib/b2b/attachments
     depends_on:
