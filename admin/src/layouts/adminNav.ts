@@ -564,6 +564,12 @@ export const ADMIN_MODULES: AdminModule[] = [
         permission: 'settings.manage',
       },
       {
+        key: 'settings-config-center',
+        label: '配置中心',
+        path: '/settings/config-center',
+        permission: ['settings.manage', 'settings.credentials.manage'],
+      },
+      {
         key: 'agreements',
         label: '协议管理',
         path: '/agreements',
@@ -750,6 +756,9 @@ export function resolveActiveNav(route: RouteLocationNormalizedLoaded): ActiveNa
   }
   if (path === '/settings/audit-logs') {
     return { moduleKey: '设置', tabKey: 'settings-audit-logs', pageTitle: '操作日志' }
+  }
+  if (path === '/settings/config-center') {
+    return { moduleKey: '设置', tabKey: 'settings-config-center', pageTitle: '配置中心' }
   }
 
   return {

@@ -194,6 +194,23 @@ describe('后台路由守卫', () => {
     expect(agreements.currentRoute.value.path).toBe('/agreements')
   })
 
+  it('M2 配置中心：settings.manage 或 settings.credentials.manage 任一可进入，其他权限去 403', async () => {
+    setToken('token-1')
+    session.permissions = ['order.view']
+    const denied = newRouter()
+    await denied.push('/settings/config-center')
+    await denied.isReady()
+    expect(denied.currentRoute.value.path).toBe('/forbidden')
+
+    for (const permission of ['settings.manage', 'settings.credentials.manage']) {
+      session.permissions = [permission]
+      const allowed = newRouter()
+      await allowed.push('/settings/config-center')
+      await allowed.isReady()
+      expect(allowed.currentRoute.value.path, permission).toBe('/settings/config-center')
+    }
+  })
+
   it('第一批新增页面：/sales 需 sales.edit，/inventory/stock 需 cost.view + price.view', async () => {
     setToken('token-1')
     session.permissions = ['order.view']
