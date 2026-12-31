@@ -23,7 +23,7 @@ adapters（PostgreSQL 等外部依赖实现，只被 app 装配）
 |---|---|---|
 | R1 | **HTTP 层不得直接写库存表**。handler 内不得出现 `stock_balances` / `stock_movements` / `reservations` 的 SQL，改库存只能调 `InventoryFacade`。 | 库存与单据脱钩，出现「货没扣、单已出」的假账 |
 | R2 | **跨模块调用只走门面**。不得引用其他模块的表、内部结构体或私有函数；需要新能力先在对方模块加门面方法。 | 写入主权被打散，后续无法定位唯一写入口 |
-| R3 | **确定性锁序**。既有约定：券 → 批次 → 实例（撤回批次）；订单 → 预留 → 库存行（出库扣减）；单任务单行（抢单/转单）；停用身份：`pg_advisory_xact_lock(0x6232_6200_0000_0001)`（最后管理员守卫，先于身份行写入，到提交释放）。任何新增多行锁必须按同一顺序获取，并在本文件登记。 | 死锁概率随并发上升，且难以复现 |
+| R3 | **确定性锁序**。既有约定：券 → 批次 → 实例（撤回批次）；订单 → 预留 → 库存行（出库扣减）；单任务单行（抢单/转单）；停用身份：`pg_advisory_xact_lock(0x6232_6200_0000_0001)`（最后管理员守卫，先于身份行写入，到提交释放）；小程序微信登录首次绑定：`pg_advisory_xact_lock(hashtextextended($scope_key, 0))`（`$scope_key = 'b2b-mini-wechat-bind:' || app_id || ':' || openid`，事务内先于 `wechat_user_bindings` 读写与身份核对/会话插入，提交释放；不同 openid 互不阻塞，与既有业务行锁不交叉）。任何新增多行锁必须按同一顺序获取，并在本文件登记。 | 死锁概率随并发上升，且难以复现 |
 **M2 锁序登记（2026-12-18，M2-04/05）**：提交订单 = 券实例（`coupon_instance_id` 升序）→ 库存行（`sku_id` 升序）→ 订单（INSERT）→ `order_coupons`；取消/关单 = 订单（`FOR UPDATE`）→ 券实例（id 升序）→ 预留行 → 库存行（`sku_id` 升序）；支付回调入账 = 支付单（`FOR UPDATE`）→ 订单（`FOR UPDATE`）→ 券实例（id 升序）；领券 = 券（`FOR UPDATE`）→ 券实例（INSERT）。抵扣顺序（面额/到期/创建）只决定 `sort_no` 与回退顺序，不改变加锁顺序。
 
 **M2-06 补充登记（2026-12-18）**：提交订单在入口先锁**报价行**（`quotes ... FOR UPDATE`，同一报价的并发提交在此排队，后到者读到 `consumed` 返回 409），随后按上面的顺序继续；券在本单尚未落库时只能先置 `status='occupied'`，落单后同事务用 `attach_order` 回填 `occupied_order_id`（`occupied_order_id` 的外键是立即生效的，不能先于订单行写入），对外不可见中间态。

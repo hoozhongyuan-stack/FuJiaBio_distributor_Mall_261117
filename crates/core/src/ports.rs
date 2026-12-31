@@ -346,3 +346,47 @@ pub trait PaymentGateway: Send + Sync + Debug {
         Box::pin(async { Err(AppError::AuthRequired) })
     }
 }
+
+/// 微信 `jscode2session` 成功结果。
+///
+/// `session_key` 视同 AppSecret 级秘密：包装在 `Zeroizing` 中，Drop 时清零；
+/// 不落库、不写日志/审计、不返回前端。手写 `Debug` 只显示 `<redacted>`。
+pub struct WechatCodeSession {
+    pub openid: String,
+    pub unionid: Option<String>,
+    pub session_key: zeroize::Zeroizing<String>,
+}
+
+impl std::fmt::Debug for WechatCodeSession {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("WechatCodeSession")
+            .field("openid", &"<redacted>")
+            .field("unionid_present", &self.unionid.is_some())
+            .field("session_key", &"<redacted>")
+            .finish()
+    }
+}
+
+/// 微信身份侧最小网关端口（B-14）：只做 `code2Session` 与 `getPhoneNumber` 服务端换号。
+///
+/// 与支付渠道 [`PaymentGateway`] 完全独立；实现侧必须：
+/// - 生产固定请求 `https://api.weixin.qq.com`，禁跟随重定向、限制响应体大小；
+/// - 错误不回微信 `errmsg`/`errcode`、不泄露含 secret/token 的 URL；
+/// - 换号与换 openid 均在数据库事务之外调用。
+pub trait WechatAuthGateway: Send + Sync + Debug {
+    /// 用 `wx.login` 的 `code` 换 `openid`/`session_key`；失败统一返回 `MiniCodeInvalid`。
+    fn code2session<'a>(
+        &'a self,
+        app_id: &'a str,
+        app_secret: &'a str,
+        code: &'a str,
+    ) -> BoxFuture<'a, Result<WechatCodeSession, AppError>>;
+
+    /// 用 `getPhoneNumber` 动态码经服务端接口换得已验证手机号；失败统一返回 `MiniCodeInvalid`。
+    fn phone_number<'a>(
+        &'a self,
+        app_id: &'a str,
+        app_secret: &'a str,
+        phone_code: &'a str,
+    ) -> BoxFuture<'a, Result<String, AppError>>;
+}

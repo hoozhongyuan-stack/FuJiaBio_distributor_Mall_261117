@@ -15,7 +15,7 @@ use sqlx::{FromRow, Row};
 use b2b_modules::{
     CustomerScope, DataScope, IdentityKind, IdentityStatus, NewSession, PermissionGroupSummary,
     PermissionGroupView, PhoneIdentityRecord, SalespersonScope, SessionRepository, SessionSnapshot,
-    SessionView, StaffDataScope, StaffLogin,
+    SessionView, StaffDataScope, StaffLogin, WechatUserBinding,
 };
 
 /// 权限组摘要投影（S4 只读组列表/详情，含成员数）。
@@ -1006,6 +1006,138 @@ impl SessionRepository for PgSessions {
             .await
             .map_err(map_sqlx_error)?;
             Ok((UserId::new(user_id), IdentityId::new(identity_id), false))
+        })
+    }
+
+    fn lock_wechat_binding<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        scope_key: &'a str,
+    ) -> BoxFuture<'a, Result<(), AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+                .bind(scope_key)
+                .execute(&mut **tx)
+                .await
+                .map_err(map_sqlx_error)?;
+            Ok(())
+        })
+    }
+
+    fn find_wechat_binding<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        app_id: &'a str,
+        openid: &'a str,
+    ) -> BoxFuture<'a, Result<Option<WechatUserBinding>, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let row = sqlx::query(
+                "SELECT user_id, identity_id, unionid FROM wechat_user_bindings WHERE app_id = $1 AND openid = $2",
+            )
+            .bind(app_id)
+            .bind(openid)
+            .fetch_optional(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            row.map(|row| {
+                Ok(WechatUserBinding {
+                    user_id: UserId::new(row.try_get("user_id").map_err(map_sqlx_error)?),
+                    identity_id: IdentityId::new(
+                        row.try_get("identity_id").map_err(map_sqlx_error)?,
+                    ),
+                    unionid: row.try_get("unionid").map_err(map_sqlx_error)?,
+                })
+            })
+            .transpose()
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn insert_wechat_binding<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        app_id: &'a str,
+        openid: &'a str,
+        user_id: UserId,
+        identity_id: IdentityId,
+        unionid: Option<&'a str>,
+        now: DateTime<Utc>,
+    ) -> BoxFuture<'a, Result<bool, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let result = sqlx::query(
+                r#"
+                INSERT INTO wechat_user_bindings
+                    (app_id, openid, user_id, identity_id, unionid, last_login_at, created_at)
+                VALUES ($1, $2, $3, $4, $5, $6, $6)
+                ON CONFLICT (app_id, openid) DO NOTHING
+                "#,
+            )
+            .bind(app_id)
+            .bind(openid)
+            .bind(user_id.get())
+            .bind(identity_id.get())
+            .bind(unionid)
+            .bind(now)
+            .execute(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            Ok(result.rows_affected() == 1)
+        })
+    }
+
+    fn touch_wechat_binding<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        app_id: &'a str,
+        openid: &'a str,
+        unionid: Option<&'a str>,
+        now: DateTime<Utc>,
+    ) -> BoxFuture<'a, Result<(), AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            // b2b_login 只有 (last_login_at, unionid) 两列 UPDATE 权限；归属列绝不更新。
+            sqlx::query(
+                "UPDATE wechat_user_bindings SET last_login_at = $3, unionid = COALESCE($4, unionid) WHERE app_id = $1 AND openid = $2",
+            )
+            .bind(app_id)
+            .bind(openid)
+            .bind(now)
+            .bind(unionid)
+            .execute(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            Ok(())
+        })
+    }
+
+    fn find_identity_by_id<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        identity_id: IdentityId,
+    ) -> BoxFuture<'a, Result<Option<PhoneIdentityRecord>, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let row = sqlx::query(
+                "SELECT user_id, id AS identity_id, kind, status FROM identities WHERE id = $1",
+            )
+            .bind(identity_id.get())
+            .fetch_optional(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            row.map(|row| {
+                Ok(PhoneIdentityRecord {
+                    user_id: UserId::new(row.try_get("user_id").map_err(map_sqlx_error)?),
+                    identity_id: IdentityId::new(
+                        row.try_get("identity_id").map_err(map_sqlx_error)?,
+                    ),
+                    kind: row.try_get("kind").map_err(map_sqlx_error)?,
+                    status: row.try_get("status").map_err(map_sqlx_error)?,
+                })
+            })
+            .transpose()
         })
     }
 }

@@ -7,7 +7,7 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use b2b_core::{AppError, CustomerId};
 use b2b_modules::{AddressInput, CustomerApplicationInput, CustomerProfile, IdentityKind};
-use b2b_workflows::AuditActor;
+use b2b_workflows::{AuditActor, MiniWechatLoginRequest};
 use serde::{Deserialize, Serialize};
 
 use crate::error::ApiError;
@@ -16,10 +16,25 @@ use crate::routes::auth::DataScopeBody;
 use crate::routes::extract::{AuthedSession, OptionalSession};
 use crate::state::AppState;
 
-/// 小程序登录请求（M1 开发期：手机号；生产环境关闭）。
-#[derive(Debug, Deserialize)]
+/// 小程序登录请求：生产走 `code`（微信 `wx.login`），非生产可只传 `phone` 直登。
+#[derive(Deserialize)]
 pub struct MiniLoginBody {
-    pub phone: String,
+    #[serde(default)]
+    pub phone: Option<String>,
+    #[serde(default)]
+    pub code: Option<String>,
+    #[serde(default)]
+    pub phone_code: Option<String>,
+}
+
+impl std::fmt::Debug for MiniLoginBody {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MiniLoginBody")
+            .field("phone_present", &self.phone.is_some())
+            .field("code", &"<redacted>")
+            .field("phone_code", &"<redacted>")
+            .finish()
+    }
 }
 
 /// 小程序登录响应。
@@ -154,21 +169,55 @@ pub struct PaymentMethodsResponse {
     pub payment_methods: Vec<&'static str>,
 }
 
-/// `POST /api/v1/auth/mini/login`（仅非生产环境）
+/// `POST /api/v1/auth/mini/login`（生产微信 `code` 登录；非生产兼容手机号直登）
 pub async fn mini_login(
     State(state): State<AppState>,
     Json(body): Json<MiniLoginBody>,
 ) -> Result<Json<MiniLoginResponse>, ApiError> {
-    if state.environment.is_production() {
-        // 生产环境不开放手机号直登：等 V4 接入微信 code2Session。
-        return Err(ApiError(AppError::Forbidden));
-    }
+    let is_production = state.environment.is_production();
+    let code = body
+        .code
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
 
-    let result = state
-        .mini_login_workflow()
-        .execute(&body.phone)
-        .await
-        .map_err(ApiError)?;
+    let result = if let Some(code) = code {
+        let snapshot = state.settings_snapshot_holder().current();
+        let app_id = snapshot.miniprogram.app_id.clone();
+        crate::mini_wechat::rate_limit_code(&state.platform, &app_id, code)
+            .await
+            .map_err(ApiError)?;
+        let app_secret = snapshot
+            .miniprogram
+            .app_secret
+            .as_ref()
+            .map(|secret| secret.as_str().to_owned());
+        let gateway = crate::mini_wechat::resolve_gateway().map_err(ApiError)?;
+        let request = MiniWechatLoginRequest {
+            app_id,
+            app_secret,
+            code: code.to_owned(),
+            phone: body.phone,
+            phone_code: body.phone_code,
+            is_production,
+            request_id: Some(request_id::current_or_unknown()),
+        };
+        state
+            .mini_login_workflow()
+            .execute_wechat(gateway.as_ref(), Some(state.platform.as_ref()), request)
+            .await
+            .map_err(ApiError)?
+    } else {
+        if is_production {
+            // 保持生产手机号直登 fail-closed（403 FORBIDDEN）。
+            return Err(ApiError(AppError::Forbidden));
+        }
+        state
+            .mini_login_workflow()
+            .execute(body.phone.as_deref().unwrap_or(""))
+            .await
+            .map_err(ApiError)?
+    };
 
     let group = result.group;
     Ok(Json(MiniLoginResponse {

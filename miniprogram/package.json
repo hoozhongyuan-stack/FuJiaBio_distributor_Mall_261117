@@ -5,7 +5,9 @@
   "description": "微信小程序原生骨架（TypeScript + 业务分包）",
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test": "node --test tests/*.test.mjs"
+    "test": "node --test tests/*.test.mjs",
+    "build:production": "node scripts/build-config.mjs --mode production",
+    "build:config:check": "node scripts/build-config.mjs --mode production --check"
   },
   "devDependencies": {
     "miniprogram-api-typings": "^4.0.0",

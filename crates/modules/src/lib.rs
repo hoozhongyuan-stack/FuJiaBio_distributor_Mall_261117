@@ -115,7 +115,7 @@ pub use identity::{
     DataScope, IdentityFacade, IdentityKind, IdentityStatus, MonthsBack, NewSession,
     PERMISSION_CODES, PermissionGroupSummary, PermissionGroupView, PhoneIdentityRecord,
     SalespersonScope, SalespersonTarget, SessionChannel, SessionRepository, SessionSnapshot,
-    SessionView, StaffDataScope, StaffLogin, WarehouseTarget,
+    SessionView, StaffDataScope, StaffLogin, WarehouseTarget, WechatUserBinding,
 };
 pub use inventory::{
     ActiveReservation, AfterSaleRestockLine, BalanceRow, BalanceSnapshot, ConsumedOutboundLine,

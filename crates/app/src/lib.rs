@@ -5,6 +5,7 @@
 
 pub mod config;
 pub mod error;
+pub mod mini_wechat;
 pub mod monitoring;
 pub mod request_id;
 pub mod router;

@@ -60,6 +60,28 @@ export async function miniLogin(phone: string): Promise<LoginResult> {
   return result
 }
 
+export interface MiniWechatLoginParams {
+  code: string
+  /** 明文手机号：仅非生产开发工具辅助绑定，生产后端不作绑号依据。 */
+  phone?: string
+  /** 微信 getPhoneNumber 按钮动态码（生产首次绑定手机号凭证）。 */
+  phone_code?: string
+}
+
+/**
+ * B-14 生产微信登录：`code` 由 `wx.login` 取得，后端走 `jscode2session`。
+ * 不启用本地 Mock（Mock 仅保留给 `miniLogin` 开发期手机号直登路径）。
+ * `skipAuthRedirect: true`：401 凭证失效/未授权时停留在当前页展示错误，不触发自动重定向。
+ */
+export async function miniWechatLogin(params: MiniWechatLoginParams): Promise<LoginResult> {
+  const payload: Record<string, string> = { code: params.code }
+  if (params.phone !== undefined && params.phone !== '') payload.phone = params.phone
+  if (params.phone_code !== undefined && params.phone_code !== '') payload.phone_code = params.phone_code
+  const result = await post<LoginResult>('/auth/mini/login', payload, { skipAuthRedirect: true })
+  setIdentityKind(result.identity_kind)
+  return result
+}
+
 export async function fetchMe(): Promise<MeInfo> {
   if (hasDevMockToken()) {
     const me = devMockMeInfo()
