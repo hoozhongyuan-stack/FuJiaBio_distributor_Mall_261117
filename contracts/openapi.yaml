@@ -11437,6 +11437,49 @@ paths:
                 $ref: '#/components/schemas/Error'
 
   /admin/settings/drafts/{group}:
+    get:
+      tags: [admin, settings]
+      operationId: getAdminSettingsDraft
+      summary: 按组读取当前草稿（刷新恢复草稿与差异计算）
+      description: |
+        Staff 身份 + `settings.manage` 或 `settings.credentials.manage` 任一即可读取。
+        返回草稿非密补丁 `values`、active 非密值 `active_values`、合并有效值 `effective_values`、
+        草稿秘密状态 `secrets_state`（仅掩码/指纹/版本，永不回明文密文）与待清除项 `clears_pending`。
+        未产生过草稿修改时返回空补丁与 `draft_dirty=false`，不产生 404。
+      security:
+        - pcSession: []
+      parameters:
+        - name: group
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: [payment, miniprogram, sun_code, map]
+      responses:
+        '200':
+          description: 按组草稿读模型
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DraftDetailView'
+        '401':
+          description: 未登录或会话失效（`AUTH_REQUIRED`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 非 Staff 或缺少两项设置权限（`FORBIDDEN`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: 未知 group（`REQUEST_FIELD_UNKNOWN`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
     put:
       tags: [admin, settings]
       operationId: saveAdminSettingsDraft
@@ -11575,6 +11618,55 @@ paths:
                 $ref: '#/components/schemas/Error'
         '503':
           description: '写栅栏 F1/F2 拦截（`SETTINGS_WRITE_FENCE_ACTIVE`），响应头 `Retry-After: 30`'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /admin/settings/drafts/{group}/revisions:
+    get:
+      tags: [admin, settings]
+      operationId: listAdminSettingsGroupRevisions
+      summary: 按组历史修订列表（供 E2-R 选择回滚目标）
+      description: |
+        Staff 身份 + `settings.manage` 或 `settings.credentials.manage` 任一即可读取。
+        按 `revision_no` 倒序返回该组已发布历史修订摘要，包含 E2-R 可用的
+        `target_revision_no`（`revision_no`）与 `target_config_version`（`config_version`），
+        不含秘密明文或修订 payload。
+      security:
+        - pcSession: []
+      parameters:
+        - name: group
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: [payment, miniprogram, sun_code, map]
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, format: int64, minimum: 1, maximum: 100, default: 50 }
+      responses:
+        '200':
+          description: 按组历史修订摘要列表
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GroupRevisionListView'
+        '401':
+          description: 未登录或会话失效（`AUTH_REQUIRED`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 非 Staff 或缺少两项设置权限（`FORBIDDEN`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: 非法 group 或 limit（`REQUEST_FIELD_UNKNOWN` / `VALIDATION_FAILED`）
           content:
             application/json:
               schema:
@@ -16717,6 +16809,61 @@ components:
           type: integer
           format: int64
 
+    DraftDetailView:
+      type: object
+      description: 按组草稿读取视图（GET /admin/settings/drafts/{group}；秘密只回状态/掩码/指纹）
+      required: [group, draft_revision, active_revision, draft_dirty, expected_version_hint, values, active_values, effective_values, secrets_state, clears_pending, updated_at]
+      properties:
+        group: { type: string, enum: [payment, miniprogram, sun_code, map] }
+        draft_revision: { type: integer, format: int64 }
+        active_revision: { type: integer, format: int64 }
+        draft_dirty: { type: boolean }
+        expected_version_hint: { type: integer, format: int64 }
+        values:
+          type: object
+          description: 草稿非密补丁（与 DraftView.values 同口径，不含秘密引用与清除标记）
+        active_values:
+          type: object
+          description: 当前 active 非密值（合并组默认值）
+        effective_values:
+          type: object
+          description: active_values 叠加草稿补丁后的合并有效值，供直接恢复表单与计算差异
+        secrets_state:
+          type: array
+          items:
+            $ref: '#/components/schemas/DraftSecretState'
+        clears_pending:
+          type: array
+          items: { type: string }
+        updated_at: { type: string, format: date-time }
+
+    GroupRevisionItem:
+      type: object
+      description: 按组历史修订摘要项（供 E2-R 选择 target_revision_no / target_config_version）
+      required: [revision_no, config_version, change_summary, attestations, created_by, created_at, active]
+      properties:
+        revision_no: { type: integer, format: int64 }
+        config_version: { type: integer, format: int64 }
+        change_summary: { type: string, maxLength: 500 }
+        attestations:
+          type: array
+          items: { type: string }
+        created_by: { type: [integer, 'null'], format: int64 }
+        created_at: { type: string, format: date-time }
+        active: { type: boolean }
+
+    GroupRevisionListView:
+      type: object
+      description: 按组历史修订列表视图（revision_no 倒序）
+      required: [group, active_revision, items]
+      properties:
+        group: { type: string, enum: [payment, miniprogram, sun_code, map] }
+        active_revision: { type: integer, format: int64 }
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/GroupRevisionItem'
+
     DraftView:
       type: object
       description: 草稿视图（E2-D/E2-R 响应；回滚响应另必带 `missing_secret_fields`）
@@ -16911,11 +17058,30 @@ components:
     SettingsStateView:
       type: object
       description: E1 聚合状态读模型（秘密仅 `*_state` 掩码对象，永不回明文）
-      required: [config_version, payment_source_mode, fence_mode, groups, shop, trade, miniprogram, map, payment]
+      required: [config_version, payment_source_mode, fence_mode, environment, required_attestations, groups, shop, trade, miniprogram, sun_code, map, payment]
       properties:
         config_version: { type: integer, format: int64 }
         payment_source_mode: { type: string, enum: [db, env] }
         fence_mode: { type: string, enum: ['off', 'rolling', 'rollback'] }
+        environment:
+          type: string
+          enum: [production, development]
+          description: 服务端环境标识（`APP_ENV` 归一：`production` / `development`）
+        required_attestations:
+          type: array
+          description: 当前环境下基础所需 attestation（非 production 含 `trial_warning_confirmed`；按变更内容追加的操作级必需项仍由 E2-P 发布校验）
+          items:
+            type: string
+            enum: [appid_namespace_warning_confirmed, appsecret_corotation_confirmed, external_checklist_confirmed, merchant_identity_initial_bind_confirmed, trial_warning_confirmed]
+        sun_code:
+          type: object
+          description: sun_code 组当前 active 值（未发布过时回系统默认值）
+          required: [sun_code_width, line_color, is_hyaline, env_version]
+          properties:
+            sun_code_width: { type: integer }
+            line_color: { type: string }
+            is_hyaline: { type: boolean }
+            env_version: { type: string, enum: [release, trial, develop] }
         groups:
           type: array
           items:
@@ -16980,10 +17146,14 @@ components:
               type: array
               items:
                 type: object
-                required: [key_id, status, not_before, retired_after, fingerprint]
+                required: [key_id, status, public_key_pem, not_before, retired_after, fingerprint]
                 properties:
                   key_id: { type: string }
                   status: { type: string }
+                  public_key_pem:
+                    type: string
+                    minLength: 1
+                    description: 平台公钥 PEM 明文（公开验签公钥，非秘密；供公钥重提/删除/退役回显与核对）
                   not_before: { type: string, format: date-time }
                   retired_after: { type: [string, 'null'], format: date-time }
                   fingerprint: { type: string }
@@ -16994,10 +17164,20 @@ components:
     CapabilityView:
       type: object
       description: E7 能力位/版本/回调地址只读视图
-      required: [config_version, source_mode, capabilities, callback_urls, sun_code_ttl_seconds]
+      required: [config_version, source_mode, environment, required_attestations, capabilities, callback_urls, sun_code_ttl_seconds]
       properties:
         config_version: { type: integer, format: int64 }
         source_mode: { type: string, enum: [db, env] }
+        environment:
+          type: string
+          enum: [production, development]
+          description: 服务端环境标识（`APP_ENV` 归一：`production` / `development`）
+        required_attestations:
+          type: array
+          description: 当前环境下基础所需 attestation（非 production 含 `trial_warning_confirmed`；操作级追加项由 E2-P 校验）
+          items:
+            type: string
+            enum: [appid_namespace_warning_confirmed, appsecret_corotation_confirmed, external_checklist_confirmed, merchant_identity_initial_bind_confirmed, trial_warning_confirmed]
         capabilities:
           type: object
           required: [wechat_login_v4a_ready, sun_code_ready, payment_ready]

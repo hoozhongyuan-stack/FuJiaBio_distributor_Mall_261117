@@ -578,6 +578,26 @@ impl SettingsConfigRepository for PgSettingsConfig {
         })
     }
 
+    fn list_group_revisions<'a>(
+        &'a self,
+        tx: &'a mut dyn TransactionHandle,
+        group: &'a str,
+        limit: i64,
+    ) -> BoxFuture<'a, Result<Vec<RevisionRow>, AppError>> {
+        Box::pin(async move {
+            let tx = downcast_tx(tx)?;
+            let rows = sqlx::query(&format!(
+                "SELECT {REVISION_COLUMNS} FROM settings_revisions WHERE \"group\" = $1 ORDER BY revision_no DESC LIMIT $2"
+            ))
+            .bind(group)
+            .bind(limit)
+            .fetch_all(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            rows.iter().map(revision_row).collect()
+        })
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn save_draft_state<'a>(
         &'a self,

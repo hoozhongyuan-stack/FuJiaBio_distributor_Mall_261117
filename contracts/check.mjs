@@ -2120,7 +2120,9 @@ for (const path of M5_05_PATHS) {
 
   const NEW_SETTINGS_ENDPOINTS = [
     { path: '/admin/settings/state', method: 'get', okSchema: 'SettingsStateView', write: false },
+    { path: '/admin/settings/drafts/{group}', method: 'get', okSchema: 'DraftDetailView', write: false },
     { path: '/admin/settings/drafts/{group}', method: 'put', okSchema: 'DraftView', write: true },
+    { path: '/admin/settings/drafts/{group}/revisions', method: 'get', okSchema: 'GroupRevisionListView', write: false },
     { path: '/admin/settings/publish', method: 'post', okSchema: 'PublishResult', write: true },
     { path: '/admin/settings/drafts/{group}/discard', method: 'post', okSchema: 'DiscardResult', write: true },
     { path: '/admin/settings/drafts/{group}/rollback', method: 'post', okSchema: 'DraftView', write: true },
@@ -2183,8 +2185,9 @@ for (const path of M5_05_PATHS) {
     }
   }
   check(
-    newOperationIds.length === 8 && new Set(newOperationIds).size === newOperationIds.length,
-    '配置中心新端点 operationId 必须 8 个且互不重复',
+    newOperationIds.length === NEW_SETTINGS_ENDPOINTS.length &&
+      new Set(newOperationIds).size === newOperationIds.length,
+    `配置中心新端点 operationId 数量必须为 ${NEW_SETTINGS_ENDPOINTS.length} 且互不重复`,
   )
   const rollbackOkSchema =
     doc?.paths?.['/admin/settings/drafts/{group}/rollback']?.post?.responses?.['200']?.content
@@ -2343,6 +2346,65 @@ for (const path of M5_05_PATHS) {
         Boolean(schemas.CapabilityView?.properties?.capabilities?.properties?.[key]),
       ),
     'SettingsStateView / CapabilityView 顶层字段与约束不符 v4.0',
+  )
+
+  const ATTESTATION_ENUM = [
+    'appid_namespace_warning_confirmed',
+    'appsecret_corotation_confirmed',
+    'external_checklist_confirmed',
+    'merchant_identity_initial_bind_confirmed',
+    'trial_warning_confirmed',
+  ]
+  const stateView = schemas.SettingsStateView
+  const capView = schemas.CapabilityView
+  const pkItem = stateView?.properties?.payment?.properties?.platform_keys?.items
+  check(
+    ['sun_code', 'environment', 'required_attestations'].every((key) =>
+      stateView?.required?.includes(key),
+    ) &&
+      sameSet(stateView?.properties?.environment?.enum, ['production', 'development']) &&
+      sameSet(stateView?.properties?.required_attestations?.items?.enum, ATTESTATION_ENUM) &&
+      ['sun_code_width', 'line_color', 'is_hyaline', 'env_version'].every((key) =>
+        Boolean(stateView?.properties?.sun_code?.properties?.[key]),
+      ) &&
+      pkItem?.properties?.public_key_pem?.type === 'string' &&
+      pkItem?.required?.includes('public_key_pem'),
+    'E1 读缺口守卫：必须含 sun_code/environment/required_attestations 与 platform_keys.public_key_pem',
+  )
+  check(
+    ['environment', 'required_attestations'].every((key) => capView?.required?.includes(key)) &&
+      sameSet(capView?.properties?.environment?.enum, ['production', 'development']) &&
+      sameSet(capView?.properties?.required_attestations?.items?.enum, ATTESTATION_ENUM),
+    'E7 读缺口守卫：必须含 environment 与闭集 required_attestations',
+  )
+  const draftDetail = schemas.DraftDetailView
+  check(
+    [
+      'group',
+      'draft_revision',
+      'active_revision',
+      'draft_dirty',
+      'values',
+      'active_values',
+      'effective_values',
+      'secrets_state',
+      'clears_pending',
+      'updated_at',
+    ].every((key) => draftDetail?.required?.includes(key)) &&
+      draftDetail?.properties?.secrets_state?.items?.$ref ===
+        '#/components/schemas/DraftSecretState',
+    'DraftDetailView 草稿恢复与差异字段不完整',
+  )
+  const revList = schemas.GroupRevisionListView
+  const revItem = schemas.GroupRevisionItem
+  check(
+    revList?.required?.includes('items') &&
+      revList?.properties?.items?.items?.$ref === '#/components/schemas/GroupRevisionItem' &&
+      ['revision_no', 'config_version', 'created_at', 'active'].every((key) =>
+        revItem?.required?.includes(key),
+      ) &&
+      !Object.prototype.hasOwnProperty.call(revItem?.properties ?? {}, 'payload'),
+    'GroupRevisionListView / GroupRevisionItem 必须含 revision_no/config_version 且不下发原始 payload',
   )
 
   const errorSchema = doc?.components?.schemas?.Error

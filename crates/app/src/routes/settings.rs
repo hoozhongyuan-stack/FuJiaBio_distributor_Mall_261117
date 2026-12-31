@@ -435,6 +435,45 @@ pub async fn get_capabilities(
     Ok(Json(body))
 }
 
+/// `GET /api/v1/admin/settings/drafts/{group}`：按组草稿读取（刷新恢复与差异计算）。
+pub async fn get_draft(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+    Path(group): Path<String>,
+) -> Result<Json<Value>, ApiError> {
+    let rid = request_id::current();
+    let body = state
+        .settings_config_workflow()
+        .map_err(ApiError)?
+        .draft_read_view(&view, &group, rid.as_deref())
+        .await
+        .map_err(ApiError)?;
+    Ok(Json(body))
+}
+
+/// `GET /api/v1/admin/settings/drafts/{group}/revisions` 查询参数。
+#[derive(Debug, Deserialize)]
+pub struct GroupRevisionsQuery {
+    pub limit: Option<i64>,
+}
+
+/// `GET /api/v1/admin/settings/drafts/{group}/revisions`：按组历史修订列表（供 E2-R 选择目标）。
+pub async fn list_group_revisions(
+    State(state): State<AppState>,
+    AuthedSession(view): AuthedSession,
+    Path(group): Path<String>,
+    axum::extract::Query(query): axum::extract::Query<GroupRevisionsQuery>,
+) -> Result<Json<Value>, ApiError> {
+    let rid = request_id::current();
+    let body = state
+        .settings_config_workflow()
+        .map_err(ApiError)?
+        .group_revisions_view(&view, &group, query.limit, rid.as_deref())
+        .await
+        .map_err(ApiError)?;
+    Ok(Json(body))
+}
+
 /// `PUT /api/v1/admin/settings/drafts/{group}`（E2-D）
 pub async fn save_draft(
     State(state): State<AppState>,
