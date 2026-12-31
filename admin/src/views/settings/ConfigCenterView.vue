@@ -98,6 +98,8 @@ const fieldErrors = reactive<Record<string, string>>({})
 const selectedRevisionNo = ref<number | null>(null)
 const rollbackReason = ref('')
 const rollbackMissing = ref<string[]>([])
+/** 切组/刷新请求代际：仅最新一次 loadGroup 的响应可写入表单与修订列表。 */
+let groupLoadSeq = 0
 
 const canManageSettings = computed(() => hasPermission('settings.manage'))
 const canManageCredentials = computed(() => hasPermission('settings.credentials.manage'))
@@ -128,6 +130,13 @@ const requiredAttestations = computed<SettingsAttestation[]>(() =>
     ? requiredAttestationsForPublish(selectedGroup.value, draft.value, state.value, activeSecrets.value)
     : [],
 )
+const canPublishCurrentDraft = computed(() => {
+  if (!draft.value || !state.value) return false
+  if (formChanges.value.length > 0) return false
+  if (draft.value.draft_dirty) return true
+  // 后端允许 payment 零差异发布把支付来源从 env 切回 db（例如回切后的恢复发布）。
+  return selectedGroup.value === 'payment' && state.value.payment_source_mode !== 'db'
+})
 const removableKeys = computed(() =>
   draft.value && state.value && selectedGroup.value === 'payment'
     ? removableActivePlatformKeys(draft.value, state.value)
@@ -168,6 +177,7 @@ async function loadOverview(): Promise<void> {
 }
 
 async function loadGroup(group: SettingsGroup): Promise<void> {
+  const seq = ++groupLoadSeq
   draftLoading.value = true
   draftError.value = null
   draftForbidden.value = false
@@ -180,6 +190,8 @@ async function loadGroup(group: SettingsGroup): Promise<void> {
       fetchSettingsDraft(group),
       fetchSettingsGroupRevisions(group, 50),
     ])
+    // 代际守卫：快速切组或并发刷新时丢弃过期响应，避免旧组草稿/修订覆盖当前组。
+    if (seq !== groupLoadSeq || selectedGroup.value !== group) return
     draft.value = detail
     revisions.value = revs.items
     form.value = editorFormFromDraft(group, detail, {
@@ -187,6 +199,7 @@ async function loadGroup(group: SettingsGroup): Promise<void> {
       sunCodeFallback: state.value?.sun_code,
     })
   } catch (caught) {
+    if (seq !== groupLoadSeq || selectedGroup.value !== group) return
     if (caught instanceof ApiError) {
       if (caught.status === 403) draftForbidden.value = true
       else draftError.value = caught
@@ -194,7 +207,7 @@ async function loadGroup(group: SettingsGroup): Promise<void> {
     }
     throw caught
   } finally {
-    draftLoading.value = false
+    if (seq === groupLoadSeq) draftLoading.value = false
   }
 }
 
@@ -361,16 +374,29 @@ function resetPublishForm(): void {
 function openPublishConfirm(): void {
   if (!draft.value || !state.value) return
   resetPublishForm()
-  publishChanges.value =
-    savedChanges.value.length > 0
-      ? savedChanges.value
-      : [
-          {
-            label: '草稿发布',
-            oldValue: '待发布草稿',
-            newValue: `草稿 revision ${draft.value.draft_revision}`,
-          },
-        ]
+  if (savedChanges.value.length > 0) {
+    publishChanges.value = savedChanges.value
+  } else if (
+    !draft.value.draft_dirty &&
+    selectedGroup.value === 'payment' &&
+    state.value.payment_source_mode !== 'db'
+  ) {
+    publishChanges.value = [
+      {
+        label: '支付来源',
+        oldValue: `${state.value.payment_source_mode}（在线支付关闭）`,
+        newValue: 'db（零差异发布，使用当前生效值）',
+      },
+    ]
+  } else {
+    publishChanges.value = [
+      {
+        label: '草稿发布',
+        oldValue: '待发布草稿',
+        newValue: `草稿 revision ${draft.value.draft_revision}`,
+      },
+    ]
+  }
   publishVisible.value = true
 }
 
@@ -1280,11 +1306,7 @@ onMounted(() => {
                 </el-button>
                 <el-button
                   type="success"
-                  :disabled="
-                    !canEditSelected ||
-                    !draft?.draft_dirty ||
-                    formChanges.length > 0
-                  "
+                  :disabled="!canEditSelected || !canPublishCurrentDraft"
                   data-test="publish-draft"
                   @click="openPublishConfirm"
                 >

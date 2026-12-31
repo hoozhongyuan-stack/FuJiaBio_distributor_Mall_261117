@@ -7,6 +7,7 @@ import type {
   DraftDetailView,
   DraftView,
   GroupRevisionItem,
+  GroupRevisionListView,
   SettingsStateView,
 } from '@/api/settings'
 
@@ -485,6 +486,128 @@ describe('ConfigCenterView 配置中心', () => {
     })
     expect(key).toContain('settings-discard-payment')
     expect(ElMessage.success).toHaveBeenCalledWith('已丢弃该组草稿')
+  })
+
+  it('切组期间旧响应到达不覆盖当前组表单与修订列表', async () => {
+    let resolvePaymentDraft!: (value: DraftDetailView) => void
+    let resolvePaymentRevs!: (value: GroupRevisionListView) => void
+    const paymentDraftPromise = new Promise<DraftDetailView>((resolve) => {
+      resolvePaymentDraft = resolve
+    })
+    const paymentRevsPromise = new Promise<GroupRevisionListView>((resolve) => {
+      resolvePaymentRevs = resolve
+    })
+    api.fetchSettingsDraft.mockImplementation((group: string) =>
+      group === 'payment' ? paymentDraftPromise : Promise.resolve(sunDraft()),
+    )
+    api.fetchSettingsGroupRevisions.mockImplementation((group: string) =>
+      group === 'payment'
+        ? paymentRevsPromise
+        : Promise.resolve({
+            group,
+            active_revision: 1,
+            items: [{ ...revisions[0]!, change_summary: '太阳码修订' }],
+          }),
+    )
+    const wrapper = await mountView()
+    await wrapper.find('[data-test="edit-group-sun_code"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-test="config-editor-title"]').text()).toContain('太阳码配置')
+    expect(
+      (wrapper.find('[data-test="sun-code-width"]').element as HTMLInputElement).value,
+    ).toBe('520')
+    expect(wrapper.find('[data-test="revisions-table"]').text()).toContain('太阳码修订')
+
+    resolvePaymentDraft(
+      paymentDraft({
+        effective_values: { ...activePaymentValues, wechat_mch_id: '1900000099' },
+      }),
+    )
+    resolvePaymentRevs({
+      group: 'payment',
+      active_revision: 2,
+      items: [{ ...revisions[0]!, change_summary: '支付旧修订' }],
+    })
+    await flushPromises()
+    expect(wrapper.find('[data-test="config-editor-title"]').text()).toContain('太阳码配置')
+    expect(
+      (wrapper.find('[data-test="sun-code-width"]').element as HTMLInputElement).value,
+    ).toBe('520')
+    expect(wrapper.find('[data-test="revisions-table"]').text()).toContain('太阳码修订')
+    expect(wrapper.find('[data-test="revisions-table"]').text()).not.toContain('支付旧修订')
+  })
+
+  it('payment 零差异发布仅在来源为 env 时放开并展示来源切换', async () => {
+    const state = baseState()
+    state.payment_source_mode = 'env'
+    state.groups[0] = {
+      ...state.groups[0]!,
+      active_revision: 2,
+      draft_revision: 2,
+      draft_dirty: false,
+    }
+    api.fetchSettingsState.mockResolvedValue(state)
+    api.fetchSettingsDraft.mockImplementation(async (group: string) =>
+      group === 'payment'
+        ? paymentDraft({
+            draft_dirty: false,
+            draft_revision: 2,
+            values: {},
+            effective_values: { ...activePaymentValues },
+          })
+        : sunDraft(),
+    )
+    const wrapper = await mountView()
+    const publishButton = wrapper.find('[data-test="publish-draft"]')
+    expect(publishButton.attributes('disabled')).toBeUndefined()
+    await publishButton.trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-test="change-list"]').text()).toContain('支付来源')
+    expect(wrapper.find('[data-test="change-list"]').text()).toContain('env')
+
+    await wrapper.find('[data-test="attestation-trial_warning_confirmed"] input').setValue(true)
+    await wrapper.find('[data-test="attestation-external_checklist_confirmed"] input').setValue(true)
+    await wrapper.find('[data-test="publish-current-password"]').setValue('login-pass')
+    await wrapper.find('[data-test="change-confirm"]').trigger('click')
+    await flushPromises()
+    expect(api.publishSettings).toHaveBeenCalledTimes(1)
+    const [body] = api.publishSettings.mock.calls[0] ?? []
+    expect(body).toMatchObject({
+      group: 'payment',
+      expected_version: 7,
+      draft_revisions: { payment: 2 },
+      confirm: true,
+      current_password: 'login-pass',
+      attestations: ['trial_warning_confirmed', 'external_checklist_confirmed'],
+      retire_window_hours: 24,
+      extended_retire: false,
+    })
+  })
+
+  it('无差异发布不无条件放开：来源 db 的 payment 与非 payment 组仍禁用', async () => {
+    const state = baseState()
+    state.groups[0] = {
+      ...state.groups[0]!,
+      active_revision: 2,
+      draft_revision: 2,
+      draft_dirty: false,
+    }
+    api.fetchSettingsState.mockResolvedValue(state)
+    api.fetchSettingsDraft.mockImplementation(async (group: string) =>
+      group === 'payment'
+        ? paymentDraft({
+            draft_dirty: false,
+            draft_revision: 2,
+            values: {},
+            effective_values: { ...activePaymentValues },
+          })
+        : sunDraft(),
+    )
+    const wrapper = await mountView()
+    expect(wrapper.find('[data-test="publish-draft"]').attributes('disabled')).toBeDefined()
+    await wrapper.find('[data-test="edit-group-sun_code"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-test="publish-draft"]').attributes('disabled')).toBeDefined()
   })
 
   it('快照重载 E6 与审计查看（列表 + 详情）', async () => {
